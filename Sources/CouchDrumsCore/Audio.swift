@@ -8,7 +8,6 @@ import CoreAudio
 public struct Onset {
     public let time: Double
     public let peak: Float
-    let band: Int32
 }
 
 public struct OnsetDetector {
@@ -21,7 +20,7 @@ public struct OnsetDetector {
     ) -> Onset? {
         guard let ptr = samples.baseAddress, samples.count > 0 else { return nil }
         let onset = cd_detect(&state, ptr, Int32(samples.count), time, rate, threshold, reference, slopeReference)
-        return onset.peak > 0 ? Onset(time: onset.time, peak: onset.peak, band: onset.band) : nil
+        return onset.peak > 0 ? Onset(time: onset.time, peak: onset.peak) : nil
     }
 }
 
@@ -277,7 +276,7 @@ public final class DrumAudio {
             }
             return CDChord(a: route(0), b: route(1), c: route(2))
         }
-        cd_scene(dsp, chord(scene.low), chord(scene.body), chord(scene.mixed), chord(scene.bright), scene.age)
+        cd_scene(dsp, chord(scene.zones))
     }
     public func play(_ zone: Int, velocity: Int = 100, time: Double = ProcessInfo.processInfo.systemUptime) {
         guard routes.indices.contains(zone) else { return }

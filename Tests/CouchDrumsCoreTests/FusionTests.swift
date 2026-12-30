@@ -32,31 +32,14 @@ final class FusionTests: XCTestCase {
         XCTAssertFalse(passes(.infinity))
     }
 
-    func testTimbreAndIndependentLimbs() {
-        let observations = [
-            Evidence(zone: 0, instrument: .snare, score: 2.1, recent: 2.3, direction: 0.2),
-            Evidence(zone: 1, instrument: .rightKick, score: 2.6, recent: 3, direction: 0.8),
-            Evidence(zone: 2, instrument: .ride, score: 1.9, recent: 2.5, direction: 0.2),
-            Evidence(zone: 3, instrument: .leftKick, score: 0.3, recent: 3, direction: -0.9),
-        ]
-        let scene = resolve(observations, anticipating: false)
-        XCTAssertEqual(scene.low, [1])
-        XCTAssertEqual(scene.body, [0])
-        XCTAssertEqual(scene.bright, [2])
-        XCTAssertEqual(Set(scene.mixed), [0, 1, 2])
-        XCTAssertEqual(scene.filter { $0 != 1 }.mixed, [2, 0])
-        XCTAssertEqual(resolve([], anticipating: false).low, [])
-    }
-
     func testThreeRoutesReachRenderInSameQuantum() {
         let s = cd_create()
         defer { cd_destroy(s) }
         func route(_ zone: Int32) -> CDRoute {
             CDRoute(zone: zone, sample: 2, level: 0.5, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1)
         }
-        let empty = CDChord(a: route(-1), b: route(-1), c: route(-1))
-        let bright = CDChord(a: route(0), b: route(1), c: route(2))
-        XCTAssertTrue(cd_scene(s, empty, empty, empty, bright, 0))
+        let visual = CDChord(a: route(0), b: route(1), c: route(2))
+        XCTAssertTrue(cd_scene(s, visual))
         var x = [Float](repeating: 0, count: 32)
         x[4] = 0.5
         cd_input(s, &x, 32, 1)
@@ -73,22 +56,6 @@ final class FusionTests: XCTestCase {
         XCTAssertEqual(cd_dropped(s), 0)
     }
 
-    func testCadencePredictorObservesChangesAndRests() {
-        var history = CDPattern()
-        func observe(_ index: Int32, _ beat: Int, age: Float = 0.055) -> Int32 {
-            var route = CDRoute()
-            route.zone = index
-            return cd_predict(&history, Double(beat) * 0.070, route, age).zone
-        }
-        for i in 0..<6 { _ = observe([4, 7, 1][i % 3], i) }
-        XCTAssertEqual(observe(4, 6), 7)
-        XCTAssertEqual(observe(9, 7), 9)
-        XCTAssertEqual(observe(4, 15), 4)
-        XCTAssertEqual(history.count, 1)
-        for i in 16..<80 { XCTAssertEqual(observe(Int32(i % 2), i, age: 0.01), Int32(i % 2)) }
-        XCTAssertLessThanOrEqual(history.count, 24)
-    }
-
     func testDescendingTipBeatsShaftAndRetreat() {
         var setup = Setup.desk
         setup.anchor = false
@@ -103,7 +70,7 @@ final class FusionTests: XCTestCase {
         _ = frame(0, nil)
         _ = frame(1, 57)
         let landing = frame(2, 70)
-        XCTAssertEqual(landing.scene.bright, [3])
+        XCTAssertEqual(landing.scene.zones, [3])
         XCTAssertEqual(landing.strikes.map(\.zone), [3])
         XCTAssertTrue(frame(3, 59).strikes.isEmpty)
         XCTAssertTrue(frame(4, nil).strikes.isEmpty)

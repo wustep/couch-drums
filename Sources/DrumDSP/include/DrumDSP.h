@@ -10,8 +10,7 @@ typedef struct {
     float envelope, treble, previous, priorLevel, priorTreble;
     double until, lastEnd;
 } CDDetector;
-enum { CDLow, CDBody, CDMixed, CDBright, CDBandCount };
-typedef struct { double time; float peak; int band; } CDOnset;
+typedef struct { double time; float peak; } CDOnset;
 float cd_splitPeak(float peak, int notes);
 int cd_velocity(float peak, float soft, float hard, float curve);
 CDOnset cd_detect(CDDetector *d, const float *x, int n, double time, double rate,
@@ -34,11 +33,7 @@ typedef struct {
 typedef struct { double time; int count; float samples[256], speaker[256], slope[256]; } CDAudio;
 void cd_settings(CDKit *s, float threshold, double delay, float bleed, double lookAhead, bool listen);
 typedef struct { CDRoute a, b, c; } CDChord;
-typedef struct { double time; CDRoute route; } CDObservation;
-typedef struct { CDObservation past[24]; int count; } CDPattern;
-// Called only on a single unambiguous but late visual contact.
-CDRoute cd_predict(CDPattern *history, double time, CDRoute visible, float age);
-bool cd_scene(CDKit *s, CDChord low, CDChord body, CDChord mixed, CDChord bright, float age);
+bool cd_scene(CDKit *s, CDChord chord);
 bool cd_focus(CDKit *s, CDRoute primary, CDRoute secondary);
 bool cd_play(CDKit *s, CDRoute route, int velocity, double time);
 bool cd_poll(CDKit *s, CDEvent *event);

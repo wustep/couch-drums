@@ -1,108 +1,99 @@
-import DrumDSP
 import Foundation
 
-/// A camera snapshot includes the choices for every possible onset. This lets
-/// a mic hit use the newest frame without waiting for Swift or for another I/O.
+/// The one chord chosen from the most recent available video frame.
+/// There is no audio-dependent disambiguation, even when the frame is late.
 public struct Focus: Equatable {
-    var low, body, mixed, bright: [Int]
-    var age: Float = 0
+    public let zones: [Int]
+    init(_ visual: [Int]) { zones = Array(visual.prefix(3)) }
+    public func filter(_ include: (Int) -> Bool) -> Focus { Focus(zones.filter(include)) }
+}
 
-    init(_ visual: [Int], age: Float = 0) {
-        self.age = age
-        low = visual
-        body = visual
-        mixed = visual
-        bright = visual
+public enum VisionModel: String, CaseIterable, Sendable {
+    /// The Round 2 camera's pre-audio proposal.
+    case regional
+    /// Regional flow with a causal visual repetition predictor.
+    case flow
+    /// Shared learned scoring on short per-zone motion histories.
+    case temporal
+}
+
+/// Time-sample motion on the camera clock. Dropped frames repeat the last
+/// available measurement. Never interpolate across the current capture.
+struct VisualHistory {
+    struct Contact { let zone, strike: Double }
+    private var samples: [(time: Double, descriptors: [[Double]])] = []
+    mutating func classify(_ descriptors: [[Double]], time: Double, lead: Double) -> [Contact] {
+        if time <= (samples.last?.time ?? -.infinity) { samples.removeAll() }
+        samples.append((time, descriptors))
+        samples.removeAll { time - $0.time > 0.25 }
+        let windows = ContactWeights.offsets.map { offset in
+            let t = time - Double(offset) / 60
+            return (samples.last { $0.time <= t + 1e-6 } ?? samples[0]).descriptors
+        }
+        return descriptors.indices.map { index in
+            var features = [descriptors[index][0], min(1.125, max(0, lead) / 0.08)]
+            for window in windows { features.append(contentsOf: window[index].dropFirst()) }
+            return contact(features)
+        }
     }
 
-    public func filter(_ include: (Int) -> Bool) -> Focus {
-        var result = self
-        result.low = low.filter(include)
-        result.body = body.filter(include)
-        result.mixed = mixed.filter(include)
-        result.bright = bright.filter(include)
-        return result
-    }
-
-    func routes(for onset: Onset, history: inout CDPattern) -> [Int] {
-        if age > 0, let i = low.first {
-            var proposal = CDRoute()
-            proposal.zone = Int32(i)
-            return [Int(cd_predict(&history, onset.time, proposal, age).zone)]
+    private func contact(_ features: [Double]) -> Contact {
+        typealias W = ContactWeights
+        var hidden = W.bias
+        for i in features.indices {
+            let x = max(-4, min(4, (features[i] - W.mean[i]) * W.scale[i]))
+            for j in 0..<W.hidden { hidden[j] += x * W.input[i * W.hidden + j] }
         }
-        history.count = 0
-        switch Int(onset.band) {
-        case CDLow: return low
-        case CDBody: return body
-        case CDBright: return bright
-        default: return mixed
+        var zone = W.intercept[0]
+        var strike = W.intercept[1]
+        for j in 0..<W.hidden {
+            let h = tanh(hidden[j])
+            zone += h * W.output[j * 2]
+            strike += h * W.output[j * 2 + 1]
         }
+        return Contact(zone: 1 / (1 + exp(-zone)), strike: 1 / (1 + exp(-strike)))
     }
 }
 
-extension Instrument {
-    var isMetal: Bool {
-        switch self {
-        case .hiHat, .ride, .crash1, .crash2: return true
-        default: return false
+/// Correlate compact tip tracks in *video time*, independently of mic
+/// events. Never feed the extrapolated result back into the history.
+struct Repetition {
+    private var frames: [(time: Double, tip: Int)] = []
+    mutating func project(_ tips: [Int], at now: Double, lag: Double) -> Int? {
+        if let last = frames.last, now <= last.time || now - last.time > 0.060 { frames.removeAll() }
+        frames.append((now, tips.count == 1 ? tips[0] : -1))
+        frames.removeAll { now - $0.time > 1.1 }
+        guard (0.025...0.1).contains(lag), frames.count > 14 else { return nil }
+        let n = frames.count
+        let dt = (now - frames[0].time) / Double(n - 1)
+        guard dt > 0.003 && dt < 0.04 else { return nil }
+        let window = Int((0.23 / dt).rounded())
+        let advance = Int((lag / dt).rounded())
+        let start = max(advance + 2, Int(0.12 / dt))
+        guard start + window < n else { return nil }
+        let recent = frames.suffix(window).filter { $0.tip >= 0 }
+        guard recent.count * 2 >= window else { return nil }
+        if let first = recent.first, recent.allSatisfy({ $0.tip == first.tip }) { return first.tip }
+
+        var best = 0.72
+        var next: Int?
+        for period in start...min(n - window, Int(0.8 / dt)) {
+            var matches = 0
+            var active = 0
+            for i in n - window..<n {
+                let a = frames[i].tip
+                let b = frames[i - period].tip
+                if a >= 0 || b >= 0 { active += 1 }
+                if a >= 0 && a == b { matches += 1 }
+            }
+            let score = Double(matches) / Double(max(1, active))
+            let i = n - 1 - period + advance
+            let tip = frames[i].tip
+            if score > best, tip >= 0 {
+                best = score
+                next = tip
+            }
         }
+        return next
     }
-}
-
-struct Evidence {
-    let zone: Int
-    let instrument: Instrument
-    let score: Double
-    let recent: Double
-    let direction: Double
-
-    var kick: Bool { instrument.isKick }
-    var metal: Bool { instrument.isMetal }
-}
-
-/// Use the physical role of the pad, independent of any remapped sample.
-/// Strong isolated activity should win even on an acoustically unexpected
-/// object. On crowded frames, use timbre to disambiguate moving limbs.
-func resolve(_ evidence: [Evidence], anticipating: Bool) -> Focus {
-    let ranked = evidence.sorted { $0.score > $1.score }
-    guard let winner = ranked.first else { return Focus([]) }
-    var result = Focus([winner.zone])
-    let foot = ranked.first { $0.kick }
-    let drum = ranked.first { !$0.kick && !$0.metal }
-    let metal = ranked.filter(\.metal).max { a, b in
-        let memory = anticipating ? 1.6 : 0.4
-        return a.score + a.recent * memory < b.score + b.recent * memory
-    }
-    let snare = ranked.first { $0.instrument == .snare }
-    let tom = ranked.first { !$0.kick && !$0.metal && $0.instrument != .snare }
-    let loudFoot = foot.flatMap { $0.score > 0.8 && $0.direction > 0.1 ? $0 : nil }
-    let ringing = metal.flatMap { max($0.score, $0.recent) > 0.48 ? $0 : nil }
-
-    if let foot, foot.score > 0.28, foot.score > (tom?.score ?? 0) * 0.48 {
-        result.low = [foot.zone]
-    } else if let tom, tom.score > winner.score * 0.28 {
-        result.low = [tom.zone]
-    }
-    if let snare, snare.score > 0.03 || snare.recent > 0.13 {
-        result.body = [snare.zone]
-    } else if let drum, drum.score > winner.score * 0.4 {
-        result.body = [drum.zone]
-    }
-    if let ringing {
-        result.bright = [ringing.zone]
-        result.mixed = [ringing.zone]
-        if let loudFoot {
-            result.mixed.append(loudFoot.zone)
-        } else if let snare, snare.score > 0.03 || snare.recent > 0.13 {
-            result.mixed.append(snare.zone)
-        }
-        if let loudFoot, let snare, snare.score > 1.6,
-            loudFoot.score > 1.5, ringing.score > 1.2
-        {
-            result.mixed.append(snare.zone)
-        }
-    } else if let loudFoot, let drum, drum.score > 1.2 {
-        result.mixed = [loudFoot.zone, drum.zone]
-    }
-    return result
 }

@@ -69,6 +69,7 @@ public struct Evaluation {
     public var delay: Double
     public var predict: Bool
     public var poseEvery: Int
+    public var model = VisionModel.selected
     public var quantum = 64
     public var useArrivalTimes = true
     public var rejectBleed: Bool
@@ -84,10 +85,10 @@ public struct Evaluation {
         var detector = OnsetDetector(threshold: setup.threshold)
         let motion = MotionTracker(setup)
         motion.predict = predict
+        motion.model = model
         let pose = PoseTracker()
         var trial = Trial()
         var focus = Focus([])
-        var history = CDPattern()
         var frameIndex = 0
         var hints: [Point] = []
         var onsets: [Onset] = []
@@ -153,15 +154,53 @@ public struct Evaluation {
         }
         for onset in onsets {
             try advance(until: onset.time + setup.lookAhead)
-            let routes = focus.routes(for: onset, history: &history)
+            let routes = focus.zones
             let peak = cd_splitPeak(onset.peak, Int32(routes.count))
             for i in routes {
                 let zone = setup.zones[i]
                 let velocity = zone.calibration.velocity(peak)
-                if velocity > 0 { trial.hits.append(Hit(onset.time + setup.lookAhead, zone.id, velocity)) }
+                trial.hits.append(Hit(onset.time + setup.lookAhead, zone.id, max(1, velocity)))
             }
         }
         try advance(until: .infinity)
         return trial
+    }
+}
+
+/// Cut between *strike groups*. Assign extra predictions to exactly one side
+/// too, before matching. Neither side gets a free ±35 ms boundary window.
+public struct ChronologicalSplit {
+    public enum Part: String, CaseIterable { case full, dev, heldout }
+    public let boundary: Double
+    public init(reference: [Hit]) throws {
+        let sorted = reference.map(\.time).sorted()
+        guard sorted.count >= 2, sorted.allSatisfy({ $0.isFinite && $0 >= 0 }) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let target = 0.6 * Double(sorted.count)
+        guard
+            let i = (1..<sorted.count).filter({ sorted[$0 - 1] < sorted[$0] })
+                .min(by: { abs(Double($0) - target) < abs(Double($1) - target) })
+        else { throw CocoaError(.fileReadCorruptFile) }
+        boundary = (sorted[i - 1] + sorted[i]) / 2
+    }
+    public func select(_ hits: [Hit], _ part: Part) -> [Hit] {
+        switch part {
+        case .full: return hits
+        case .dev: return hits.filter { $0.time < boundary }
+        case .heldout: return hits.filter { $0.time >= boundary }
+        }
+    }
+    public func score(_ part: Part, reference: [Hit], predicted: [Hit]) -> Score {
+        Score(reference: select(reference, part), predicted: select(predicted, part))
+    }
+}
+
+extension Score {
+    public func chords(size: Int? = nil) -> (complete: Int, total: Int) {
+        let groups = Dictionary(grouping: pairs, by: \.reference.time).values.filter {
+            size == nil ? $0.count > 1 : $0.count == size
+        }
+        return (groups.filter { $0.allSatisfy { $0.reference.zone == $0.prediction?.zone } }.count, groups.count)
     }
 }

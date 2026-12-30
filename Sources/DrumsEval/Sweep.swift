@@ -1,0 +1,59 @@
+import CouchDrumsCore
+import Foundation
+
+// Pre-roll across the cut is causal. For a dev run the decoder itself ends
+// at the cut. Reuse each decoded replay for all independent tracker runs.
+func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, parts: [ChronologicalSplit.Part])
+    throws
+{
+    let labels = data.session.labels
+    var pipeline = pipeline
+    pipeline.useArrivalTimes = false
+    for model in VisionModel.allCases {
+        pipeline.model = model
+        for ms in [0, 30, 50, 80] {
+            pipeline.delay = Double(ms) / 1000
+            for prediction in [false, true] {
+                pipeline.predict = prediction
+                let trial = try pipeline.run(data)
+                for part in parts {
+                    let score =
+                        split?.score(part, reference: labels, predicted: trial.hits)
+                        ?? Score(reference: labels, predicted: trial.hits)
+                    row(data, pipeline, part, score, trial)
+                }
+            }
+        }
+    }
+}
+
+let header =
+    "scene,split,trigger,quantum,model,lag_ms,predict,expected,detected,matched,correct,precision,recall,f1,zone,zoned_f1,velocity_mae,complete,chords,pairs,triples,snare,crash1,crash2,video_p50_ms,video_p95_ms,audio_p95_ms"
+
+private func row(
+    _ data: Replay, _ pipeline: Evaluation, _ part: ChronologicalSplit.Part, _ score: Score, _ trial: Trial
+) {
+    func quantile(_ values: [Double], _ q: Double) -> Double {
+        values.isEmpty ? 0 : values.sorted()[Int((Double(values.count - 1) * q).rounded())] * 1000
+    }
+    let counts = score.chords()
+    let info = [
+        data.session.source, part.rawValue, data.session.setup.trigger.rawValue, String(pipeline.quantum),
+        pipeline.model.rawValue, String(Int((pipeline.delay * 1000).rounded())), pipeline.predict ? "1" : "0",
+    ]
+    let totals = [score.expected, score.detected, score.matched, score.correctZone].map(String.init)
+    func decimals(_ x: Double) -> String { String(format: "%.6f", x) }
+    let metrics = [score.precision, score.recall, score.f1, score.accuracy, score.zonedF1, score.velocityMAE].map(
+        decimals)
+    let chords = [counts.complete, counts.total, score.chords(size: 2).complete, score.chords(size: 3).complete]
+        .map(String.init)
+    let detail = ["snare", "crash1", "crash2"].map { name in
+        let refs = score.pairs.filter { $0.reference.zone == name }
+        return "\(refs.filter { $0.prediction?.zone == name }.count)/\(refs.count)"
+    }
+    let costs = [
+        quantile(trial.videoCosts, 0.5), quantile(trial.videoCosts, 0.95), quantile(trial.audioCosts, 0.95),
+    ].map(decimals)
+    let fields = info + totals + metrics + chords + detail + costs
+    print(fields.joined(separator: ","))
+}

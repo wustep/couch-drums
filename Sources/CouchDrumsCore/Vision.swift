@@ -126,7 +126,7 @@ public struct MotionResult {
 }
 
 private struct Mask {
-    var span = 0
+    var span = 0, midX = 0, midY = 0
     var indices = [Int]()
     init(_ zone: Zone, _ w: Int, _ h: Int) {
         let minX = max(0, Int((zone.points.map(\.x).min() ?? 0) * Double(w)))
@@ -135,6 +135,8 @@ private struct Mask {
         let maxY = min(h, Int(ceil((zone.points.map(\.y).max() ?? 1) * Double(h))))
         guard minX < maxX, minY < maxY else { return }
         span = maxX - minX
+        midX = (maxX + minX) / 2
+        midY = (maxY + minY) / 2
         for y in minY..<maxY {
             for x in minX..<maxX
             where zone.contains(Point((Double(x) + 0.5) / Double(w), (Double(y) + 0.5) / Double(h))) {
@@ -146,6 +148,7 @@ private struct Mask {
 
 private struct RegionalMotion {
     let energy, direction: Double
+    let cells: SIMD8<Double>
     let center: Point
     let left, right, top, bottom: Int
     let entering: Bool
@@ -153,7 +156,7 @@ private struct RegionalMotion {
 
 /// Combine fragments of a single vertical stroke across polygon edges.
 /// Two compact, well-separated strokes can play together regardless of the
-/// microphone spectrum. Crowded frames go to the motion and timbre resolver.
+/// microphone spectrum. Crowded frames use regional motion.
 private struct Stroke {
     var zone: Int
     var box: CGRect
@@ -189,7 +192,8 @@ private struct Stroke {
 }
 
 extension Mask {
-    func measure(_ frame: GrayFrame, _ prev: GrayFrame, _ background: [UInt8], _ exposure: Int) -> RegionalMotion
+    func measure(_ frame: GrayFrame, _ prev: GrayFrame, _ background: [UInt8], _ exposure: Int, spatial: Bool)
+        -> RegionalMotion
     {
         let w = frame.width
         let h = frame.height
@@ -198,6 +202,7 @@ extension Mask {
         var sx = 0
         var sy = 0
         var flow = 0.0
+        var cells = SIMD8<Double>.zero
         var x0 = w
         var x1 = -1
         var y0 = h
@@ -223,14 +228,20 @@ extension Mask {
                 let down = Int(frame.pixels[index + w]) + Int(prev.pixels[index + w])
                 let dy = Double(down - up) * 0.25
                 let t = Double(change)
-                flow += Double(weight) * min(1, max(-1, -dy * t / (0.3 * (dy * dy + t * t))))
+                let vertical = Double(weight) * min(1, max(-1, -dy * t / (0.3 * (dy * dy + t * t))))
+                flow += vertical
+                if spatial {
+                    let cell = (index % w < midX ? 0 : 1) + (index / w < midY ? 0 : 2)
+                    cells[cell] += Double(weight)
+                    cells[cell + 4] += vertical
+                }
             }
         }
         let value = Double(sum) / Double(max(1, indices.count))
         let direction = flow / Double(max(1, sum))
         let center = Point(Double(sx) / Double(max(1, sum * w)), Double(sy) / Double(max(1, sum * h)))
         return RegionalMotion(
-            energy: value, direction: direction, center: center,
+            energy: value, direction: direction, cells: cells / Double(max(1, indices.count)), center: center,
             left: x0, right: x1, top: y0, bottom: y1, entering: value > 0.07 && retreat * 10 < sum * 9)
     }
 }
@@ -267,6 +278,7 @@ private struct Track {
     var front = -1
     var previousEnergy = 0.0
     var previousDirection = 0.0
+    var contact = 0.0, lastContact = 0.0
 }
 
 /// Luma motion, local noise floors and one short trajectory per polygon.
@@ -284,7 +296,13 @@ public final class MotionTracker {
     private let mixedTriggers: Bool
     private typealias Candidate = (index: Int, value: Double, direction: Double, edge: Int)
     public var anchoring: Bool
+    public var model = VisionModel.selected
     public var predict = true
+    /// Export the same camera features used at inference. No audio, labels,
+    /// coordinates, template names or zone identifiers enter a feature vector.
+    public private(set) var descriptors = [[Double]]()
+    private var history = VisualHistory()
+    private var repetition = Repetition()
     public init(_ setup: Setup) {
         mixedTriggers = setup.trigger == .fused && setup.zones.contains(where: \.cameraOnly)
         original = setup.zones
@@ -302,6 +320,9 @@ public final class MotionTracker {
         guard let prev = previous, prev.width == w, prev.height == h else {
             tracks = Array(repeating: Track(), count: zones.count)
             lastHand = -1
+            history = VisualHistory()
+            repetition = Repetition()
+            descriptors = []
             background = frame.pixels
             masks = zones.map { Mask($0, w, h) }
             if anchoring { anchors = original.map { FeatureAnchor(frame, zone: $0) } }
@@ -328,16 +349,17 @@ public final class MotionTracker {
         }
         let shift = changes.sorted()[12]
         let exposure = abs(shift) >= 5 ? shift : 0
-        var evidence: [Evidence] = []
+        var evidence: [(zone: Int, score: Double)] = []
         var strokes: [Stroke] = []
         var energy = 0.0
         let dt = min(0.25, max(0.001, frame.time - prev.time))
         let lead = predict ? min(1, max(0, lag) / 0.05) : 0
         let sustain = exp(-dt / 0.080)
         var candidates: [Candidate] = []
+        descriptors.removeAll(keepingCapacity: true)
         for i in zones.indices {
             let zone = zones[i]
-            let motion = masks[i].measure(frame, prev, background, exposure)
+            let motion = masks[i].measure(frame, prev, background, exposure, spatial: model == .temporal)
             let value = motion.energy
             let direction = motion.direction
             energy = max(energy, value)
@@ -348,15 +370,24 @@ public final class MotionTracker {
             let momentum = exp(-dt / 0.052)
             track.approach = track.approach * momentum + track.lift * (1 - momentum)
             track.lift = track.lift * momentum - direction * strength * (1 - momentum)
+            if model == .temporal {
+                var descriptor = [
+                    zone.instrument.isKick ? 1.0 : 0.0, log1p(value), log1p(strength), direction,
+                    track.lift, track.approach, log1p(track.recent), log1p(track.floor),
+                ]
+                for j in 0..<4 {
+                    descriptor.append(log1p(motion.cells[j] * 4))
+                    descriptor.append(motion.cells[j + 4] / (0.1 + motion.cells[j]))
+                }
+                descriptors.append(descriptor)
+            }
             var score = strength * (1 + 0.2 * direction)
-            var phase = direction
             if zone.instrument.isKick {
                 // A foot lifts before it descends. With a stale camera, the
                 // visible lift is stronger evidence than the opposite pedal's rebound.
                 let landing = strength * (1 + 0.88 * direction)
                 let raised = max(0, track.approach + track.lift) * 1.5
                 score = landing * (1 - lead) + raised * lead
-                phase = direction * (1 - lead) + lead * raised
             } else if predict, let p = track.trajectory.predicted(after: lag), !zone.contains(p) {
                 score *= 1 - 0.55 * lead
             }
@@ -370,27 +401,61 @@ public final class MotionTracker {
                 strokes.append(Stroke(zone: i, box: box, strength: value, localized: localized))
             }
             if !zone.cameraOnly {
-                evidence.append(
-                    Evidence(
-                        zone: i, instrument: zone.instrument, score: score,
-                        recent: track.recent, direction: phase))
+                evidence.append((i, score))
             }
             candidates.append((i, value, direction, motion.bottom))
             tracks[i] = track
         }
         let tips = Stroke.contacts(strokes)
-        let strikes = cameraStrikes(candidates, tips: tips, frame: frame, dt: dt)
+        let horizon = predict ? max(0, lag) : 0
+        let confidence = model == .temporal ? history.classify(descriptors, time: frame.time, lead: horizon) : []
+        let strikes = cameraStrikes(
+            candidates, tips: tips, frame: frame, dt: dt, probabilities: confidence.map(\.strike))
         let direct = tips.filter { !zones[$0].cameraOnly }
-        let focus = tips.isEmpty ? (evidence.max { $0.score < $1.score }.map { [$0.zone] } ?? []) : direct
-        let age: Float = direct.count == 1 && predict && lag > 0.025 ? Float(lag) : 0
-        let scene = tips.isEmpty ? resolve(evidence, anticipating: lead > 0.5) : Focus(direct, age: age)
+        let winner = evidence.max { $0.score < $1.score }
+        var focus = tips.isEmpty ? (winner.map { [$0.zone] } ?? []) : direct
+        if model != .regional {
+            let repeated = repetition.project(direct, at: frame.time, lag: horizon)
+            if let repeated, direct.count <= 1 {
+                focus = [repeated]
+            } else if tips.isEmpty, let winner {
+                if model == .temporal {
+                    let probabilities = confidence.map(\.zone)
+                    let ranked = evidence.map(\.zone).sorted { probabilities[$0] > probabilities[$1] }
+                    if let first = ranked.first, probabilities[first] > 0.16 {
+                        focus = [first] + ranked.dropFirst().filter { probabilities[$0] >= 0.48 }.prefix(2)
+                    }
+                } else {
+                    // Foot and hand need not compete for a single spot.
+                    // Only add a second limb if both show a strong approach.
+                    let foot = evidence.filter { zones[$0.zone].instrument.isKick }.max { $0.score < $1.score }
+                    let hand = evidence.filter { !zones[$0.zone].instrument.isKick }.max { $0.score < $1.score }
+                    if let foot, let hand {
+                        let down = candidates[foot.zone].direction
+                        let pedal = tracks[foot.zone]
+                        let landing = down > 0.65 && (pedal.approach > 0.06 || foot.score > 2.2)
+                        if foot.score > 0.85 && (landing || lead > 0.5) {
+                            focus = [foot.zone]
+                            if hand.score > 2.5 && candidates[hand.zone].value > tracks[hand.zone].floor * 1.4 {
+                                focus.append(hand.zone)
+                            }
+                        } else if winner.zone == foot.zone, hand.score > 0.75 && down < 0 && lead == 0 {
+                            focus = [hand.zone]
+                        }
+                    }
+                }
+            }
+        }
+        let scene = Focus(focus)
         return MotionResult(
             focus: focus, scene: scene, strikes: strikes, energy: energy,
             contact: focus.first.flatMap { tracks[$0].trajectory.predicted(after: lag) })
     }
     /// Detect an entering tip in isolation, a downward push at a pedal,
     /// or the first deceleration after a motion peak in a crowded scene.
-    private func cameraStrikes(_ candidates: [Candidate], tips: [Int], frame: GrayFrame, dt: Double) -> [(
+    private func cameraStrikes(
+        _ candidates: [Candidate], tips: [Int], frame: GrayFrame, dt: Double, probabilities: [Double]
+    ) -> [(
         Int, Int
     )] {
         let w = frame.width
@@ -420,6 +485,27 @@ public final class MotionTracker {
                 let peak = track.energy > max(1.65, track.floor * 1.40)
                 let impulse = track.energy == 0 && value > 7
                 trigger = impulse || (peak && decelerating && track.previousDirection > -0.2)
+            }
+            if !probabilities.isEmpty {
+                let probability = probabilities[i]
+                // Resolve crowded decelerations with visual confidence. A
+                // local peak can also recover a second limb during a chord.
+                if !foot && tips.isEmpty && !mixedTriggers {
+                    let contactPeak =
+                        track.contact > 0.18 && track.contact > track.lastContact && probability <= track.contact
+                        && track.energy > 0.25
+                    if contactPeak && ready && frame.time - track.lastStrike > 0.085 {
+                        let peak = Float(max(value, track.energy) / 16)
+                        strikes.append((i, max(1, zone.calibration.velocity(peak))))
+                        track.lastStrike = frame.time
+                        track.armed = false
+                        trigger = false
+                    } else if probability < 0.075 && track.contact < 0.075 && track.energy > 0 {
+                        trigger = false
+                    }
+                }
+                track.lastContact = track.contact
+                track.contact = probability
             }
             track.previousDirection = direction
             track.previousEnergy = track.energy

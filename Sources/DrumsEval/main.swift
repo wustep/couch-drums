@@ -6,6 +6,9 @@ let usage = """
     couch-drums-eval fixture MOVIE [LABELS] [--compare] [--matrix] [--pose] [--quantum N] [--delay MS] [--lookahead MS] [--camera]
     couch-drums-eval synthetic [--challenge] [--save DIRECTORY] [--compare] [--matrix] [--camera]
     couch-drums-eval session DIRECTORY [--compare] [--matrix] [--delay MS] [--lookahead MS] [--camera]
+    --model regional|flow|temporal, --no-prediction, --sweep (CSV, all models and lags)
+    fixture also accepts --split full|dev|heldout|all
+    couch-drums-eval training MOVIE FEATURES.json
     couch-drums-eval enst AUDIO ANNOTATIONS
     couch-drums-eval latency [32]   # uses the mic and plays quiet test clicks
     """
@@ -26,14 +29,15 @@ func ffmpeg(_ path: String, _ output: [String]) throws -> Data {
     guard process.terminationStatus == 0, !data.isEmpty else { throw BenchError.invalid }
     return data
 }
-func audio(_ path: String) throws -> [Float] {
-    try ffmpeg(path, ["-vn", "-ac", "1", "-ar", "48000", "-f", "f32le"])
+func audio(_ path: String, limit: [String] = []) throws -> [Float] {
+    try ffmpeg(path, limit + ["-map", "0:a:0", "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le"])
         .withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
 }
-func fixture(_ path: String, labels: String) throws -> Replay {
+func fixture(_ path: String, labels: [Hit], before: Double? = nil, videoOnly: Bool = false) throws -> Replay {
+    let limit = before.map { ["-t", String($0)] } ?? []
     let frames = try ffmpeg(
         path,
-        [
+        limit + [
             "-an", "-vf", "crop=1534:718:0:0,scale=320:150:flags=area",
             "-pix_fmt", "gray", "-f", "rawvideo",
         ])
@@ -42,8 +46,8 @@ func fixture(_ path: String, labels: String) throws -> Replay {
     s.height = 150
     s.source = "fixture"
     s.frameTimes = (0..<(frames.count / 48000)).map { Double($0) / 60 }
-    s.labels = try JSONDecoder().decode([Hit].self, from: Data(contentsOf: URL(fileURLWithPath: labels)))
-    return try Replay(session: s, frames: frames, mic: audio(path))
+    s.labels = labels
+    return try Replay(session: s, frames: frames, mic: videoOnly ? [] : audio(path, limit: limit))
 }
 
 func report(_ name: String, _ trial: Trial, _ reference: [Hit], audioOnly: Bool = false) {
@@ -67,7 +71,8 @@ func report(_ name: String, _ trial: Trial, _ reference: [Hit], audioOnly: Bool 
         print("Vision hand pose", summarize(trial.poseCosts), "frames with landmarks", trial.poseFrames)
     }
 }
-func evaluate(_ data: Replay) throws {
+func evaluate(_ data: Replay, split: ChronologicalSplit? = nil, parts: [ChronologicalSplit.Part] = [.full]) throws
+{
     var data = data
     let source = data.session.source
     let labels = data.session.labels
@@ -82,42 +87,59 @@ func evaluate(_ data: Replay) throws {
     pipeline.quantum = option("--quantum").flatMap(Int.init) ?? data.session.quantum ?? 64
     guard (1...64).contains(pipeline.quantum) else { throw BenchError.invalid }
     pipeline.useArrivalTimes = override == nil && data.session.frameArrivals != nil
+    if args.contains("--sweep") {
+        return try sweep(data, pipeline: pipeline, split: split, parts: parts)
+    }
+    if let name = option("--model") {
+        guard let model = VisionModel(rawValue: name) else { throw BenchError.invalid }
+        pipeline.model = model
+    }
+    pipeline.predict = !args.contains("--no-prediction")
+    func describe(_ name: String, _ trial: Trial, _ labels: [Hit]) {
+        for part in parts {
+            var selected = trial
+            selected.hits = split?.select(trial.hits, part) ?? trial.hits
+            report(
+                "\(name) · \(pipeline.model.rawValue) · \(part.rawValue)", selected,
+                split?.select(labels, part) ?? labels)
+        }
+    }
     let timing = pipeline.useArrivalTimes ? "recorded frame arrival" : "\(Int(delay*1000)) ms camera delay"
     if !data.session.output.isEmpty {
         var original = Trial()
         original.hits = data.session.output
-        report("Recorded live output", original, labels)
+        describe("Recorded live output", original, labels)
     }
     let main = try pipeline.run(data)
-    report(
+    describe(
         "\(source) · \(data.session.setup.trigger.rawValue) · \(timing) · \(pipeline.quantum) frames", main,
         labels)
     if args.contains("--compare") {
         var other = pipeline
         other.quantum = pipeline.quantum == 32 ? 64 : 32
-        report("\(other.quantum)-frame input", try other.run(data), labels)
+        describe("\(other.quantum)-frame input", try other.run(data), labels)
         if !data.speaker.isEmpty {
             var raw = pipeline
             raw.rejectBleed = false
-            report("Without speaker reference", try raw.run(data), labels)
+            describe("Without speaker reference", try raw.run(data), labels)
         }
         var late = pipeline
         late.useArrivalTimes = false
         late.delay = 0.05
         late.predict = false
-        report("50 ms camera delay, no prediction", try late.run(data), labels)
+        describe("50 ms camera delay, no prediction", try late.run(data), labels)
         late.predict = true
-        report("50 ms camera delay, prediction", try late.run(data), labels)
+        describe("50 ms camera delay, prediction", try late.run(data), labels)
         var deferred = data
         deferred.session.setup.lookAhead = 0.02
-        report("20 ms look-ahead", try pipeline.run(deferred), labels)
+        describe("20 ms look-ahead", try pipeline.run(deferred), labels)
         data.session.setup.trigger = .camera
-        report("Camera alone", try pipeline.run(data), labels)
+        describe("Camera alone", try pipeline.run(data), labels)
     }
     if args.contains("--pose") {
         data.session.setup.trigger = .fused
         pipeline.poseEvery = 10
-        report("Hybrid · Vision every 10th frame", try pipeline.run(data), labels)
+        describe("Hybrid · Vision every 10th frame", try pipeline.run(data), labels)
     }
 }
 
@@ -147,11 +169,31 @@ func enst(_ path: String, _ txt: String) throws {
     report("ENST-Drums", trial, hits, audioOnly: true)
 }
 do {
+    if args.contains("--sweep") { print(header) }
     switch args.first {
     case "latency": try hardwareBenchmark()
-    case "fixture" where args.count >= 2:
-        let labels = args.count > 2 && !args[2].hasPrefix("--") ? args[2] : "eval/labels/couch-drums-labels.json"
-        try evaluate(fixture(args[1], labels: labels))
+    case "fixture", "training":
+        guard args.count >= 2 else { throw BenchError.invalid }
+        let training = args.first == "training"
+        let labels =
+            !training && args.count > 2 && !args[2].hasPrefix("--")
+            ? args[2] : "eval/labels/couch-drums-labels.json"
+        let hits = try JSONDecoder().decode([Hit].self, from: Data(contentsOf: URL(fileURLWithPath: labels)))
+        let split = try ChronologicalSplit(reference: hits)
+        let name = training ? "dev" : option("--split") ?? "full"
+        let parts =
+            name == "all"
+            ? ChronologicalSplit.Part.allCases : [ChronologicalSplit.Part(rawValue: name)].compactMap { $0 }
+        guard !parts.isEmpty else { throw BenchError.invalid }
+        let data = try fixture(
+            args[1], labels: split.select(hits, name == "dev" ? .dev : .full),
+            before: name == "dev" ? split.boundary : nil, videoOnly: training)
+        if training {
+            guard args.count == 3 else { throw BenchError.invalid }
+            try exportTraining(data, boundary: split.boundary, path: args[2])
+        } else {
+            try evaluate(data, split: split, parts: parts)
+        }
     case "session" where args.count >= 2: try evaluate(Replay(url: URL(fileURLWithPath: args[1])))
     case "synthetic":
         for i in 0..<3 {
