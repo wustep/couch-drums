@@ -6,12 +6,8 @@ swift test -c release
 swift build -c release --product couch-drums-eval
 python3 -m unittest discover -s eval -p 'test_*.py'
 shasum -a 256 -c eval/r7/media.sha256
-bin=.build/release/couch-drums-eval
+shasum -a 256 -c eval/r8/media.sha256
 out=build/release-check
 mkdir -p "$out"
-"$bin" scenes synthetic > "$out/synthetic.csv"
-"$bin" scenes dev > "$out/dev.csv"
-"$bin" scenes sealed > "$out/sealed.csv"
-"$bin" fixture "${1:-fixtures/couch-drums.mp4}" --sweep --r7 --split validation > "$out/fixture.csv"
-"$bin" fixture "${1:-fixtures/couch-drums.mp4}" --sweep --r7 --split validation --quantum 32 > "$out/fixture-32.csv"
-python3 eval/release.py "$out" | tee "$out/gate.txt"
+python3 eval/round8.py "$out" --fixture "${1:-fixtures/couch-drums.mp4}"
+python3 eval/release.py "$out" --round8 | tee "$out/gate.txt"

@@ -65,7 +65,7 @@ CDOnset cd_detect(CDDetector *d, const float *x, int n, double time, double rate
     // All measurements end in this block. No post-trigger wait.
     float tail = d->tailPeak;
     d->tailPeak = fmaxf(peak, tail*expf(-n/(rate*0.100)));
-    if (!attack || offset < 0 || time < d->until) return none;
+    if (!attack || offset < 0 || time + offset/rate < d->until) return none;
     // A calibrated monitor raises the raw floors just before the next
     // stroke. In that case compare its edge to the actual monitor bound.
     bool clearsMonitor = edge >= 1.5f*threshold + 1.15f*slopeReference;
@@ -73,11 +73,25 @@ CDOnset cd_detect(CDDetector *d, const float *x, int n, double time, double rate
     if (!(reference > threshold * 0.25f && clearsMonitor)) {
         // A quiet, sharp follow-up can still clear a resonating low note.
         bool sharp = edge >= fmaxf(0.25f * tail, 2.0f * threshold);
-        if ((!sharp && peak < 0.70f * tail) || (high < 7 * fast && rms < 7 * slow)) return none;
+        // A full-bodied attack can ride on an earlier note. It need only
+        // clear the two attack floors above, while small handling noises
+        // must emerge much further from the local noise floor.
+        bool strong = peak >= 8 * threshold && high >= 0.7f * threshold;
+        // During the initial rebound, require a renewed edge or a large
+        // energy step. A clean flam can pass as soon as the guard expires.
+        bool early = d->until > 0 && time - d->lastHit < 0.060;
+        if (early) {
+            bool separated = rms > 4 * slow || high > 12 * fast
+                          || (peak >= 0.95f * tail && edge >= 0.55f * tail && high > 5 * fast);
+            if (!separated || edge < 0.40f * tail || peak < 0.60f * tail) return none;
+        }
+        if (!strong && high < 7 * fast && rms < 7 * slow) return none;
+        if (!sharp && peak < (strong ? 0.45f : 0.70f) * tail) return none;
     }
     // A sharp physical transient can be quieter than a bass-heavy echo.
     // Require independent evidence above the calibrated speaker slope.
     if (peak < threshold + reference && !clearsMonitor) return none;
-    d->until = time + (d->refractory > 0 ? d->refractory : 0.055);
+    d->lastHit = time + offset/rate;
+    d->until = d->lastHit + (d->refractory > 0 ? d->refractory : 0.016);
     return (CDOnset){time + offset/rate, peak};
 }

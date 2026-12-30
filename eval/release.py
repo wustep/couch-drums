@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Round 7 cross-scene gate. Recompute performance from raw counts and locked support."""
+"""Round 7 and 8 cross-scene gate. Recompute performance from raw counts and locked support."""
 import csv
 from collections import Counter, defaultdict
 from itertools import product
@@ -19,11 +19,19 @@ SYNTHETIC = {
 }
 
 
-def support():
+def support(round8=False):
     records = json.loads(Path(__file__).with_name("scenes.json").read_text())
     if (len(set(s["stem"] for s in records)) != 14 or len(set(s["name"] for s in records)) != 14
             or Counter(s["split"] for s in records) != {"dev": 7, "sealed": 7}):
         raise ValueError("Expected 14 distinct scenes partitioned 7 + 7")
+    if round8:
+        fresh = json.loads(Path(__file__).with_name("r8").joinpath("scenes.json").read_text())
+        records += fresh
+        old = Path(__file__).with_name("r7")
+        exposed = (old/"screening.sha256").read_text() + (old/"media.sha256").read_text()
+        if (len(records) != 22 or any(r["split"] != "fresh" or r["stem"] in exposed for r in fresh)
+                or len({s["stem"] for s in records}) != 22 or len({s["name"] for s in records}) != 22):
+            raise ValueError("Round 8 requires eight previously unseen takes")
     scenes = {}
     for record in records:
         labels = {}
@@ -71,7 +79,7 @@ def metrics(rows):
                 zoned_f1=2*correct/(expected+detected))
 
 
-def verify(row, labels):
+def verify(row, labels, guard=55):
     """Data integrity failures apply to controls and development runs as well."""
     zones = breakdown(row)
     if {z: n for z, (_, n) in zones.items()} != labels:
@@ -87,7 +95,7 @@ def verify(row, labels):
         raise ValueError("Inconsistent timing, note or chord counts")
     mode = row["mode"]
     if (row["model"] != ("round6" if mode == "round6" else "automatic") or row["lookahead_ms"] != "0"
-            or row["retrigger_ms"] != "55" or row["attack_ms"] != ("5" if mode == "assisted" else "0")):
+            or row["retrigger_ms"] != str(guard) or row["attack_ms"] != ("5" if mode == "assisted" else "0")):
         raise ValueError("Model or timing protocol changed")
     accepted = [int(v) for v in row["accepted"].split("|")] if row["accepted"] else []
     if (len(accepted) != (len(labels) if mode in TARGETS else 0) or any(not 0 <= v <= 6 for v in accepted)
@@ -127,7 +135,7 @@ def read(path):
         return list(csv.DictReader(file))
 
 
-def check_fixture(root):
+def check_fixture(root, round8=False):
     # Require both secondary sanity tables, never use their scores for release.
     for q in QUANTA:
         rows = read(root/("fixture.csv" if q == 64 else "fixture-32.csv"))
@@ -137,18 +145,34 @@ def check_fixture(root):
             if (r["scene"] != "fixture" or r["split"] != "validation" or int(r["quantum"]) != q
                     or r["model"] != "automatic" or r["default_model"] != "automatic" or r["predict"] != "1"
                     or r["surface_audio"] != "0" or r["trigger"] != "Mic + camera" or float(r["lookahead_ms"])
-                    or int(r["expected"]) != 210 or int(r["chords"]) != 24 or float(r["retrigger_ms"]) != 55):
+                    or int(r["expected"]) != 210 or int(r["chords"]) != 24 or float(r["retrigger_ms"]) != (16 if round8 else 55)):
                 raise ValueError("Invalid couch validation protocol")
 
+        if round8:
+            guided = read(root/("guided.csv" if q == 64 else "guided-32.csv"))
+            if len(guided) != 4:
+                raise ValueError("Incomplete calibrated couch table")
+            for cold, r in zip(rows, guided):
+                fields = ("scene", "split", "quantum", "model", "lag_ms", "trigger", "default_model",
+                          "predict", "expected", "chords", "lookahead_ms", "surface_audio", "retrigger_ms",
+                          "raw_onsets", "groups", "onsets_matched")
+                accepted = [int(v) for v in r["accepted"].split("|")]
+                if (any(cold[k] != r[k] for k in fields) or r["groups"] != "184"
+                        or cold["accepted"] or cold["visual_profiles"] != "0" or len(accepted) != 9
+                        or any(not 0 <= k <= 6 for k in accepted) or not 1 <= int(r["visual_profiles"]) <= accepted.count(6)
+                        or r["audio_profiles"] != "0" or cold["audio_profiles"] != "0"):
+                    raise ValueError("Couch guide leaked audio, changed onsets or used invalid support")
 
-def gate(root, report=False):
-    scenes = support()
+
+def gate(root, report=False, round8=False):
+    scenes = support(round8)
+    test = "fresh" if round8 else "sealed"
     index = {}
     comparisons = defaultdict(list)
     totals = defaultdict(list)
     errors = []
     evaluated = 0
-    for split in ("dev", "sealed", "synthetic"):
+    for split in (("dev", "sealed", "fresh", "synthetic") if round8 else ("dev", "sealed", "synthetic")):
         for row in read(root/(split+".csv")):
             name, mode = row["scene"], row["mode"]
             q, ms = int(row["quantum"]), int(row["lag_ms"])
@@ -156,12 +180,12 @@ def gate(root, report=False):
             if (row["split"] != split or (split, name) not in scenes or mode not in MODES
                     or q not in QUANTA or ms not in LAGS or key in index):
                 raise ValueError(f"Unexpected or duplicate row {key}")
-            verify(row, scenes[split, name])
+            verify(row, scenes[split, name], 16 if round8 else 55)
             index[key] = row
             comparisons[split, name, q].append(row)
             group = name.split("-")[0] if split == "synthetic" else split
             totals[group, mode, q, ms].append(row)
-            if split != "dev" and mode in TARGETS:
+            if split in (test, "synthetic") and mode in TARGETS:
                 evaluated += 1
                 why = failures(row)
                 if why:
@@ -171,11 +195,12 @@ def gate(root, report=False):
         raise ValueError(f"Missing {len(expected-set(index))} rows")
     for rows in comparisons.values():
         check_controls(rows)
-    check_fixture(root)
+    check_fixture(root, round8)
     if report:
         print("Zero camera look-ahead  ·  5 ms microphone capture in assisted mode only")
         print("split      mode      frames  lag   zoned P  zoned R   macro    min    correct/emitted/reference  chords")
-        for key in product(("sealed", "synthetic", "chords", "dev"), (*TARGETS, "cold", "round6"), QUANTA, LAGS):
+        groups = (test, "synthetic", "chords", "dev") + (("sealed",) if round8 else ())
+        for key in product(groups, (*TARGETS, "cold", "round6"), QUANTA, LAGS):
             split, mode, q, ms = key
             rows = totals[key]
             m = metrics(rows)
@@ -183,13 +208,15 @@ def gate(root, report=False):
                              for x in ("correct", "detected", "expected", "complete", "chords"))
             print(f"{split:<10} {mode:<9}  {q:>4}  {ms:>3}  {m['zoned_precision']:>7.2%}  {m['zoned_recall']:>7.2%}"
                   f"  {m['macro']:>6.2%} {m['minimum']:>6.2%}      {c:>3} / {d:>3} / {e:>3}            {k}/{n}")
-        print(f"\n{len(errors)} of {evaluated} gated scene rows failed. Dev, controls and couch scores are diagnostic.")
+        print(f"\n{len(errors)} of {evaluated} gated scene rows failed. Only the current test split and synthetic guided modes are gated.")
     return errors
 
 
 if __name__ == "__main__":
     try:
-        problems = gate(Path(sys.argv[1] if len(sys.argv) > 1 else "eval/r7"), report=True)
+        r8 = "--round8" in sys.argv
+        root = next((a for a in sys.argv[1:] if a != "--round8"), "eval/r8" if r8 else "eval/r7")
+        problems = gate(Path(root), report=True, round8=r8)
     except (ValueError, OSError, KeyError, TypeError, ZeroDivisionError) as exc:
         problems = [f"Invalid evidence: {exc}"]
     for problem in problems:

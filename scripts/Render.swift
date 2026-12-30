@@ -52,9 +52,11 @@ struct Render {
             }
             for view
                 in (phone
-                ? ["live", "landscape", "settings", "connect", "paired"]
-                : ["live", "settings", "connect", "paired"])
+                ? ["live", "guide", "landscape", "settings", "connect", "paired"]
+                : ["live", "guide", "settings", "connect", "paired"])
             {
+                studio.learningZone = view == "guide" ? setup.zones.firstIndex { $0.id == "snare" } : nil
+                studio.guideTaps = view == "guide" ? 3 : 0
                 let connect = view == "connect" || view == "paired"
                 let settings = view == "settings" || connect
                 if connect {
@@ -83,7 +85,7 @@ struct Render {
                 else { throw CocoaError(.fileWriteUnknown) }
                 let url = URL(
                     fileURLWithPath:
-                        "build/screenshots/r6-\(phone ? "ios" : "mac")-\(view).png")
+                        "build/screenshots/r8-\(phone ? "ios" : "mac")-\(view).png")
                 try png.write(to: url)
                 print(url.path)
             }

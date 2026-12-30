@@ -348,7 +348,8 @@ struct LiveStage: View {
         _ ctx: inout GraphicsContext, size: CGSize,
         now: Double = CMClockGetTime(CMClockGetHostTimeClock()).seconds
     ) {
-        guard studio.preferences.overlays || studio.editing else { return }
+        let target = studio.learningZone ?? studio.reviewZone
+        guard target != nil || studio.preferences.overlays || studio.editing else { return }
         func xy(_ p: Point) -> CGPoint {
             CGPoint(x: p.reflected(studio.preferences.mirrored).x * size.width, y: p.y * size.height)
         }
@@ -361,6 +362,7 @@ struct LiveStage: View {
         let zones = studio.editing ? studio.setup.zones : studio.anchored
         var labels = [(center: CGPoint, name: String, color: Color, active: Bool)]()
         for (index, zone) in zones.enumerated() {
+            if let target, target != index { continue }
             let selected = studio.editing && studio.selected == index
             let hit = studio.history.last { $0.zone == zone.id }
             let age = now - (hit?.time ?? -1)
@@ -369,7 +371,7 @@ struct LiveStage: View {
             var polygon = Path()
             polygon.addLines(zone.points.map(xy))
             polygon.closeSubpath()
-            let impact = light * (0.45 + 0.55 * Double(hit?.velocity ?? 0) / 127)
+            let impact = target == index ? 0.45 : light * (0.45 + 0.55 * Double(hit?.velocity ?? 0) / 127)
             let weight = (selected ? 2.5 : 1.5) + impact * 1.5
             ctx.fill(
                 polygon, with: .color(tint.opacity((selected ? 0.28 : 0.12) + 0.66 * impact)),

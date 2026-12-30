@@ -2,6 +2,7 @@
 Owens et al., Visually Indicated Sounds (CVPR 2016), https://andrewowens.com/vis/
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import io
 from pathlib import Path
@@ -57,14 +58,20 @@ def extract(entry, dest):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenes", action="store_true", help="Get Round 7 splits and the bins diagnostic")
+    parser.add_argument("--fresh", action="store_true", help="Get the frozen Round 8 takes")
     args = parser.parse_args()
     takes = TAKES
     if args.scenes:
         scenes = json.loads(Path("eval/scenes.json").read_text())
         takes = [s["stem"] for s in scenes] + [TAKES[1]]
+    if args.fresh:
+        fresh = json.loads(Path("eval/r8/scenes.json").read_text())
+        takes = (takes if args.scenes else []) + [s["stem"] for s in fresh]
     ROOT.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(Tail(fetch(SIZE - 1048576, 1048576))) as directory:
-        for take in takes:
+        def download(take):
             for suffix in ["_times.txt", "_mic.mp4", "_mic.wav"]:
                 name = take + suffix
                 extract(directory.getinfo("vis-data/" + name), ROOT/name)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(download, takes))

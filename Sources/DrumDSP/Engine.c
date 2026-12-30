@@ -110,7 +110,7 @@ CDKit *cd_create(void) {
     mach_timebase_info(&info);
     s->scale = 1e-9 * info.numer / info.denom;
     s->probeIndex = 480;
-    s->master=1; s->refractory=.055; s->countCommand=-1; s->clickIndex=480;
+    s->master=1; s->refractory=.016; s->countCommand=-1; s->clickIndex=480;
     s->focus.chord=(CDChord){{.zone=-1},{.zone=-1},{.zone=-1}};
     s->inputRate=s->outputRate=48000;
     cd_settings(s,.018,.004,.18,0,true);
@@ -300,12 +300,13 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
         CDImpact *p=&s->pending;
         int start=0;
         if (onset.peak>0) {
-            p->generation=mode; p->time=onset.time; p->block=time; p->peak=onset.peak; p->count=0;
+            p->generation=mode; p->time=onset.time; p->block=time; p->peak=onset.peak; p->count=0; p->monitorBound=0;
             start=(int)llround((onset.time-t)*s->inputRate);
         } else if (p->generation!=mode || !p->count) continue;
         if (start<0 || start>=n || fabs(t+start/s->inputRate-p->time-p->count/s->inputRate)>.001) {
             p->count=0; continue;
         }
+        p->monitorBound=fmaxf(p->monitorBound,peak);
         int goal=(int)fmin(960,round(.005*s->inputRate));
         int take=goal-p->count;
         if (take>n-start) take=n-start;

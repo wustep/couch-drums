@@ -64,3 +64,28 @@ class SceneGateTests(unittest.TestCase):
             self.assertRaises(ValueError, release.gate, Path(root))
             rows["sealed"].extend([dropped, dropped])
             self.assertRaises(ValueError, release.gate, Path(root))
+
+    def test_round8_uses_distinct_takes_and_requires_the_new_guard(self):
+        scenes = release.support(round8=True)
+        self.assertEqual(len(scenes), 28)
+        self.assertEqual(sum(sum(v.values()) for (part, _), v in scenes.items() if part == "fresh"), 188)
+        support = scenes["synthetic", "synthetic-0"]
+        self.assertRaises(ValueError, release.verify, self.row, support, 16)
+        release.verify(dict(self.row, retrigger_ms="16"), support, 16)
+
+    def test_couch_guide_cannot_add_audio_or_change_onsets(self):
+        def row(q, ms, guided):
+            return dict(self.row, scene="fixture", split="validation", quantum=str(q), lag_ms=str(ms),
+                        trigger="Mic + camera", predict="1", expected="210", chords="24", surface_audio="0",
+                        retrigger_ms="16", default_model="automatic", groups="184", raw_onsets="180",
+                        onsets_matched="179", accepted="6|6|6|6|6|6|6|0|3" if guided else "",
+                        visual_profiles="7" if guided else "0")
+        tables = {kind+suffix: [row(q, ms, kind == "guided") for ms in release.LAGS]
+                  for kind in ("fixture", "guided") for q, suffix in ((32, "-32"), (64, ""))}
+        with patch("release.read", side_effect=lambda path: tables[path.stem]):
+            release.check_fixture(Path(), round8=True)
+            for change in [dict(audio_profiles="1"), dict(onsets_matched="180"), dict(accepted="7|2")]:
+                original = tables["guided"][0]
+                tables["guided"][0] = dict(original, **change)
+                self.assertRaises(ValueError, release.check_fixture, Path(), True)
+                tables["guided"][0] = original

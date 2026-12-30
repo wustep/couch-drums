@@ -6,15 +6,29 @@ public struct SurfaceSignature: Codable, Equatable, Sendable {
     let values: [Float]
     // Optional so profiles learned before spectral matching still decode.
     private let bands: [Float]?
+    // Twelve signed time-bin averages capture the low-frequency attack
+    // shape. Only an aggregate over six examples is saved with a setup.
+    private let shape: [Float]?
+    private let shapeSpread: Float?
     private static let edges = [0, 1, 2, 3, 4, 6, 8, 11, 15, 20, 26, 34, 46, 64, 84]
     static let lags = [1, 2, 3, 5, 8, 12, 18, 24, 32, 48, 64, 80]
     static let count = lags.count + 1
-    public init?(samples: [Float], rate: Double) {
+    public init?(samples: [Float], rate: Double, monitorBound: Float = 0) {
+        shapeSpread = nil
+        spread = nil
+        bandSpread = nil
         guard (16000...192000).contains(rate), samples.count >= Int((rate * 0.005).rounded()) else { return nil }
         let n = Int((rate * 0.005).rounded())
         let x = samples.prefix(n)
+        // The delayed speaker envelope is deliberately an upper bound.
+        // Fall back to video if the captured attack may be monitor dominated.
+        guard monitorBound == 0 || (x.map(abs).max() ?? 0) > monitorBound * 2.5 else { return nil }
         let power = x.reduce(Float(0)) { $0 + $1 * $1 }
         guard power.isFinite && power > 1e-7 else { return nil }
+        var bins = [Float](repeating: 0, count: 12)
+        for i in 0..<n { bins[i * bins.count / n] += x[i] }
+        let length = sqrt(bins.reduce(Float(0)) { $0 + $1 * $1 })
+        shape = length > 0.0001 ? bins.map { $0 / length } : nil
         var a = [Float]()
         for lag in Self.lags {
             let step = max(1, Int((Double(lag) * rate / 48000).rounded()))
@@ -48,39 +62,78 @@ public struct SurfaceSignature: Codable, Equatable, Sendable {
         let mean = spectrum.reduce(0, +) / Float(max(1, spectrum.count))
         bands = spectrum.isEmpty ? nil : spectrum.map { $0 - mean }
     }
-    private init(_ mean: [Float], bands: [Float]?) {
+    // Sum of the component variances over six guide taps. Missing spread
+    // means a pre-R8 profile. It cannot authorize an acoustic substitution.
+    private let spread: Float?
+    private let bandSpread: Float?
+    private static func distance(_ x: [Float], _ y: [Float]) -> Float {
+        var d: Float = 0
+        for i in x.indices {
+            let e = x[i] - y[i]
+            d += e * e
+        }
+        return d
+    }
+    private init(
+        _ mean: [Float], bands: [Float]?, spread: Float, bandSpread: Float?,
+        contour: (mean: [Float], spread: Float)?
+    ) {
+        shape = contour?.mean
+        shapeSpread = contour?.spread
         values = mean
         self.bands = bands
+        self.spread = spread
+        self.bandSpread = bandSpread
     }
     var valid: Bool {
-        guard values.count == Self.count, values.allSatisfy({ (-1...1).contains($0) }) else { return false }
+        guard values.count == Self.count, values.allSatisfy({ (-1...1).contains($0) }),
+            [spread, bandSpread, shapeSpread].compactMap({ $0 }).allSatisfy({ $0.isFinite && $0 >= 0 })
+        else { return false }
+        if let shape, shape.count != 12 || !shape.allSatisfy({ (-1...1).contains($0) }) { return false }
         guard let bands else { return true }
         return bands.count == Self.edges.count - 1 && bands.allSatisfy { abs($0) < 20 }
     }
     public static func learn(_ strikes: [Self]) -> Self? {
         guard strikes.count == 6, strikes.allSatisfy(\.valid) else { return nil }
-        func centroid(_ samples: [[Float]]) -> [Float]? {
+        func stats(_ samples: [[Float]]) -> (mean: [Float], spread: Float)? {
             guard samples.count == 6 else { return nil }
-            return samples[0].indices.map { i in samples.reduce(Float(0)) { $0 + $1[i] } / 6 }
+            let mean = samples[0].indices.map { i in samples.reduce(Float(0)) { $0 + $1[i] } / 6 }
+            let variance = samples.reduce(Float(0)) { $0 + distance($1, mean) } / 5
+            return (mean, variance)
         }
-        return Self(centroid(strikes.map(\.values))!, bands: centroid(strikes.compactMap(\.bands)))
+        let shape = stats(strikes.map(\.values))!
+        let spectrum = stats(strikes.compactMap(\.bands))
+        return Self(
+            shape.mean, bands: spectrum?.mean, spread: shape.spread, bandSpread: spectrum?.spread,
+            contour: stats(strikes.compactMap(\.shape)))
     }
-    /// Abstain on ambiguous pairs, unseen materials or incomplete training.
+
+    /// Compare between-pad distance with measured within-pad variation.
+    /// Each feature family must earn its own vote, even if another separates.
+    private func distinct(from other: Self, spectral: Bool) -> Bool {
+        guard let a = spectral ? bands : values, let b = spectral ? other.bands : other.values,
+            let u = spectral ? bandSpread : spread, let v = spectral ? other.bandSpread : other.spread
+        else { return false }
+        return Self.distance(a, b) > max(spectral ? 1.2 : 0.08, 1.5 * (u + v))
+    }
+    func distinguishable(from other: Self) -> Bool {
+        distinct(from: other, spectral: false) || distinct(from: other, spectral: true)
+    }
+    private func trained(_ zones: [Zone]) -> [Int] {
+        zones.indices.filter { !zones[$0].cameraOnly && zones[$0].acoustic?.valid == true }
+    }
     public func classify(_ zones: [Zone]) -> Int? {
         guard valid else { return nil }
-        let trained = zones.indices.filter { !zones[$0].cameraOnly && zones[$0].acoustic?.valid == true }
-        guard trained.count >= 2 else { return nil }
-        func nearest(_ features: [Float], limit: Float, key: (Self) -> [Float]?) -> Int? {
+        let indices = trained(zones)
+        guard indices.count >= 2 else { return nil }
+        func nearest(_ features: [Float], limit: Float, spectral: Bool) -> Int? {
             var best = Float.infinity
             var second = Float.infinity
             var selected: Int?
-            for i in trained {
-                guard let profile = key(zones[i].acoustic!) else { return nil }
-                var distance: Float = 0
-                for j in features.indices {
-                    let d = features[j] - profile[j]
-                    distance += d * d
-                }
+            for i in indices {
+                let surface = zones[i].acoustic!
+                guard let profile = spectral ? surface.bands : surface.values else { return nil }
+                let distance = Self.distance(features, profile)
                 if distance < best {
                     second = best
                     best = distance
@@ -89,12 +142,68 @@ public struct SurfaceSignature: Codable, Equatable, Sendable {
                     second = distance
                 }
             }
-            return best < limit && best < second * 0.67 ? selected : nil
+            guard let i = selected, best < limit, best < second * 0.60,
+                indices.allSatisfy({ j in
+                    j == i || zones[i].acoustic!.distinct(from: zones[j].acoustic!, spectral: spectral)
+                })
+            else { return nil }
+            return i
         }
-        if let timbre = nearest(values, limit: 0.45, key: { $0.values }) { return timbre }
+        if let timbre = nearest(values, limit: 0.45, spectral: false) { return timbre }
         guard let bands else { return nil }
-        return nearest(bands, limit: Float(bands.count) * 0.7, key: { $0.bands })
+        return nearest(bands, limit: Float(bands.count) * 0.7, spectral: true)
     }
+
+    /// Some surfaces have phase-stable attacks. Fit a convex combination
+    /// of two learned contours only if every guide is repeatable and
+    /// separated. A pair must beat every single and competing pair.
+    func coherentRoutes(_ zones: [Zone]) -> [Int]? {
+        let indices = trained(zones)
+        guard valid, let shape, indices.count >= 2, indices.count == zones.filter({ !$0.cameraOnly }).count,
+            indices.allSatisfy({ i in
+                guard let a = zones[i].acoustic, let u = a.shapeSpread, u < 0.06, let x = a.shape else {
+                    return false
+                }
+                return indices.allSatisfy { j in
+                    guard i != j else { return true }
+                    guard let b = zones[j].acoustic, let v = b.shapeSpread, let y = b.shape else { return false }
+                    return Self.distance(x, y) > max(0.25, 4 * (u + v))
+                }
+            })
+        else { return nil }
+        let singles = indices.map { ($0, Self.distance(shape, zones[$0].acoustic!.shape!)) }.sorted {
+            $0.1 < $1.1
+        }
+        let single = singles[0].1
+        if single < 0.03 { return [singles[0].0] }
+        var best = Float.infinity
+        var runnerUp = Float.infinity
+        var winner = [Int]()
+        for (k, i) in indices.enumerated() {
+            let a = zones[i].acoustic!.shape!
+            for j in indices.dropFirst(k + 1) {
+                let b = zones[j].acoustic!.shape!
+                let separation = Self.distance(a, b)
+                var projection: Float = 0
+                for n in shape.indices { projection += (shape[n] - a[n]) * (b[n] - a[n]) }
+                let mix = projection / separation
+                guard (0.13...0.87).contains(mix) else { continue }
+                let error = Self.distance(shape, a) - projection * mix
+                if error < best {
+                    runnerUp = best
+                    best = error
+                    winner = mix > 0.5 ? [j, i] : [i, j]
+                } else {
+                    runnerUp = min(runnerUp, error)
+                }
+            }
+        }
+        guard best < 0.12, best < single * 0.44, best < runnerUp * 0.60 else {
+            return single < 0.12 && single < singles[1].1 * 0.45 ? [singles[0].0] : nil
+        }
+        return winner
+    }
+
 }
 
 extension Setup {
@@ -147,8 +256,11 @@ extension Setup {
         return surfaceRoutes(visual: focus.zones, signature: signature)
     }
     public func surfaceRoutes(visual: [Int], signature: SurfaceSignature?) -> [Int] {
-        guard useSurfaceAudio == true, visual.count <= 1, let picked = signature?.classify(zones)
+        guard useSurfaceAudio == true, visual.count <= 1, let signature,
+            visual.allSatisfy({ zones.indices.contains($0) && zones[$0].acoustic != nil && !zones[$0].cameraOnly }
+            )
         else { return visual }
-        return [picked]
+        if let match = signature.coherentRoutes(zones) { return match }
+        return signature.classify(zones).map { [$0] } ?? visual
     }
 }

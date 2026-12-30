@@ -93,7 +93,15 @@ private struct SceneRun {
         let start = Int((time * rate).rounded())
         let end = start + Int((0.005 * rate).rounded())
         guard start >= 0, end <= replay.mic.count else { return nil }
-        return SurfaceSignature(samples: Array(replay.mic[start..<end]), rate: rate)
+        var bound: Float = 0
+        let setup = replay.session.setup
+        if setup.bleedRejection && !replay.speaker.isEmpty {
+            let delay = Int(rate * setup.bleedDelay)
+            let lo = max(0, start - delay - Int(rate * 0.004))
+            let hi = min(replay.speaker.count, end - delay + Int(rate * 0.004))
+            if lo < hi { bound = (replay.speaker[lo..<hi].map(abs).max() ?? 0) * setup.bleedGain }
+        }
+        return SurfaceSignature(samples: Array(replay.mic[start..<end]), rate: rate, monitorBound: bound)
     }
 
     func learn(onsets: [Double], delay: Double) -> (Setup, [Int]) {
@@ -147,6 +155,7 @@ private struct SceneRun {
             let (setup, accepted) = learn(onsets: guideOnsets, delay: delay)
             var calibrated = play
             calibrated.session.setup = setup
+            for i in setup.zones.indices { calibrated.session.setup.zones[i].acoustic = nil }
             guard engine.model == .selected, engine.predict, setup.lookAhead == 0,
                 setup.trigger == .fused, setup.useSurfaceAudio != true,
                 setup.zones.allSatisfy({ !$0.cameraOnly })
@@ -218,9 +227,12 @@ func sceneSweep(_ part: String, root: String) throws {
             }
         }
     } else {
-        guard part == "dev" || part == "sealed" else { throw BenchError.invalid }
-        let url = URL(fileURLWithPath: "eval/scenes.json")
+        guard ["dev", "sealed", "fresh"].contains(part) else { throw BenchError.invalid }
+        let url = URL(fileURLWithPath: part == "fresh" ? "eval/r8/scenes.json" : "eval/scenes.json")
         let records = try JSONDecoder().decode([Recording].self, from: Data(contentsOf: url))
-        for record in records where record.split == part { try record.decode(root).run() }
+        let name = ProcessInfo.processInfo.environment["COUCH_SCENE"]
+        let selected = records.filter { $0.split == part && (name == nil || name == $0.name) }
+        guard !selected.isEmpty else { throw BenchError.invalid }
+        for record in selected { try record.decode(root).run() }
     }
 }

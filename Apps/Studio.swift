@@ -66,6 +66,10 @@ final class Studio: ObservableObject {
     @Published var cameraFallback = false
     @Published var padIndex: Int?
     @Published var learningZone: Int?
+    @Published var reviewZone: Int?
+    @Published var guideTaps = 0
+    var guideZones: [Int] { setup.zones.indices.filter { !setup.zones[$0].cameraOnly } }
+    var canLearn: Bool { canRecord && setup.trigger == .fused && !cameraFallback && !guideZones.isEmpty }
     private var surfaceGuide = SurfaceGuide()
     @Published var inputs: [SoundDevice] = []
     @Published var outputs: [SoundDevice] = []
@@ -183,7 +187,7 @@ final class Studio: ObservableObject {
     }
     var zone: Zone { setup.zones[max(0, min(selected, setup.zones.count - 1))] }
     var quanta: String { "\(audio.backend) · \(audio.frames) frames · \(Int(audio.outputRate)) Hz" }
-    var isCalibrating: Bool { calibrating || padIndex != nil || learningZone != nil }
+    var isCalibrating: Bool { calibrating || padIndex != nil || learningZone != nil || reviewZone != nil }
     var busy: Bool { guiding || isCalibrating || testingEcho || testingLatency }
     var canRecord: Bool { live && videoReady && (audio.hasInput || preview) && !busy && !sensor && !editing }
     var roundTrip: RoundTrip? {
@@ -575,7 +579,7 @@ final class Studio: ObservableObject {
             }
         }
         while let event = audio.poll() {
-            if learningZone != nil { continue }
+            if learningZone != nil || reviewZone != nil { continue }
             guard setup.zones.indices.contains(event.zone) else { continue }
             let verified = !testingLatency || probeCalibration?.matches(event.input - audio.probeTime) == true
             if verified && event.mic && event.latency >= 0 && event.latency < 1 {
@@ -653,19 +657,35 @@ final class Studio: ObservableObject {
         setup.zones = anchored
         generation = analyzer.reset(setup)
     }
+    func startSurfaceGuide() {
+        guard canLearn, let first = guideZones.first else { return }
+        selected = guideZones.first { setup.zones[$0].visual?.isScene != true } ?? first
+        learnSurface()
+    }
+    func continueGuide(retry: Bool = false) {
+        guard let current = learningZone ?? reviewZone else { return }
+        let next = retry ? current : guideZones.first { $0 > current }
+        cancelCalibration()
+        guard let next else { return }
+        selected = next
+        learnSurface()
+    }
     func learnSurface() {
-        guard canRecord, setup.zones.indices.contains(selected), !zone.cameraOnly,
+        guard canLearn, setup.zones.indices.contains(selected), !zone.cameraOnly,
             (16000...192000).contains(audio.rate)
         else { return }
         endLearning()
+        tutorial = nil
         learningZone = selected
         analyzer.collect(selected)
-        prompt = zone.name + " · Tap 1/6"
+        prompt = ""
         configure()
         panel = nil
     }
     private func endLearning() {
         learningZone = nil
+        reviewZone = nil
+        guideTaps = 0
         analyzer.collect(nil)
         surfaceGuide = SurfaceGuide()
     }
@@ -673,18 +693,16 @@ final class Studio: ObservableObject {
         guard let i = learningZone, setup.zones.indices.contains(i) else { return }
         surfaceGuide.observe(time: time, signature: signature, vector: analyzer.example(at: time + setup.lookAhead))
         if !surfaceGuide.complete {
-            prompt = setup.zones[i].name + " · Tap " + String(surfaceGuide.count + 1) + "/6"
+            guideTaps = surfaceGuide.count
             return
         }
         var learned = setup.zones[i]
         surfaceGuide.apply(to: &learned)
         endLearning()
         prompt = ""
+        reviewZone = i
+        guideTaps = 6
         setup.zones[i] = learned
-        message =
-            learned.visual == nil
-            ? "Saved the mic profile. Repeat with visible movement to learn motion."
-            : "Learned six taps on " + learned.name + ". Surface audio is optional in Playing."
     }
     func forgetSurface() {
         var edited = setup

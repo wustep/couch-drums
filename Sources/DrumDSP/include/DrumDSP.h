@@ -8,7 +8,7 @@
 
 typedef struct {
     float envelope, treble, previous, priorLevel, priorTreble, olderLevel, olderTreble, tailPeak;
-    double until, lastEnd, refractory;
+    double until, lastEnd, refractory, lastHit;
 } CDDetector;
 typedef struct { double time; float peak; } CDOnset;
 float cd_splitPeak(float peak, int notes);
@@ -39,7 +39,7 @@ bool cd_focus(CDKit *s, CDRoute primary, CDRoute secondary);
 bool cd_play(CDKit *s, CDRoute route, int velocity, double time);
 bool cd_poll(CDKit *s, CDEvent *event);
 // Opt-in, live-only early mic window. Captured after native onset/bleed gating.
-typedef struct { double time, block; float peak; int count; unsigned generation; float pcm[960]; } CDImpact;
+typedef struct { double time, block; float peak, monitorBound; int count; unsigned generation; float pcm[960]; } CDImpact;
 unsigned cd_surfaceMode(CDKit *s, bool enabled);
 bool cd_readImpact(CDKit *s, CDImpact *impact);
 const float *cd_impactSamples(const CDImpact *impact);

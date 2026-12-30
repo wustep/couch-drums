@@ -229,8 +229,8 @@ struct Welcome: View {
                 "skew", "Line up the zones",
                 "Tap Zones and drag each outline or its corners. Choose a kit and try a few taps.")
             step(
-                "hands.clap", "Calibrate in Settings",
-                "In Camera, clap three times. In Audio, measure speaker bleed with a click. In Mix, play two soft and two firm hits per pad."
+                "hand.tap", "Learn each zone",
+                "Follow the clap and speaker checks, then tap each highlighted zone six times. Use Learn zones again if the camera moves."
             )
             VStack(spacing: 10) {
                 Button {
@@ -692,7 +692,7 @@ struct StudioSettings: View {
         }.disabled(studio.busy)
         group("Learn a surface") {
             action("Six taps · " + studio.zone.name, "waveform.and.mic") { studio.learnSurface() }
-                .disabled(!studio.canRecord || studio.zone.cameraOnly)
+                .disabled(!studio.canLearn || studio.zone.cameraOnly)
             if studio.zone.acoustic != nil || studio.zone.visual != nil {
                 Text(studio.zone.visual?.isScene == true
                     ? "Motion learned for this camera view"
@@ -700,6 +700,9 @@ struct StudioSettings: View {
                     .font(.caption).foregroundStyle(dim).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, 8)
                 rule
+                ForEach(studio.setup.guidance(for: studio.selected), id: \.self) { tip in
+                    Text(tip).font(.caption).foregroundStyle(Color.ember).padding(.bottom, 5)
+                }
                 action("Forget this surface", "trash") { studio.forgetSurface() }
             }
             rule

@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import csv
+import sys
 import subprocess
 import statistics
 
@@ -70,8 +71,11 @@ if __name__ == "__main__":
     raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(STEM)+"_mic.wav",
                                    "-af", "pan=mono|c0=c0", "-f", "f32le", "-"])
     samples = np.frombuffer(raw, "<f4")
-    with Path("eval/r7/bins.csv").open("w") as file:
+    current = "--r8" in sys.argv
+    r7 = "1044d44253c9e4f51f677daff58df4c8a2927180"
+    versions = [("r7", r7), ("r8", None)] if current else [("r6", BASELINE), ("r7", r7)]
+    with Path("eval/r8/bins.csv" if current else "eval/r7/bins.csv").open("w") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(["detector", "seconds", "matched", "nearest_offset_ms", "peak_5ms", "max_delta_5ms"])
-        for tag, revision in [("r6", BASELINE), ("r7", None)]:
+        for tag, revision in versions:
             writer.writerows(audit(samples, refs, tag, detect(samples, revision)))

@@ -142,6 +142,8 @@ struct Console: View {
     @ViewBuilder private var footer: some View {
         if studio.editing {
             editBar
+        } else if let i = studio.learningZone ?? studio.reviewZone {
+            guide(i)
         } else if let step = studio.tutorial, studio.canRecord {
             coach(step)
         } else {
@@ -170,7 +172,7 @@ struct Console: View {
                     }
                     prompt
                 }
-                if studio.editing { editBar } else if let step = studio.tutorial, studio.canRecord { coach(step) }
+                if studio.editing || studio.isCalibrating || studio.tutorial != nil { footer }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             VStack(spacing: 9) {
                 HStack(spacing: 6) {
@@ -222,19 +224,42 @@ struct Console: View {
                 Spacer()
                 Button("Play click") { studio.testEcho() }
             case .pad:
-                Menu {
-                    ForEach(studio.setup.zones.indices, id: \.self) { i in
-                        Button(studio.setup.zones[i].name) { studio.selected = i }
-                    }
-                } label: {
-                    Text("3/3   " + studio.zone.name)
-                }
+                Text("3/3   Six taps per zone")
                 Spacer()
-                Button("Tap ×4") { studio.calibratePad() }
+                Button("Learn zones") { studio.startSurfaceGuide() }.disabled(!studio.canLearn)
             }
             Button("Skip") { studio.tutorial = step.next }.foregroundStyle(.secondary)
         }.font(.system(size: compact ? 13 : 15, weight: .medium)).buttonStyle(.bordered)
             .frame(minHeight: 38).lineLimit(1).minimumScaleFactor(0.8)
+    }
+    @ViewBuilder private func guide(_ i: Int) -> some View {
+        if studio.setup.zones.indices.contains(i), let position = studio.guideZones.firstIndex(of: i) {
+            let reviewing = studio.reviewZone != nil
+            let last = studio.guideZones.last == i
+            let tip = reviewing ? studio.setup.guidance(for: i).first : nil
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 10) {
+                    Text(studio.setup.zones[i].name).font(.headline).lineLimit(1)
+                    Text("Zone \(position + 1) of \(studio.guideZones.count)").font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    if reviewing {
+                        Button("Retry") { studio.continueGuide(retry: true) }
+                    }
+                    Button(reviewing ? (last ? "Done" : "Next") : "Skip") { studio.continueGuide() }
+                }.buttonStyle(.bordered).frame(minHeight: compact ? 40 : 32)
+                HStack(spacing: 5) {
+                    ForEach(0..<6, id: \.self) { n in
+                        Capsule().fill(n < studio.guideTaps ? Color.ember : .white.opacity(0.16)).frame(height: 5)
+                    }
+                }.accessibilityElement(children: .ignore).accessibilityLabel("\(studio.guideTaps) of 6 taps")
+                Text(tip ?? (reviewing ? "Six taps saved. Repeat if you move the camera."
+                    : "Tap \(studio.guideTaps + 1) of 6 · Leave half a second between taps."))
+                    .font(.subheadline).foregroundStyle(tip == nil ? Color.white : .ember)
+                    .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+            }.padding(.horizontal, 14).padding(.vertical, 6)
+                .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
+        }
     }
     private var cameraBar: some View {
         HStack(spacing: 8) {
@@ -242,6 +267,12 @@ struct Console: View {
             Text(studio.cameraFallback ? "Camera only" : studio.cameraLabel).lineLimit(1)
                 .font(.system(size: 13, weight: .medium))
             Spacer(minLength: 0)
+            if studio.canLearn && studio.tutorial == nil {
+                Button { studio.startSurfaceGuide() } label: {
+                    Label("Learn zones", systemImage: "hand.tap").font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.ember).frame(minHeight: compact ? 44 : 32)
+                }.buttonStyle(PressStyle()).fixedSize()
+            }
             if let age = studio.cameraAge, !compact {
                 Label(String(format: "%.0f ms", age * 1000), systemImage: "video")
                     .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)

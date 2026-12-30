@@ -100,3 +100,44 @@ final class SurfaceTests: XCTestCase {
         }
     }
 }
+
+extension SurfaceTests {
+    func testOwnKitLoopbackDoesNotTriggerOrHideDistinctImpact() throws {
+        var setup = try learned()
+        setup.useSurfaceAudio = true
+        setup.bleedGain = 0.18
+        // simulate renders 3.5 ms ahead. Delay actual kit output by 640 samples
+        // before mixing it into the microphone, including all subsequent voices.
+        setup.bleedDelay = 640.0 / 48000 - 0.0035
+        let raw = ModalImpacts.render(surface: 2, seed: 101)
+        for q in [32, 64] {
+            let engine = DrumAudio()
+            engine.configure(setup)
+            engine.captureSurfaces(true)
+            engine.focus([0])
+            XCTAssertTrue(engine.play(0, velocity: 124, time: 1))
+            var mic = [Float](repeating: 0, count: 14400 + 640)
+            var left = [Float](repeating: 0, count: q)
+            var right = left
+            var events = [Played]()
+            for i in stride(from: 0, to: 14400, by: q) {
+                if i == 2496 {
+                    XCTAssertGreaterThan(mic.map(abs).max()!, setup.threshold)
+                    XCTAssertGreaterThan(mic[i..<i + 240].map(abs).max()!, 0.0001)
+                    for j in raw.indices { mic[i + j] += raw[j] }
+                }
+                let t = 1 + Double(i) / 48000
+                mic.withUnsafeBufferPointer { p in
+                    engine.simulate(UnsafeBufferPointer(rebasing: p[i..<i + q]), at: t, scene: nil,
+                                    left: &left, right: &right)
+                }
+                for j in 0..<q { mic[i + j + 640] = (left[j] + right[j]) * 0.07 }
+                engine.processSurfaces(setup, now: t, learning: false) { _, _ in XCTFail() }
+                while let e = engine.poll() { events.append(e) }
+            }
+            XCTAssertEqual(events.filter(\.mic).map(\.zone), [2])
+            XCTAssertEqual(events.filter { !$0.mic }.map(\.zone), [0])
+            XCTAssertEqual(engine.dropped, 0)
+        }
+    }
+}

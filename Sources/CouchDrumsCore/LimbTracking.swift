@@ -76,23 +76,35 @@ public struct VisualProfile: Codable, Equatable, Sendable {
     static let offsets = [0, 1, 2, 4, 7]
     public static let width = LimbFields.width * offsets.count
     let template: [Float]
+    // Optional to keep previously saved 20 × 12 and limb profiles readable.
+    let typicalLevel: Float?
+    let consistency: Float?
     public init?(examples: [[Float]]) {
         guard !examples.isEmpty, examples.count <= 6 else { return nil }
         let width = examples[0].count
         guard width == Self.width || width == SceneMotion.width else { return nil }
         var sum = [Float](repeating: 0, count: width)
+        var total: Float = 0
         for vector in examples {
             guard vector.count == width else { return nil }
             let length = sqrt(dot(vector, vector))
             guard length.isFinite && length > 0.001 else { return nil }
+            total += length
             for i in sum.indices { sum[i] += vector[i] / length }
         }
         let length = sqrt(dot(sum, sum))
         guard length > 0.001 else { return nil }
         template = sum.map { $0 / length }
+        typicalLevel = total / Float(examples.count)
+        consistency = length / Float(examples.count)
     }
     public var isScene: Bool { template.count == SceneMotion.width }
-    var valid: Bool { (isScene || template.count == Self.width) && abs(dot(template, template) - 1) < 0.001 }
+    var valid: Bool {
+        (isScene || template.count == Self.width || template.count == 720)
+            && abs(dot(template, template) - 1) < 0.001
+            && (typicalLevel.map { $0.isFinite && $0 > 0 } ?? true)
+            && (consistency.map { (0...1.001).contains($0) } ?? true)
+    }
     func similarity(_ vector: [Float]) -> Float {
         guard vector.count == template.count, isScene || template.count == Self.width else { return 0 }
         return dot(template, vector) / max(0.00001, sqrt(dot(vector, vector)))
@@ -266,12 +278,15 @@ struct SparseApproach {
         // Reject a whole run of frames after a broad foreground change.
         // An isolated frame during a busy gesture is weak tip evidence.
         isolated = frame.time > crowdedUntil
-        var columns = [Int](repeating: -1, count: w)
-        var count = 0
+        // Keep separate connected foreground regions, even when one hand
+        // passes directly above another. A column maximum loses the upper
+        // tip in that case. Bound the work before starting the flood fill.
+        var mask = [Bool](repeating: false, count: resting.count)
+        var changed = [Int]()
         for i in resting.indices where abs(Int(frame.pixels[i]) - Int(resting[i])) > 24 {
-            columns[i % w] = i / w
-            count += 1
-            if count > resting.count / 18 {
+            mask[i] = true
+            changed.append(i)
+            if changed.count > resting.count / 18 {
                 crowdedUntil = frame.time + 0.4
                 isolated = false
                 last = []
@@ -279,24 +294,38 @@ struct SparseApproach {
             }
         }
         var tips = [Point]()
-        var start = 0
-        while start < w {
-            if columns[start] < 0 {
-                start += 1
-                continue
+        var region = [Int]()
+        for seed in changed where mask[seed] {
+            region.removeAll(keepingCapacity: true)
+            region.append(seed)
+            mask[seed] = false
+            var left = w, right = 0, bottom = 0
+            var cursor = 0
+            while cursor < region.count {
+                let i = region[cursor]
+                cursor += 1
+                let x = i % w, y = i / w
+                left = min(left, x)
+                right = max(right, x)
+                bottom = max(bottom, y)
+                for row in max(0, y - 1)...min(h - 1, y + 1) {
+                    let first = row * w + max(0, x - 1)
+                    let end = row * w + min(w - 1, x + 1)
+                    for j in first...end where mask[j] {
+                        mask[j] = false
+                        region.append(j)
+                    }
+                }
             }
-            var end = start
-            while end + 1 < w && columns[end + 1] >= 0 { end += 1 }
-            defer { start = end + 1 }
-            if end - start < 2 { continue }
-            guard end - start < w / 5 else {
+            if right - left < 2 || region.count < 6 { continue }
+            guard right - left < w / 5 else {
                 last = []
                 return nil
             }
-            let bottom = columns[start...end].max()!
-            let xs = (start...end).filter { columns[$0] >= bottom - 2 }
+            let xs = region.filter { $0 / w >= bottom - 2 }.map { $0 % w }
             tips.append(Point(Double(xs.reduce(0, +)) / Double(xs.count * w), Double(bottom) / Double(h)))
         }
+        tips.sort { ($0.x, $0.y) < ($1.x, $1.y) }
         if tips.count > 4 {
             crowdedUntil = frame.time + 0.4
             isolated = false
@@ -307,10 +336,10 @@ struct SparseApproach {
         }
         fresh = frame.time - startedAt < 0.12
         defer { last = tips }
-        guard (1...2).contains(tips.count), dt < 0.05 else { return nil }
+        guard (1...3).contains(tips.count), dt < 0.05 else { return nil }
         var result = [Int]()
         for tip in tips {
-            let prev = last.filter { abs($0.x - tip.x) < 0.07 }.min { ($0 - tip).length < ($1 - tip).length }
+            let prev = last.filter { abs($0.x - tip.x) < 0.07 && abs($0.y - tip.y) < 0.19 }.min { ($0 - tip).length < ($1 - tip).length }
             let vy = prev.map { (tip.y - $0.y) / dt } ?? 0
             guard vy >= -0.1 else { continue }
             let y = tip.y + min(0.2, lag * (prev == nil ? 1.7 : min(3, vy * 0.85)))
