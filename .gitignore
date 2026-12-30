@@ -1,0 +1,11 @@
+.DS_Store
+.build/
+.swiftpm/
+build/
+DerivedData/
+*.xcarchive
+*.app
+xcuserdata/
+fixtures/*.mp4
+fixtures/*.mov
+tmp/
