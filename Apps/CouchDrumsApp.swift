@@ -56,6 +56,7 @@ struct PressStyle: ButtonStyle {
 #endif
 
 struct Console: View {
+    @Environment(\.accessibilityReduceMotion) private var reduce
     @ObservedObject var studio: Studio
     var compact: Bool = {
         #if os(iOS)
@@ -74,8 +75,14 @@ struct Console: View {
                 }
             }
             ZStack {
-                if studio.live || studio.editing {
-                    LiveStage(studio: studio)
+                if (studio.live && studio.videoReady) || studio.editing {
+                    VStack(spacing: compact ? 8 : 10) {
+                        if !studio.editing { cameraBar }
+                        LiveStage(studio: studio)
+                        if compact && !studio.editing && studio.aspect > 1.6 && studio.setup.zones.count <= 9 {
+                            quickPads
+                        }
+                    }.transition(.opacity)
                 } else {
                     PadBank(studio: studio, compact: compact)
                 }
@@ -89,7 +96,14 @@ struct Console: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if studio.editing { editBar } else { meter }
+            .animation(reduce ? nil : .easeOut(duration: 0.14), value: studio.videoReady)
+            if studio.editing {
+                editBar
+            } else if let step = studio.tutorial, studio.canRecord {
+                coach(step)
+            } else {
+                meter
+            }
             transport
         }
         .padding(.horizontal, compact ? 14 : 24)
@@ -98,13 +112,19 @@ struct Console: View {
         .preferredColorScheme(.dark)
         .tint(.ember)
         .sheet(item: $studio.panel) { panel in
-            SettingsSheet(studio: studio, panel: panel)
-                .preferredColorScheme(.dark).tint(.ember)
-                .alert("Couch Drums", isPresented: alert) {
-                    Button("OK") { studio.message = nil }
-                } message: {
-                    Text(studio.message ?? "")
+            Group {
+                switch panel {
+                case .settings: StudioSettings(studio: studio, compact: compact)
+                case .welcome: Welcome(studio: studio, compact: compact)
+                default: SettingsSheet(studio: studio, panel: panel)
                 }
+            }
+            .preferredColorScheme(.dark).tint(.ember)
+            .alert("Couch Drums", isPresented: alert) {
+                alertButtons
+            } message: {
+                Text(studio.message ?? "")
+            }
         }
         .alert(
             "Couch Drums",
@@ -112,9 +132,97 @@ struct Console: View {
                 get: { studio.panel == nil && studio.message != nil },
                 set: { if !$0 { studio.message = nil } })
         ) {
-            Button("OK") { studio.message = nil }
+            alertButtons
         } message: {
             Text(studio.message ?? "")
+        }
+    }
+    @ViewBuilder private var alertButtons: some View {
+        if studio.privacy != nil { Button("Open Settings") { studio.privacySettings() } }
+        Button("OK", role: .cancel) {
+            studio.message = nil
+            studio.privacy = nil
+        }
+    }
+    private func coach(_ step: WalkthroughStep) -> some View {
+        HStack(spacing: 10) {
+            switch step {
+            case .alignment:
+                Text("1/3   Align the camera")
+                Spacer()
+                Button("Clap ×3") { studio.calibrate() }
+            case .speaker:
+                Text("2/3   Check speaker bleed")
+                Spacer()
+                Button("Play click") { studio.testEcho() }
+            case .pad:
+                Menu {
+                    ForEach(studio.setup.zones.indices, id: \.self) { i in
+                        Button(studio.setup.zones[i].name) { studio.selected = i }
+                    }
+                } label: {
+                    Text("3/3   " + studio.zone.name)
+                }
+                Spacer()
+                Button("Tap ×4") { studio.calibratePad() }
+            }
+            Button("Skip") { studio.tutorial = step.next }.foregroundStyle(.secondary)
+        }.font(.system(size: compact ? 13 : 15, weight: .medium)).buttonStyle(.bordered)
+            .frame(minHeight: 38).lineLimit(1).minimumScaleFactor(0.8)
+    }
+    private var cameraBar: some View {
+        HStack(spacing: 8) {
+            Circle().fill(Color.mint).frame(width: 7, height: 7)
+            Text(studio.cameraFallback ? "Camera only" : studio.cameraLabel).lineLimit(1)
+                .font(.system(size: 13, weight: .medium))
+            Spacer(minLength: 0)
+            if let age = studio.cameraAge, !compact {
+                Label(String(format: "%.0f ms", age * 1000), systemImage: "video")
+                    .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
+            }
+            Button {
+                studio.preferences.mirrored.toggle()
+            } label: {
+                Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                    .frame(width: compact ? 44 : 36, height: compact ? 40 : 30)
+                    .foregroundStyle(studio.preferences.mirrored ? Color.ember : .white.opacity(0.8))
+            }.buttonStyle(PressStyle()).help("Mirror preview").accessibilityLabel("Mirror preview")
+            Button {
+                studio.preferences.overlays.toggle()
+            } label: {
+                Image(systemName: studio.preferences.overlays ? "eye" : "eye.slash")
+                    .frame(width: compact ? 44 : 36, height: compact ? 40 : 30)
+            }.buttonStyle(PressStyle()).help("Show or hide zones").accessibilityLabel("Show or hide zones")
+        }.font(.system(size: 16, weight: .medium)).padding(.horizontal, 8)
+    }
+
+    private var quickPads: some View {
+        let order: [Instrument] = [
+            .crash1, .ride, .crash2, .hiHat, .rackTom, .floorTom, .leftKick, .snare, .rightKick,
+        ]
+        let keys = studio.setup.zones.indices.sorted {
+            (order.firstIndex(of: studio.setup.zones[$0].instrument) ?? 0)
+                < (order.firstIndex(of: studio.setup.zones[$1].instrument) ?? 0)
+        }
+        return VStack(spacing: 5) {
+            ForEach(0..<min(3, (keys.count + 2) / 3), id: \.self) { row in
+                HStack(spacing: 6) {
+                    ForEach(Array(keys.dropFirst(row * 3).prefix(3)), id: \.self) { i in
+                        let zone = studio.setup.zones[i]
+                        let tint = studio.setup.sound.mix(for: zone).instrument.tint
+                        let active = studio.history.last?.zone == zone.id
+                        Button {
+                            studio.tap(i)
+                        } label: {
+                            Text(zone.name).font(.system(size: 13, weight: .semibold, design: .rounded))
+                                .foregroundStyle(active ? .black : tint).lineLimit(1).minimumScaleFactor(0.7)
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                                .background(
+                                    active ? tint : tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 11))
+                        }.buttonStyle(PressStyle()).accessibilityLabel(zone.name)
+                    }
+                }
+            }
         }
     }
     private var alert: Binding<Bool> {
@@ -154,7 +262,9 @@ struct Console: View {
                 }
                 .padding(.horizontal, compact ? 0 : 13).frame(minWidth: 44, minHeight: compact ? 44 : 38)
                 .background(Color.shell, in: Capsule())
-            }.buttonStyle(PressStyle()).accessibilityLabel("Edit kit, samples and zone calibration").help(
+            }.buttonStyle(PressStyle()).disabled(studio.busy).accessibilityLabel(
+                "Edit kit, samples and zone calibration"
+            ).help(
                 "Sound & feel")
             Button {
                 studio.panel = .settings
@@ -183,7 +293,7 @@ struct Console: View {
                 horizontal: false, vertical: true
             )
             .contentShape(Rectangle())
-        }.buttonStyle(PressStyle()).disabled(studio.guiding).help("Switch or manage setups")
+        }.buttonStyle(PressStyle()).disabled(studio.busy).help("Switch or manage setups")
     }
 
     @ViewBuilder private var sounds: some View {
@@ -265,9 +375,16 @@ struct Console: View {
                 }
             }.frame(minWidth: 40, idealWidth: 120, maxWidth: .infinity).frame(height: 30).accessibilityHidden(
                 true)
-            if let latency = studio.latency {
-                telemetry("waveform", String(format: "DSP %.1f ms", latency * 1000)).help(
-                    "Mic onset to scheduled output buffer. See settings for hardware timing.")
+            if let timing = studio.roundTrip {
+                Button {
+                    studio.panel = .settings
+                } label: {
+                    telemetry("waveform", String(format: "≈ %.1f ms", timing.total * 1000))
+                }.buttonStyle(PressStyle()).help(
+                    "Estimated round trip including hardware. Open Audio for details."
+                )
+                .accessibilityLabel(
+                    String(format: "Estimated audio round trip %.1f milliseconds", timing.total * 1000))
             } else if let age = studio.cameraAge {
                 telemetry("camera", String(format: "%.0f ms", age * 1000)).help("Camera frame age")
             } else if !compact {
@@ -308,18 +425,21 @@ struct Console: View {
     private var transport: some View {
         HStack(spacing: compact ? 8 : 10) {
             Button {
-                if studio.calibrating { studio.calibrate() } else { studio.toggleLive() }
+                if studio.isCalibrating { studio.cancelCalibration() } else { studio.toggleLive() }
             } label: {
                 Label(
-                    studio.calibrating ? "Cancel" : studio.live ? "Stop" : "Go live",
+                    studio.isCalibrating ? "Cancel" : studio.live ? "Stop" : "Go live",
                     systemImage: studio.live ? "stop.fill" : "video.fill"
                 )
                 .font(.system(size: 16, weight: .semibold)).foregroundStyle(.black.opacity(0.86))
-                .frame(minWidth: compact ? 126 : 150, minHeight: 48)
+                .frame(minWidth: compact ? 104 : 150, minHeight: 48)
                 .background(Color.ember.gradient, in: Capsule()).overlay(
                     Capsule().strokeBorder(.white.opacity(0.14)))
             }.buttonStyle(PressStyle()).keyboardShortcut(.space, modifiers: [])
             Spacer(minLength: 0)
+            transportButton("\(studio.preferences.bpm) BPM", "metronome", studio.metronome) {
+                studio.setMetronome(!studio.metronome)
+            }.disabled(studio.busy)
             transportButton(
                 studio.editing ? "Done" : "Zones", studio.editing ? "checkmark" : "skew", studio.editing
             ) {
@@ -327,9 +447,9 @@ struct Console: View {
                 studio.editing.toggle()
                 studio.drawing = false
                 studio.vertices = []
-            }.disabled(studio.guiding || studio.calibrating)
+            }.disabled(studio.busy)
             transportButton("Re-anchor", "scope", false) { studio.reanchor() }.disabled(
-                !studio.videoReady || studio.guiding)
+                !studio.videoReady || studio.busy)
             transportButton(
                 studio.guiding ? "Finish" : "Guide", studio.guiding ? "stop.circle" : "record.circle",
                 studio.guiding

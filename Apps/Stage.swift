@@ -295,18 +295,31 @@ struct LiveStage: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     var body: some View {
         GeometryReader { proxy in
-            let width = min(proxy.size.width, proxy.size.height * studio.aspect)
-            let height = width / studio.aspect
-            let size = CGSize(width: width, height: height)
+            let box = CameraViewport(
+                width: proxy.size.width, height: proxy.size.height, aspect: studio.aspect,
+                zones: studio.setup.zones, mirrored: studio.preferences.mirrored, editing: studio.editing)
+            let size = CGSize(width: box.width, height: box.height)
             ZStack {
                 Color.black.opacity(0.6)
-                if studio.videoReady {
-                    Preview(session: studio.camera.session).allowsHitTesting(false)
-                } else if studio.live {
-                    ProgressView()
+                Group {
+                    if let image = studio.previewImage {
+                        Image(decorative: image, scale: 1).resizable()
+                    } else if studio.videoReady {
+                        Preview(session: studio.camera.session)
+                    } else if studio.live {
+                        ProgressView()
+                    }
                 }
-                TimelineView(.animation(minimumInterval: reduce ? 0.08 : 1 / 60)) { _ in
-                    Canvas { ctx, size in draw(&ctx, size: size) }
+                .scaleEffect(x: studio.preferences.mirrored ? -1 : 1, y: 1)
+                .allowsHitTesting(false)
+                Group {
+                    if let now = studio.snapshotTime {
+                        Canvas { ctx, size in draw(&ctx, size: size, now: now) }
+                    } else {
+                        TimelineView(.animation(minimumInterval: reduce ? 0.08 : 1 / 60)) { _ in
+                            Canvas { ctx, size in draw(&ctx, size: size) }
+                        }
+                    }
                 }
                 .contentShape(Rectangle())
                 .gesture(gesture(size))
@@ -319,8 +332,11 @@ struct LiveStage: View {
                     .padding(10).allowsHitTesting(false)
                 }
             }
-            .frame(width: width, height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .frame(width: size.width, height: size.height)
+            .offset(x: box.offset, y: 0)
+            .frame(width: box.visibleWidth, height: size.height)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.16)))
             .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
         }
     }
@@ -328,7 +344,10 @@ struct LiveStage: View {
         _ ctx: inout GraphicsContext, size: CGSize,
         now: Double = CMClockGetTime(CMClockGetHostTimeClock()).seconds
     ) {
-        func xy(_ p: Point) -> CGPoint { CGPoint(x: p.x * size.width, y: p.y * size.height) }
+        guard studio.preferences.overlays || studio.editing else { return }
+        func xy(_ p: Point) -> CGPoint {
+            CGPoint(x: p.reflected(studio.preferences.mirrored).x * size.width, y: p.y * size.height)
+        }
         func handle(_ p: Point, _ color: Color) {
             let v = xy(p)
             let dot = Path(ellipseIn: CGRect(x: v.x - 5, y: v.y - 5, width: 10, height: 10))
@@ -357,18 +376,18 @@ struct LiveStage: View {
                 polygon, with: .color(selected || light > 0.65 ? .white : tint),
                 style: StrokeStyle(lineWidth: weight, lineJoin: .round))
             if selected { zone.points.forEach { handle($0, .white) } }
-            let small = polygon.boundingRect.width < 57
+            let small = polygon.boundingRect.width < 73
             let center = xy(zone.center)
             let short = ["L", "R", "SN", "RT", "FT", "HH", "RD", "C1", "C2"][zone.instrument.index]
             let name = small && !selected ? short : String(zone.name.prefix(18))
             let text = light > 0.1 && hit != nil ? String(hit?.velocity ?? 0) : name
             let title = Text(text).font(
-                .system(size: small ? 10 : 12, weight: .bold, design: .rounded).monospacedDigit()
+                .system(size: small ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit()
             )
             .foregroundColor(light > 0.1 ? .black : .white)
             let label = ctx.resolve(title)
             let measured = label.measure(in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
-            let pad = small ? 3.0 : 6.0
+            let pad = small ? 4.0 : 7.0
             let box = CGRect(
                 x: center.x - measured.width / 2 - pad, y: center.y - measured.height / 2 - 2.5,
                 width: measured.width + 2 * pad, height: measured.height + 5)
@@ -385,11 +404,13 @@ struct LiveStage: View {
     }
     private func gesture(_ size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0).onChanged { drag in
-            guard !studio.drawing else { return }
-            let p = Point(drag.startLocation.x / size.width, drag.startLocation.y / size.height)
+            guard !studio.drawing, size.width > 0, size.height > 0 else { return }
+            let p = Point(drag.startLocation.x / size.width, drag.startLocation.y / size.height).reflected(
+                studio.preferences.mirrored)
             let zones = studio.editing ? studio.setup.zones : studio.anchored
             if dragging == nil {
                 let active = studio.selected
+                guard zones.indices.contains(active) else { return }
                 let vertex = zones[active].points.indices.min { a, b in
                     let u = zones[active].points[a] - p
                     let v = zones[active].points[b] - p
@@ -406,15 +427,20 @@ struct LiveStage: View {
                 dragging = (index, near, zones[index].points)
                 if studio.editing { studio.selected = index } else { studio.tap(index) }
             }
-            if studio.editing, let move = dragging {
-                let delta = Point(drag.translation.width / size.width, drag.translation.height / size.height)
+            if studio.editing, let move = dragging, studio.setup.zones.indices.contains(move.index) {
+                let delta = Point(
+                    (studio.preferences.mirrored ? -1 : 1) * drag.translation.width / size.width,
+                    drag.translation.height / size.height)
                 studio.setup.zones[move.index].points = move.points.enumerated().map { i, point in
                     move.vertex == nil || move.vertex == i ? (point + delta).clipped : point
                 }
             }
         }.onEnded { drag in
-            if studio.drawing {
-                studio.vertices.append(Point(drag.location.x / size.width, drag.location.y / size.height).clipped)
+            if studio.drawing, size.width > 0, size.height > 0 {
+                studio.vertices.append(
+                    Point(drag.location.x / size.width, drag.location.y / size.height).reflected(
+                        studio.preferences.mirrored
+                    ).clipped)
             }
             dragging = nil
         }

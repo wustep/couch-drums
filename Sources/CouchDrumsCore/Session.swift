@@ -43,18 +43,22 @@ public struct Session: Codable {
 public struct GuidedPattern {
     public let prompts: [Hit]
     public var duration: Double { (prompts.last?.time ?? 0) + 0.8 }
-    public init(_ setup: Setup) {
+    private let radius: Double
+    public init(_ setup: Setup, tempo: Int? = nil) {
+        let spacing = tempo.map { 60 / Double(max(30, min(300, $0))) } ?? 0.7
+        let lead = tempo == nil ? 1.5 : spacing
+        radius = min(0.27, spacing * 0.43)
         let zones = [Instrument.snare, .hiHat, .rightKick].compactMap { instrument in
             setup.zones.first { $0.instrument == instrument }
         }
         var steps: [Hit] = []
         for zone in zones.isEmpty ? setup.zones : zones {
-            for _ in 0..<8 { steps.append(Hit(1.5 + Double(steps.count) * 0.7, zone.id, 0)) }
+            for _ in 0..<8 { steps.append(Hit(lead + Double(steps.count) * spacing, zone.id, 0)) }
         }
         prompts = steps
     }
     public func index(at elapsed: Double) -> Int? {
-        prompts.firstIndex { $0.time + 0.29 >= elapsed }
+        prompts.firstIndex { $0.time + radius + 0.01 >= elapsed }
     }
 
     /// Weak labels. Use the strongest independent 4 ms attack near a prompt,
@@ -62,8 +66,8 @@ public struct GuidedPattern {
     public func labels(mic: [Float], rate: Double) -> [Hit] {
         let block = max(1, Int(0.004 * rate))
         return prompts.compactMap { step in
-            let start = max(0, Int((step.time - 0.27) * rate))
-            let end = min(mic.count, Int((step.time + 0.27) * rate))
+            let start = max(0, Int((step.time - radius) * rate))
+            let end = min(mic.count, Int((step.time + radius) * rate))
             guard start + block < end else { return nil }
             var peak: Float = 0
             var score: Float = 0
@@ -94,13 +98,15 @@ public final class SessionRecorder {
     private var session: Session
     private var mic: [Float] = [], speaker: [Float] = [], slopes: [Float] = []
     private let frames: FileHandle
-    public init(at url: URL, setup: Setup, rate: Double, start: Double, quantum: Int = 64) throws {
+    public init(at url: URL, setup: Setup, rate: Double, start: Double, quantum: Int = 64, tempo: Int? = nil)
+        throws
+    {
         self.url = url
         self.start = start
         session = Session(setup: setup, rate: rate)
         session.quantum = max(1, min(64, quantum))
         session.frameArrivals = []
-        pattern = GuidedPattern(setup)
+        pattern = GuidedPattern(setup, tempo: tempo)
         session.prompts = pattern.prompts
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         let file = url.appendingPathComponent("camera.gray")

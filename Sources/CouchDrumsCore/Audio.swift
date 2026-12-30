@@ -13,7 +13,10 @@ public struct Onset {
 public struct OnsetDetector {
     private var state = CDDetector()
     public var threshold: Float
-    public init(threshold: Float = 0.018) { self.threshold = threshold }
+    public init(threshold: Float = 0.018, refractory: Double = 0.042) {
+        self.threshold = threshold
+        state.refractory = min(0.18, max(0.012, refractory))
+    }
     public mutating func process(
         _ samples: UnsafeBufferPointer<Float>, time: Double,
         rate: Double, reference: Float = 0, slopeReference: Float = .infinity
@@ -47,7 +50,7 @@ public enum AudioFailure: LocalizedError {
 
 #if os(macOS)
 // HAL buffer size is a device-wide setting. Restore it on stop if unchanged.
-private struct HardwareBuffer {
+struct HardwareBuffer {
     var device: AudioDeviceID
     var original: UInt32
     var requested: UInt32
@@ -63,14 +66,7 @@ private struct HardwareBuffer {
         guard AudioObjectGetPropertyData(device, &address, 0, nil, &bytes, &result) == noErr else { return nil }
         return result
     }
-    static func request(_ quantum: UInt32, input: Bool) -> [Self] {
-        let properties =
-            input
-            ? [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice]
-            : [kAudioHardwarePropertyDefaultOutputDevice]
-        let ids =
-            properties
-            .compactMap { value(AudioObjectID(kAudioObjectSystemObject), $0) }
+    static func request(_ quantum: UInt32, ids: [AudioDeviceID]) -> [Self] {
         return Set(ids).compactMap { device in
             var address = property(kAudioDevicePropertyBufferFrameSize)
             guard let original = value(device, address.mSelector), original != quantum else { return nil }
@@ -133,9 +129,12 @@ public final class DrumAudio {
         else { return nil }
         return HardwareLatency.read(input: input, output: output)
     }
+    public var activeDevices: [AudioDeviceID] {
+        if let hal { return [cd_halDevice(hal, true), cd_halDevice(hal, false)].filter { $0 != 0 } }
+        return [true, false].compactMap { SoundDevice.system(input: $0) }
+    }
     public var deviceQuanta: [UInt32] {
-        [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice]
-            .compactMap { HardwareBuffer.value(AudioObjectID(kAudioObjectSystemObject), $0) }
+        activeDevices
             .compactMap { HardwareBuffer.value($0, kAudioDevicePropertyBufferFrameSize) }
     }
     #endif
@@ -162,8 +161,18 @@ public final class DrumAudio {
         #endif
     }
 
-    public func start(input: Bool, quantum: UInt32 = DrumAudio.preferredQuantum) throws {
+    private var lastQuantum = DrumAudio.preferredQuantum
+    private var lastInput = "", lastOutput = ""
+    private var master: Float = 1, clickLevel: Float = 0
+    private var guardTime = 0.042
+    private var tempo = 0
+    public func start(
+        input: Bool, quantum: UInt32 = DrumAudio.preferredQuantum, inputUID: String = "", outputUID: String = ""
+    ) throws {
         stop()
+        lastQuantum = quantum
+        lastInput = inputUID
+        lastOutput = outputUID
         do {
             #if os(iOS)
             let session = AVAudioSession.sharedInstance()
@@ -176,14 +185,20 @@ public final class DrumAudio {
 
             #endif
             #if os(macOS)
-            buffers = HardwareBuffer.request(quantum, input: input)
+            guard let speaker = SoundDevice.object(uid: outputUID, input: false) else {
+                throw AudioFailure.unavailable
+            }
+            let mic = input ? SoundDevice.object(uid: inputUID, input: true) : nil
+            guard !input || mic != nil else { throw AudioFailure.unavailable }
+            buffers = HardwareBuffer.request(quantum, ids: [mic, speaker].compactMap { $0 })
             var status: Int32 = 0
-            hal = cd_halStart(dsp, input, &rate, &outputRate, &status)
+            hal = cd_halStart(dsp, input, mic ?? 0, speaker, &rate, &outputRate, &status)
             if hal != nil {
                 hasInput = input
                 focus(activeFocus)
                 return
             }
+            guard outputUID.isEmpty && (!input || inputUID.isEmpty) else { throw AudioFailure.unavailable }
             #endif
             let graph = AVAudioEngine()
             engine = graph
@@ -259,14 +274,29 @@ public final class DrumAudio {
                 imported[key] = index
             }
         } catch {
-            if restart { try? start(input: input) }
+            if restart {
+                try? start(input: input, quantum: lastQuantum, inputUID: lastInput, outputUID: lastOutput)
+            }
             throw error
         }
-        if restart { try start(input: input) }
+        if restart { try start(input: input, quantum: lastQuantum, inputUID: lastInput, outputUID: lastOutput) }
     }
+    public func controls(_ values: StudioPreferences, metronome: Bool) {
+        master = values.master
+        clickLevel = values.clickVolume
+        tempo = metronome ? values.bpm : 0
+        cd_controls(dsp, master, guardTime, Int32(tempo), clickLevel)
+    }
+    public func countIn(_ beats: Int, continuous: Bool = false) {
+        cd_countIn(dsp, Int32(max(0, min(beats, 16))), continuous)
+    }
+    public var beatsRemaining: Int { Int(cd_remaining(dsp)) }
     public func configure(_ setup: Setup, muted: Bool = false) {
+        guardTime = setup.guardSeconds
+        cd_controls(dsp, master, guardTime, Int32(tempo), clickLevel)
         cd_settings(
-            dsp, setup.threshold, setup.bleedDelay, setup.bleedGain, setup.lookAhead, setup.trigger == .fused)
+            dsp, setup.threshold, setup.bleedDelay, setup.bleedRejection ? setup.bleedGain : 0, setup.lookAhead,
+            setup.trigger == .fused)
         cd_mute(dsp, muted)
         let sound = setup.sound
         let bank = Kit.allCases.firstIndex(of: sound.kit)! * Instrument.allCases.count

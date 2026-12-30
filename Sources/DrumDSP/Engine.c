@@ -31,7 +31,12 @@ typedef struct { _Atomic unsigned head, tail; } Cursor;
 struct CDKit {
     CDDetector detector;
     double inputRate, outputRate;
-    _Atomic float threshold, bleed, echoGain;
+    _Atomic float threshold, bleed, echoGain, master, clickVolume;
+    _Atomic double refractory;
+    _Atomic int bpm, countCommand, remaining;
+    double untilBeat;
+    int beatNumber, clickIndex, countLeft, lastTempo;
+    bool continueClick, counting;
     _Atomic double delay, lookAhead, probeTime, echo;
     _Atomic bool listen, record, muted, probe, measure;
     _Atomic int frames, inputFrames, dropped;
@@ -103,6 +108,7 @@ CDKit *cd_create(void) {
     mach_timebase_info(&info);
     s->scale = 1e-9 * info.numer / info.denom;
     s->probeIndex = 480;
+    s->master=1; s->refractory=.042; s->countCommand=-1; s->clickIndex=480;
     s->focus.chord=(CDChord){{.zone=-1},{.zone=-1},{.zone=-1}};
     s->inputRate=s->outputRate=48000;
     cd_settings(s,.018,.004,.18,0,true);
@@ -118,6 +124,11 @@ void cd_destroy(CDKit *s) {
 void cd_prepare(CDKit *s, double inputRate, double outputRate) {
     s->inputRate=inputRate; s->outputRate=outputRate;
     s->detector=(CDDetector){0};
+    s->untilBeat=0; s->clickIndex=480; s->remaining=0; s->countLeft=0;
+    s->countCommand=-1; s->lastTempo=0; s->beatNumber=0; s->counting=false;
+    s->commandsPos.tail=s->commandsPos.head;
+    s->focus.chord=(CDChord){{.zone=-1},{.zone=-1},{.zone=-1}};
+    s->frames=0; s->inputFrames=0; s->record=false;
     s->lastL=s->lastR=0;
     memset(s->active,0,sizeof(s->active));
     s->attacksPos.tail=s->attacksPos.head;
@@ -173,6 +184,18 @@ bool cd_read(CDKit *s, CDAudio *audio) {
 const float *cd_samples(const CDAudio *audio) { return audio->samples; }
 const float *cd_speaker(const CDAudio *audio) { return audio->speaker; }
 const float *cd_slope(const CDAudio *audio) { return audio->slope; }
+void cd_controls(CDKit *s, float master, double refractory, int bpm, float clickVolume) {
+    s->master=fmaxf(0,fminf(1,master));
+    s->refractory=fmax(.012,fmin(.18,refractory));
+    s->bpm=(bpm>=30 && bpm<=300) ? bpm : 0;
+    s->clickVolume=fmaxf(0,fminf(1,clickVolume));
+}
+void cd_countIn(CDKit *s,int beats,bool continuous) {
+    if(beats < 0 || beats > 16) beats=0;
+    s->remaining=beats;
+    s->countCommand=beats | (continuous ? 32 : 0);
+}
+int cd_remaining(CDKit *s) { return s->remaining; }
 void cd_mute(CDKit *s, bool mute) { s->muted=mute; }
 void cd_probe(CDKit *s, bool trigger) { s->measure=trigger; s->echo=0; s->echoGain=0; s->probe=true; }
 double cd_echo(CDKit *s) { return s->echo; }
@@ -198,6 +221,7 @@ static float reference(CDKit *s, double time, float *slope) {
 }
 void cd_input(CDKit *s, const float *x, int frames, double time) {
     s->inputFrames=frames;
+    s->detector.refractory=s->refractory;
     if (s->record) {
         for (int i=0;i<frames;i+=256) {
             int n=frames-i<256 ? frames-i : 256;
@@ -306,7 +330,43 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
     // When the phone is a sensor, keep a local timing reference for
     // the paired Mac's kit. The actual speaker buffers stay silent.
     bool mute=s->muted;
+    const int tempo=s->bpm;
+    const float master=s->master, click=s->clickVolume;
+    // A count may be armed just before the UI enables the clock. Consume
+    // it only on an enabled render block. Cancellation is always immediate.
+    int command=(tempo || s->countCommand==0) ? atomic_exchange(&s->countCommand,-1) : -1;
+    if (command>=0 || !tempo || !s->lastTempo) {
+        s->untilBeat=0; s->beatNumber=0; s->clickIndex=480;
+        s->countLeft=command>0 ? (command & 31) : 0;
+        s->continueClick=command>0 && (command & 32);
+        s->counting=s->countLeft>0;
+    } else if (tempo!=s->lastTempo) {
+        s->untilBeat*=s->lastTempo/(double)tempo;
+    }
+    s->lastTempo=tempo;
     for(int i=0;i<frames;i++) {
+        left[i]*=master; right[i]*=master;
+        if(tempo && s->countLeft>=0 && s->untilBeat-- <= 0) {
+            // The first beat after the count belongs to the player. Keep
+            // sounding only when a continuous metronome was requested.
+            if(s->countLeft==0 && s->counting) {
+                s->counting=false;
+                s->remaining=0;
+                if(!s->continueClick) s->countLeft=-1;
+            }
+            if(s->countLeft>=0) {
+                if(s->countLeft>0) { s->remaining=s->countLeft; s->countLeft--; }
+                s->untilBeat+=60.0*s->outputRate/tempo;
+                s->clickIndex=0;
+                s->beatNumber=(s->beatNumber+1)%4;
+            }
+        }
+        if(s->clickIndex<480) {
+            int k=s->clickIndex++;
+            float phase=(s->beatNumber==1?1800.f:1250.f)*6.2831853f*k/s->outputRate;
+            float v=master*click*.42f*sinf(phase)*expf(-k*.012f);
+            left[i]+=v; right[i]+=v;
+        }
         if(s->probeIndex<480) {
             int k=s->probeIndex++;
             float pulse=.24f*sinf(k*(.21f+.0009f*k))*expf(-k*.008f);

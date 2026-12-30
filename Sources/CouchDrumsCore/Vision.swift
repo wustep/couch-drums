@@ -356,13 +356,17 @@ public final class MotionTracker {
         var energy = 0.0
         let dt = min(0.25, max(0.001, frame.time - prev.time))
         let lead = predict ? min(1, max(0, lag) / 0.05) : 0
+        let horizon = predict ? max(0, lag) : 0
+        let model = self.model.resolved(horizon: horizon)
+        // Keep the causal window warm when camera age fluctuates across a boundary.
+        let temporal = self.model == .automatic || model == .temporal
         let sustain = exp(-dt / 0.080)
         var candidates: [Candidate] = []
         descriptors.removeAll(keepingCapacity: true)
         for i in zones.indices {
             let zone = zones[i]
             let motion = masks[i].measure(
-                frame, prev, background, exposure, spatial: model == .temporal || model == .boosted)
+                frame, prev, background, exposure, spatial: temporal || model == .boosted)
             let value = motion.energy
             let direction = motion.direction
             energy = max(energy, value)
@@ -373,7 +377,7 @@ public final class MotionTracker {
             let momentum = exp(-dt / 0.052)
             track.approach = track.approach * momentum + track.lift * (1 - momentum)
             track.lift = track.lift * momentum - direction * strength * (1 - momentum)
-            if model == .temporal || model == .boosted {
+            if temporal || model == .boosted {
                 var descriptor = [
                     zone.instrument.isKick ? 1.0 : 0.0, log1p(value), log1p(strength), direction,
                     track.lift, track.approach, log1p(track.recent), log1p(track.floor),
@@ -410,11 +414,11 @@ public final class MotionTracker {
             tracks[i] = track
         }
         let tips = Stroke.contacts(strokes)
-        let horizon = predict ? max(0, lag) : 0
-        let confidence = model == .temporal ? history.classify(descriptors, time: frame.time, lead: horizon) : []
+        let confidence = temporal ? history.classify(descriptors, time: frame.time, lead: horizon) : []
         let boosted = model == .boosted ? forest.classify(descriptors, at: frame.time, lag: horizon) : []
         let strikes = cameraStrikes(
-            candidates, tips: tips, frame: frame, dt: dt, probabilities: confidence.map(\.strike))
+            candidates, tips: tips, frame: frame, dt: dt,
+            probabilities: model == .temporal ? confidence.map(\.strike) : [])
         let direct = tips.filter { !zones[$0].cameraOnly }
         let winner = evidence.max { $0.score < $1.score }
         var focus = tips.isEmpty ? (winner.map { [$0.zone] } ?? []) : direct

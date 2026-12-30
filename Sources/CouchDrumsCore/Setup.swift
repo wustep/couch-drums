@@ -114,6 +114,8 @@ public struct Setup: Identifiable, Codable, Equatable, Sendable {
     public var samples: [String: Data] = [:]
     public var trigger = Trigger.fused
     public var threshold: Float = 0.018
+    public var retrigger: Double?
+    public var rejectSpeaker: Bool?
     public var lookAhead = 0.0
     public var lag = 0.0
     #if os(macOS)
@@ -141,7 +143,8 @@ public struct Setup: Identifiable, Codable, Equatable, Sendable {
         return s
     }
     public func validate() throws {
-        guard version == 1, !zones.isEmpty, !name.isEmpty, sounds.indices.contains(activeSound),
+        guard (0.012...0.18).contains(guardSeconds), version == 1, !zones.isEmpty, !name.isEmpty,
+            sounds.indices.contains(activeSound),
             Set(zones.map(\.id)).count == zones.count, Set(sounds.map(\.id)).count == sounds.count,
             (0...0.15).contains(lookAhead), (0...0.5).contains(lag), (0...0.25).contains(bleedDelay),
             (0...2).contains(bleedGain), (0.0001...1).contains(threshold),

@@ -31,7 +31,11 @@ public final class DrumCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         queue.async {
             let devices = Self.devices
             let preferred = devices.first { $0.uniqueID == id }
-            let ordered = preferred.map { device in [device] + devices.filter { $0 !== device } } ?? devices
+            let ordered = (id ?? "").isEmpty ? devices : preferred.map { [$0] } ?? []
+            guard !ordered.isEmpty else {
+                completed("Camera unavailable. Choose another camera in Settings.")
+                return
+            }
             var failure = "No camera connected"
             for device in ordered {
                 do {

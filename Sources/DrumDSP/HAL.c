@@ -46,9 +46,9 @@ static OSStatus configure(CDHAL *s, bool input, double *rate) {
     AudioObjectPropertyAddress prop={
         input?kAudioHardwarePropertyDefaultInputDevice:kAudioHardwarePropertyDefaultOutputDevice,
         kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
-    AudioDeviceID device=0;
+    AudioDeviceID device=input?s->inputID:s->outputID;
     UInt32 size=sizeof(device);
-    CHECK(AudioObjectGetPropertyData(kAudioObjectSystemObject,&prop,0,NULL,&size,&device));
+    if(!device) CHECK(AudioObjectGetPropertyData(kAudioObjectSystemObject,&prop,0,NULL,&size,&device));
     CHECK(AudioUnitSetProperty(*unit,kAudioOutputUnitProperty_CurrentDevice,kAudioUnitScope_Global,0,&device,size));
     if(input) s->inputID=device; else s->outputID=device;
     AudioStreamBasicDescription native={0};
@@ -68,10 +68,10 @@ static OSStatus configure(CDHAL *s, bool input, double *rate) {
     return AudioUnitInitialize(*unit);
 }
 
-CDHAL *cd_halStart(CDKit *kit,bool input,double *inRate,double *outRate,int *status) {
+CDHAL *cd_halStart(CDKit *kit,bool input,uint32_t inputID,uint32_t outputID,double *inRate,double *outRate,int *status) {
     CDHAL *s=calloc(1,sizeof(CDHAL));
     if(!s) { *status=kAudio_MemFullError; return NULL; }
-    s->kit=kit;
+    s->kit=kit; s->inputID=inputID; s->outputID=outputID;
     mach_timebase_info_data_t info;
     mach_timebase_info(&info);
     s->scale=1e-9*info.numer/info.denom;

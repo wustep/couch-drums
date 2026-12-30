@@ -56,6 +56,6 @@ CDOnset cd_detect(CDDetector *d, const float *x, int n, double time, double rate
     // A sharp physical transient can be quieter than a bass-heavy echo.
     // Require independent evidence above the calibrated speaker slope.
     if (peak < threshold + reference && edge < 1.5f*threshold + 1.15f*slopeReference) return none;
-    d->until = time + 0.042;
+    d->until = time + (d->refractory > 0 ? d->refractory : 0.042);
     return (CDOnset){time + offset/rate, peak};
 }

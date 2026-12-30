@@ -6,7 +6,7 @@ let usage = """
     couch-drums-eval fixture MOVIE [LABELS] [--compare] [--matrix] [--pose] [--quantum N] [--delay MS] [--lookahead MS] [--camera]
     couch-drums-eval synthetic [--challenge] [--save DIRECTORY] [--compare] [--matrix] [--camera]
     couch-drums-eval session DIRECTORY [--compare] [--matrix] [--delay MS] [--lookahead MS] [--camera]
-    --model regional|flow|temporal|conservative|boosted, --no-prediction, --sweep (CSV, all models and lags)
+    --model automatic|regional|flow|temporal|conservative|boosted, --no-prediction, --sweep (CSV, all models and lags)
     fixture also accepts --split full|dev|heldout|all
     fixture MOVIE --sweep --split heldout --blocks (paired 2 s block counts)
     couch-drums-eval training MOVIE FEATURES.json
@@ -15,7 +15,7 @@ let usage = """
     couch-drums-eval tapping WEBM LABELS.json
     couch-drums-eval guided-check NEW_DIRECTORY
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
-    couch-drums-eval latency [32]   # uses the mic and plays quiet test clicks
+    couch-drums-eval latency [32] [--aggregate]   # uses the mic and plays quiet test clicks
     """
 let args = Array(CommandLine.arguments.dropFirst())
 func option(_ name: String) -> String? {

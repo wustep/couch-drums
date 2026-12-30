@@ -82,7 +82,7 @@ public struct Evaluation {
     public func run(_ replay: Replay) throws -> Trial {
         let setup = replay.session.setup
         let rate = replay.session.rate
-        var detector = OnsetDetector(threshold: setup.threshold)
+        var detector = OnsetDetector(threshold: setup.threshold, refractory: setup.guardSeconds)
         let motion = MotionTracker(setup)
         motion.predict = predict
         motion.model = model
@@ -102,7 +102,7 @@ public struct Evaluation {
                     let block = UnsafeBufferPointer(rebasing: samples[i..<min(i + quantum, samples.count)])
                     var reference: Float = 0
                     var slope: Float = monitorPCM || recordedSlope ? 0 : .infinity
-                    if rejectBleed && !replay.speaker.isEmpty {
+                    if rejectBleed && setup.bleedRejection && !replay.speaker.isEmpty {
                         let k = i - Int(setup.bleedDelay * rate)
                         let lower = max(0, k - Int(rate * 0.004))
                         let upper = min(replay.speaker.count, k + Int(rate * 0.004))

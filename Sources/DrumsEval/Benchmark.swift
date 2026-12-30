@@ -31,9 +31,12 @@ func hardwareBenchmark() throws {
     let engine = DrumAudio()
     engine.configure(setup)
     let requested = UInt32(CommandLine.arguments.dropFirst(2).first ?? "32") ?? 32
-    try engine.start(input: true, quantum: requested)
+    let check = try RouteCheck(aggregate: args.contains("--aggregate"))
+    defer { check.finish() }
+    try engine.start(input: true, quantum: requested, inputUID: check.uid, outputUID: check.uid)
     defer { engine.stop() }
     Thread.sleep(forTimeInterval: 0.4)
+    check.inspect(engine)
     print(engine.backend, "requested", requested, "HAL input/output", engine.deviceQuanta)
     print("Input \(engine.rate) Hz, output \(engine.outputRate) Hz, render quantum \(engine.frames) frames")
     var echoes: [(delay: Double, gain: Float)] = []
@@ -60,7 +63,9 @@ func hardwareBenchmark() throws {
         if let probe = engine.echo { echoes.append(probe) }
     }
     print("Measured speaker → mic acoustic return peak (separate)", summarize(echoes.map(\.delay)))
-    guard echoes.count >= 3, let calibration = ProbeCalibration(returns: echoes) else { throw BenchError.noSignal }
+    guard echoes.count >= 3, let calibration = ProbeCalibration(returns: echoes) else {
+        throw BenchError.noSignal
+    }
     setup.threshold = calibration.threshold
     engine.configure(setup)
     print("Calibrated mic threshold", setup.threshold)
@@ -103,7 +108,8 @@ func hardwareBenchmark() throws {
     guard near == 12 && responses.count == 12 else { throw BenchError.unverified }
 }
 enum BenchError: String, Error, LocalizedError {
-    case unverified = "Incomplete or off-time click responses. Check the room and volume before using these numbers."
+    case unverified =
+        "Incomplete or off-time click responses. Check the room and volume before using these numbers."
     case noSignal = "No probe returned. Use speakers and an audible level in a quiet room."
     case invalid = "Invalid or missing input. Run couch-drums-eval help for usage."
     var errorDescription: String? { rawValue }

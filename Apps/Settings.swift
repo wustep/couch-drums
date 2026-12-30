@@ -29,7 +29,7 @@ struct SettingsSheet: View {
         switch panel {
         case .setup: return "Setups"
         case .sound: return "Sound & feel"
-        case .settings: return "Studio settings"
+        case .settings, .welcome: return "Studio settings"
         }
     }
     private var channel: Binding<Mix> {
@@ -54,7 +54,7 @@ struct SettingsSheet: View {
                 switch panel {
                 case .setup: setups
                 case .sound: mix
-                case .settings: preferences
+                case .settings, .welcome: EmptyView()
                 }
             }.formStyle(.grouped)
                 .navigationTitle(title)
@@ -178,7 +178,9 @@ struct SettingsSheet: View {
             Toggle("Camera only for this zone", isOn: current.cameraOnly)
             adjust("Soft", current.calibration.soft, 0...min(0.15, studio.zone.calibration.hard - 0.001))
             adjust("Hard", current.calibration.hard, (studio.zone.calibration.soft + 0.001)...1)
-            adjust("Curve", current.calibration.curve, 0.2...2)
+            adjust("Curve", current.calibration.curve, 0.1...4)
+            Button("Calibrate with four taps", systemImage: "hand.tap") { studio.calibratePad() }
+                .disabled(!studio.canRecord)
         }.disabled(studio.guiding)
         if studio.editing {
             Button("Delete zone", role: .destructive) { confirmDelete = true }.disabled(
@@ -196,109 +198,551 @@ struct SettingsSheet: View {
                     minWidth: 52, alignment: .trailing)
         }
     }
-    private func millis(_ title: String, _ value: Binding<Double>, _ maximum: Double) -> some View {
-        VStack(alignment: .leading) {
-            HStack {
-                Text(title)
-                Spacer()
-                Text(String(format: "%.1f ms", value.wrappedValue * 1000)).monospacedDigit().foregroundStyle(
-                    .secondary)
-            }
-            Slider(value: value, in: 0...maximum).accessibilityLabel(title)
-        }
-    }
-    private func duration(_ seconds: Double) -> String {
-        String(format: "%.2f ms", seconds * 1000)
-    }
+}
 
-    @ViewBuilder private var preferences: some View {
-        Section("Input") {
-            Picker("Trigger", selection: Binding(get: { studio.setup.trigger }, set: studio.setTrigger)) {
-                ForEach(Trigger.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
-            }
-            Picker("Camera", selection: $studio.deviceID) {
-                Text("Automatic").tag("")
-                ForEach(studio.availableDevices, id: \.uniqueID) { device in
-                    Text(device.localizedName).tag(device.uniqueID)
+struct Welcome: View {
+    @ObservedObject var studio: Studio
+    let compact: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            Image(systemName: "waveform").font(.system(size: 28, weight: .bold))
+                .frame(width: 56, height: 56).foregroundStyle(.black).background(
+                    Color.ember.gradient, in: RoundedRectangle(cornerRadius: 16))
+            Text("Play your space").font(.system(size: 30, weight: .bold, design: .rounded))
+            step(
+                "video", "Frame your surfaces",
+                "The camera follows your movement. The mic times each hit. Both stay on this device unless you pair or export."
+            )
+            step(
+                "skew", "Line up the zones",
+                "Tap Zones and drag each outline or its corners. Choose a kit and try a few taps.")
+            step(
+                "hands.clap", "Calibrate in Settings",
+                "In Camera, clap three times. In Audio, measure speaker bleed with a click. In Mix, play two soft and two firm hits per pad."
+            )
+            VStack(spacing: 10) {
+                Button {
+                    studio.finishIntro(live: true)
+                } label: {
+                    Label(studio.live ? "Start calibration" : "Set up live play", systemImage: "video.fill")
+                        .font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Color.ember.gradient, in: Capsule())
+                }.buttonStyle(PressStyle())
+                if !studio.live {
+                    Button("Try the pads first") { studio.finishIntro(live: false) }
+                        .frame(maxWidth: .infinity, minHeight: 40).buttonStyle(.plain)
                 }
-            }.onChange(of: studio.deviceID) { _, _ in if studio.live { studio.startCamera() } }
-                .onAppear { studio.availableDevices = DrumCamera.devices }
-            if studio.live { Text(studio.cameraLabel).font(.caption).foregroundStyle(.secondary) }
-            Toggle("Follow surface shifts", isOn: $studio.setup.anchor)
-            adjust("Threshold", $studio.setup.threshold, 0.001...0.2)
-            millis("Look-ahead", $studio.setup.lookAhead, 0.15)
-            millis("Camera lag · 0 uses frame age", $studio.setup.lag, 0.5)
-            Button("Calibrate with three claps", systemImage: "hands.clap") { studio.calibrate() }
-                .disabled(!studio.canRecord)
-        }.disabled(studio.guiding)
-        Section("Speaker bleed") {
-            Button(studio.testingEcho ? "Listening…" : "Measure with a click", systemImage: "speaker.wave.2") {
-                studio.testEcho()
             }
-            .disabled(!studio.canRecord || studio.testingEcho || studio.testingLatency)
-            if let measured = studio.acousticPeak {
-                LabeledContent("Acoustic return peak", value: duration(measured))
+        }.padding(compact ? 25 : 32)
+            .frame(width: compact ? nil : 470)
+            .background(Color.console).interactiveDismissDisabled()
+    }
+    private func step(_ icon: String, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon).font(.title3.weight(.medium)).frame(width: 24).foregroundStyle(Color.ember)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.headline)
+                Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            millis("Return delay", $studio.setup.bleedDelay, 0.25)
-            adjust("Rejection", $studio.setup.bleedGain, 0...2)
         }
-        Section("Audio timing") {
-            Button(studio.testingLatency ? "Measuring…" : "Test DSP scheduling", systemImage: "stopwatch") {
-                studio.testLatency()
-            }.disabled(!studio.canRecord || studio.testingEcho || studio.testingLatency)
-            if studio.live {
-                Text(studio.quanta).foregroundStyle(.secondary).font(.caption)
-                if let interval = studio.bufferInterval {
-                    LabeledContent("Input to output buffers", value: duration(interval))
+    }
+}
+
+struct StudioSettings: View {
+    @ObservedObject var studio: Studio
+    let compact: Bool
+    @State private var page = Page.audio
+    @State private var reset = false
+    private enum Page: String, CaseIterable {
+        case audio = "Audio"
+        case camera = "Camera"
+        case playing = "Playing"
+        case practice = "Practice"
+        case connect = "Connect"
+        var icon: String {
+            switch self {
+            case .audio: return "speaker.wave.2"
+            case .camera: return "video"
+            case .playing: return "hand.tap"
+            case .practice: return "metronome"
+            case .connect: return "cable.connector"
+            }
+        }
+    }
+    private var labelSize: CGFloat { compact ? 15 : 14 }
+    private var dim: Color { .white.opacity(0.62) }
+    private var rule: some View { Rectangle().fill(.white.opacity(0.08)).frame(height: 1) }
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text("Settings").font(.system(size: compact ? 24 : 21, weight: .bold, design: .rounded))
+                Spacer()
+                Button {
+                    studio.panel = nil
+                } label: {
+                    Text("Done").font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.ember).padding(.horizontal, 16).frame(height: 38)
+                        .background(Color.ember.opacity(0.11), in: Capsule())
+                }.buttonStyle(PressStyle()).keyboardShortcut(.defaultAction)
+            }.padding(.horizontal, compact ? 18 : 24).padding(.vertical, compact ? 12 : 11)
+            if compact {
+                HStack(spacing: 2) { navigation }.padding(.horizontal, 10).padding(.bottom, 14)
+            }
+            rule
+            HStack(spacing: 0) {
+                if !compact {
+                    VStack(spacing: 5) {
+                        navigation
+                        Spacer()
+                        footer
+                    }.padding(14).frame(width: 194).background(.white.opacity(0.025))
+                    Rectangle().fill(.white.opacity(0.08)).frame(width: 1)
                 }
-                if let latency = studio.latency {
-                    LabeledContent("DSP scheduling", value: duration(latency))
-                }
-                #if os(macOS)
-                if let route = studio.hardware {
-                    LabeledContent("Input hardware", value: duration(route.input.hardware))
-                    LabeledContent("Output hardware", value: duration(route.output.hardware))
-                    LabeledContent("Safety in DSP", value: duration(route.safety))
-                    if let latency = studio.latency {
-                        LabeledContent(
-                            "Estimated round trip", value: duration(route.estimatedRoundTrip(scheduling: latency))
-                        )
-                        .fontWeight(.medium)
+                VStack(spacing: 0) {
+                    if studio.preview {
+                        content
+                        Spacer(minLength: 0)
+                    } else {
+                        ScrollView { content }.scrollIndicators(.hidden).id(page)
                     }
-                } else {
-                    Text("Hardware timing unavailable").foregroundStyle(.secondary)
                 }
+            }
+        }.background(Color.console.ignoresSafeArea())
+            .frame(width: compact ? nil : 770, height: compact ? nil : 708)
+            .onAppear { studio.refreshDevices() }
+            .confirmationDialog(
+                "Reset devices, detection and calibration? Your zones, kits and samples stay saved.",
+                isPresented: $reset, titleVisibility: .visible
+            ) {
+                Button("Reset to Defaults", role: .destructive) { studio.resetPreferences() }
+            }
+    }
+    @ViewBuilder private var navigation: some View {
+        ForEach(Page.allCases, id: \.self) { tab in
+            let active = page == tab
+            Button {
+                page = tab
+            } label: {
+                let layout = compact ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 11))
+                layout {
+                    Image(systemName: tab.icon).font(.system(size: compact ? 18 : 16, weight: .medium)).frame(
+                        width: 22, height: 19)
+                    Text(tab.rawValue).font(
+                        .system(size: compact ? 11 : 14, weight: active ? .semibold : .medium)
+                    )
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    if !compact { Spacer() }
+                }.foregroundStyle(active ? Color.ember : dim)
+                    .padding(.horizontal, compact ? 2 : 12)
+                    .frame(maxWidth: .infinity, minHeight: compact ? 57 : 42)
+                    .background(
+                        active ? Color.ember.opacity(0.13) : Color.clear, in: RoundedRectangle(cornerRadius: 12)
+                    )
+                    .contentShape(Rectangle())
+            }.buttonStyle(PressStyle()).accessibilityAddTraits(active ? .isSelected : [])
+        }
+    }
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            action("Quick start", "questionmark.circle") { studio.panel = .welcome }.disabled(studio.editing)
+            action("Reset to Defaults", "arrow.counterclockwise") { reset = true }
+        }.foregroundStyle(dim).disabled(studio.busy)
+    }
+    private var content: some View {
+        VStack(alignment: .leading, spacing: compact ? 18 : 13) {
+            if !compact { Text(page.rawValue).font(.system(size: 25, weight: .bold, design: .rounded)) }
+            switch page {
+            case .audio: audio
+            case .camera: camera
+            case .playing: playing
+            case .practice: practice
+            case .connect: connect
+            }
+            if compact && page == .connect { footer }
+        }.font(.system(size: labelSize)).padding(.horizontal, compact ? 16 : 23).padding(
+            .vertical, compact ? 16 : 14
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func group<V: View>(_ name: String, @ViewBuilder rows: () -> V) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(name.uppercased()).tracking(1.1).font(.system(size: 11, weight: .semibold)).foregroundStyle(dim)
+                .padding(.leading, 4)
+            VStack(spacing: 0) { rows() }.padding(.horizontal, 15).padding(.vertical, 4)
+                .background(
+                    Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.06)))
+        }
+    }
+    private func action(_ title: String, _ symbol: String, _ perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            HStack(spacing: 9) {
+                Image(systemName: symbol).frame(width: 20)
+                Text(title).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+            }.font(.system(size: compact ? 15 : 13, weight: .medium)).frame(minHeight: compact ? 46 : 40)
+                .contentShape(Rectangle())
+        }.buttonStyle(PressStyle())
+    }
+    private func toggle(_ title: String, _ binding: Binding<Bool>) -> some View {
+        Toggle(title, isOn: binding).toggleStyle(StudioSwitch()).frame(minHeight: compact ? 46 : 41)
+    }
+    private func slider(
+        _ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ reading: String
+    ) -> some View {
+        HStack(spacing: 12) {
+            Text(title).lineLimit(1).minimumScaleFactor(0.8)
+            LevelControl(value: value, range: range).frame(minWidth: 55).frame(height: 42).accessibilityLabel(
+                title
+            ).accessibilityValue(reading)
+            Text(reading).monospacedDigit().foregroundStyle(dim).font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+        }.frame(minHeight: compact ? 46 : 41)
+    }
+    private func float(_ binding: Binding<Float>) -> Binding<Double> {
+        Binding(get: { Double(binding.wrappedValue) }, set: { binding.wrappedValue = Float($0) })
+    }
+    private func ms(_ time: Double?) -> String {
+        time.map { String(format: "%.1f ms", $0 * 1000) } ?? "—"
+    }
+    private func percent(_ f: Float) -> String { "\(Int((f*100).rounded()))%" }
+    private func menu<Items: View>(
+        _ label: String, _ value: String, _ icon: String, @ViewBuilder items: () -> Items
+    ) -> some View {
+        let row = HStack(spacing: 9) {
+            Image(systemName: icon).foregroundStyle(dim).frame(width: 20)
+            Text(label)
+            Spacer(minLength: 10)
+            Text(value).foregroundStyle(dim).lineLimit(1).truncationMode(.middle)
+            Image(systemName: "chevron.up.chevron.down").foregroundStyle(Color.ember).font(
+                .system(size: 11, weight: .semibold))
+        }.frame(minHeight: compact ? 46 : 41).contentShape(Rectangle())
+        return Group {
+            if studio.preview {
+                row
+            } else {
+                Menu(content: items, label: { row }).menuStyle(.button).buttonStyle(.plain)
+            }
+        }
+    }
+    private func choice<T: Hashable>(_ options: [T], _ binding: Binding<T>, label: @escaping (T) -> String)
+        -> some View
+    {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                let selected = option == binding.wrappedValue
+                Button {
+                    binding.wrappedValue = option
+                } label: {
+                    Text(label(option)).foregroundStyle(selected ? .white : dim)
+                        .font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 33)
+                        .background(
+                            selected ? Color.white.opacity(0.16) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 9)
+                        )
+                        .contentShape(Rectangle())
+                }.buttonStyle(PressStyle()).accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }.padding(3).background(.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 12))
+    }
+    private func stat(_ name: String, _ time: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(dim)
+            Text(ms(time)).font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private var timing: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Estimated round trip").font(.system(size: 13, weight: .medium)).foregroundStyle(dim)
+                    if let trip = studio.roundTrip {
+                        Text("≈ " + ms(trip.total)).font(.system(size: 30, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                    } else {
+                        Text(
+                            studio.preview
+                                ? "Device required"
+                                : studio.live && !studio.cameraFallback && studio.setup.trigger == .fused
+                                    ? (studio.sessionInput == nil ? "I/O unavailable" : "Waiting for a hit")
+                                    : "Enable live mic"
+                        ).font(.system(size: 20, weight: .bold, design: .rounded))
+                    }
+                }
+                Spacer()
+                Button {
+                    studio.testLatency()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "stopwatch")
+                        Text(studio.testingLatency ? "Testing…" : "Test")
+                    }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.mint)
+                        .padding(.horizontal, 14).frame(height: 36).background(
+                            Color.mint.opacity(0.12), in: Capsule())
+                }.buttonStyle(PressStyle()).disabled(!studio.canRecord).help("Measure with two audible clicks")
+            }
+            if let trip = studio.roundTrip, trip.total > 0 {
+                GeometryReader { proxy in
+                    let w = max(0, proxy.size.width - 6)
+                    HStack(spacing: 3) {
+                        Capsule().fill(Color.mint).frame(width: w * trip.input / trip.total)
+                        Capsule().fill(Color.ember).frame(width: w * trip.scheduling / trip.total)
+                        Capsule().fill(Color(red: 0.62, green: 0.67, blue: 1)).frame(
+                            width: w * trip.output / trip.total)
+                    }
+                }.frame(height: 5)
+            }
+            HStack(spacing: 6) {
+                stat("Input I/O", studio.sessionInput)
+                stat("DSP", studio.latency)
+                stat("Output I/O", studio.sessionOutput)
+            }
+        }.padding(compact ? 17 : 14)
+            .background(
+                LinearGradient(
+                    colors: [Color.mint.opacity(0.12), Color.white.opacity(0.045)], startPoint: .topLeading,
+                    endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 18)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.09)))
+    }
+    @ViewBuilder private var audio: some View {
+        timing
+        group("Audio route") {
+            #if os(macOS)
+            if !compact {
+                menu("Input", studio.inputName, "mic") {
+                    Button("System default") { studio.preferences.inputUID = "" }
+                    ForEach(studio.inputs) { dev in Button(dev.title) { studio.preferences.inputUID = dev.id } }
+                }
+                rule
+                menu("Output", studio.outputName, "speaker.wave.2") {
+                    Button("System default") { studio.preferences.outputUID = "" }
+                    ForEach(studio.outputs) { dev in Button(dev.title) { studio.preferences.outputUID = dev.id } }
+                }
+                rule
+            }
+            #endif
+            HStack(spacing: 12) {
+                Text("I/O buffer").lineLimit(1)
+                Spacer(minLength: 0)
+                choice(StudioPreferences.buffers, $studio.preferences.buffer, label: { String($0) })
+                    .frame(maxWidth: compact ? 211 : 248).accessibilityLabel("Requested frames")
+            }.padding(.vertical, 7)
+            rule
+            slider("Master volume", float($studio.preferences.master), 0...1, percent(studio.preferences.master))
+        }.disabled(studio.busy)
+        group("Speaker bleed") {
+            toggle("Reject speaker bleed", $studio.setup.bleedRejection)
+            if studio.setup.bleedRejection {
+                rule
+                slider("Strength", float($studio.setup.bleedGain), 0...2, percent(studio.setup.bleedGain))
+                rule
+                HStack {
+                    action(studio.testingEcho ? "Listening…" : "Measure return", "speaker.wave.2") {
+                        studio.testEcho()
+                    }
+                    .foregroundStyle(Color.ember).disabled(!studio.canRecord)
+                    Text(studio.acousticPeak.map { ms($0) } ?? "Unmeasured").foregroundStyle(dim)
+                        .monospacedDigit()
+                }
+            }
+        }.disabled(studio.busy)
+        if !studio.preview || compact {
+            Text("DSP runs from mic onset to the scheduled output buffer. The acoustic return is separate.").font(
+                .caption
+            ).foregroundStyle(dim).fixedSize(horizontal: false, vertical: true)
+        }
+        if studio.live && !studio.preview {
+            group("Active route") {
+                Text(studio.quanta).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                #if os(iOS)
+                LabeledContent("Input", value: studio.inputName)
+                LabeledContent("Output", value: studio.outputName)
                 #else
-                if let io = studio.sessionIO {
-                    LabeledContent("iOS session I/O", value: duration(io))
+                if let route = studio.hardware {
+                    LabeledContent("Safety included in DSP", value: ms(route.safety))
                 }
                 #endif
-                Text(
-                    "DSP runs from the mic onset timestamp to the scheduled output buffer. The acoustic return is measured separately."
-                )
-                .font(.caption).foregroundStyle(.secondary)
+                slider("Return delay", $studio.setup.bleedDelay, 0...0.25, ms(studio.setup.bleedDelay)).disabled(
+                    studio.busy)
+                if let t = studio.acousticPeak { LabeledContent("Measured acoustic return", value: ms(t)) }
             }
         }
-        Section("Mac Sensor Mode") {
-            #if os(macOS)
-            if studio.sensor { Text(studio.pairingCode).font(.largeTitle.monospacedDigit()) }
-            Button(studio.sensor ? "Stop receiving" : "Pair an iPhone", systemImage: "iphone") { studio.pair() }
-            #else
-            TextField("Six-digit code from Mac", text: $studio.pairingCode).keyboardType(.numberPad).disabled(
-                studio.sensor)
-            Button(studio.sensor ? "Play on iPhone" : "Connect to Mac", systemImage: "macbook") { studio.pair() }
-                .disabled(!studio.sensor && studio.pairingCode.count != 6)
-            #endif
-            if studio.sensor { Text(studio.linkStatus).foregroundStyle(.secondary) }
-            Text("Use the same setup on a trusted Wi-Fi network. Only hit events leave the phone.").font(.caption)
-                .foregroundStyle(.secondary)
-        }.disabled(studio.guiding)
-        Section("Output") {
-            Toggle(
-                "Virtual MIDI source", isOn: Binding(get: { studio.midiOn }, set: { _ in studio.toggleMIDI() }))
+    }
+    @ViewBuilder private var camera: some View {
+        group("Capture") {
+            let id = studio.preferences.cameraID
+            let model = studio.availableDevices.first { $0.uniqueID == id }?.localizedName
+            menu("Camera", id.isEmpty ? "Automatic" : model ?? "Unavailable", "video") {
+                Button("Automatic") { studio.preferences.cameraID = "" }
+                ForEach(studio.availableDevices, id: \.uniqueID) { dev in
+                    Button(dev.localizedName) { studio.preferences.cameraID = dev.uniqueID }
+                }
+            }
+            rule
+            toggle("Mirror preview", $studio.preferences.mirrored)
+            rule
+            toggle("Show zones", $studio.preferences.overlays)
+            rule
+            toggle("Follow surface shifts", $studio.setup.anchor)
+        }.disabled(studio.busy)
+        group("Alignment") {
+            slider(
+                "Camera lag", $studio.setup.lag, 0...0.5, studio.setup.lag == 0 ? "Auto" : ms(studio.setup.lag))
+            rule
+            action("Calibrate with three claps", "hands.clap") { studio.calibrate() }.disabled(!studio.canRecord)
+            rule
+            action("Re-anchor zones", "scope") { studio.reanchor() }.disabled(!studio.videoReady)
+        }.disabled(studio.busy)
+        Text(
+            "With live mic and camera enabled, clap over a zone three times, one second apart. Auto uses the latest frame age."
+        ).font(.caption).foregroundStyle(dim)
+        if !studio.live {
+            action("Go live", "video.fill") {
+                studio.panel = nil
+                studio.toggleLive()
+            }.foregroundStyle(Color.ember)
+        }
+    }
+    @ViewBuilder private var playing: some View {
+        group("Trigger") {
+            choice(
+                Trigger.allCases, Binding(get: { studio.setup.trigger }, set: studio.setTrigger),
+                label: { $0.rawValue }
+            ).padding(.vertical, 9)
+            rule
+            slider("Sensitivity", $studio.setup.sensitivity, 0...1, percent(Float(studio.setup.sensitivity)))
+            rule
+            slider(
+                "Threshold", float($studio.setup.threshold), 0.001...0.2,
+                String(format: "%.3f", studio.setup.threshold))
+            rule
+            slider("Retrigger guard", $studio.setup.guardSeconds, 0.012...0.18, ms(studio.setup.guardSeconds))
+            rule
+            slider("Look-ahead", $studio.setup.lookAhead, 0...0.15, ms(studio.setup.lookAhead))
+        }.disabled(studio.busy)
+        Text("More sensitivity lowers the threshold. Look-ahead waits for a newer camera frame and adds delay.")
+            .font(.caption).foregroundStyle(dim)
+        group("Velocity") {
+            menu("Zone", studio.zone.name, "skew") {
+                ForEach(studio.setup.zones.indices, id: \.self) { i in
+                    Button(studio.setup.zones[i].name) { studio.selected = i }
+                }
+            }
+            rule
+            slider(
+                "Curve", float($studio.setup.zones[studio.selected].calibration.curve), 0.1...4,
+                String(format: "%.2f", studio.zone.calibration.curve))
+            rule
+            action("Calibrate with four taps", "hand.tap") { studio.calibratePad() }.disabled(!studio.canRecord)
+            rule
+            action("Level, pitch & samples", "slider.horizontal.3") { studio.panel = .sound }
+        }.disabled(studio.busy)
+    }
+    @ViewBuilder private var practice: some View {
+        group("Metronome") {
+            toggle("Metronome", Binding(get: { studio.metronome }, set: studio.setMetronome))
+            rule
+            HStack {
+                slider(
+                    "Tempo",
+                    Binding(
+                        get: { Double(studio.preferences.bpm) },
+                        set: { studio.preferences.bpm = Int($0.rounded()) }), 30...300,
+                    "\(studio.preferences.bpm) BPM")
+                Stepper("Tempo", value: $studio.preferences.bpm, in: 30...300).labelsHidden()
+            }
+            rule
+            slider(
+                "Click volume", float($studio.preferences.clickVolume), 0...1,
+                percent(studio.preferences.clickVolume))
+            rule
+            toggle("Four-beat count-in", $studio.preferences.countIn)
+        }.disabled(studio.busy)
+        group("Guided recording") {
+            action(studio.guiding ? "Finish take" : "Start guided take", "record.circle") {
+                if studio.guiding { studio.finishTake() } else { studio.beginTake() }
+            }
+            .disabled(!studio.guiding && !studio.canRecord)
             if let url = studio.lastTake {
                 ShareLink(item: url) { Label("Share last take", systemImage: "square.and.arrow.up") }
             }
+        }
+        Text(
+            "Go live with the mic. Follow eight taps per prompt. Camera frames, mic audio and suggested labels are saved in Documents."
+        ).font(.caption).foregroundStyle(dim)
+    }
+    @ViewBuilder private var connect: some View {
+        group("Mac Sensor Mode") {
+            #if os(macOS)
+            if studio.sensor { Text(studio.pairingCode).font(.largeTitle.monospacedDigit()) }
+            action(studio.sensor ? "Stop receiving" : "Pair an iPhone", "iphone") { studio.pair() }
+            #else
+            TextField("Six-digit code from Mac", text: $studio.pairingCode).keyboardType(.numberPad).disabled(
+                studio.sensor
+            ).padding(.vertical, 10)
+            action(studio.sensor ? "Play on iPhone" : "Connect to Mac", "macbook") { studio.pair() }
+                .disabled(!studio.sensor && studio.pairingCode.count != 6)
+            #endif
+            if studio.sensor { Text(studio.linkStatus).foregroundStyle(dim) }
+        }.disabled(studio.busy)
+        Text("Choose the same setup on both devices. Only hits travel over your local network.").font(.caption)
+            .foregroundStyle(dim)
+        group("CoreMIDI") {
+            toggle("Virtual MIDI source", Binding(get: { studio.midiOn }, set: { _ in studio.toggleMIDI() }))
+            if studio.midiOn {
+                Text("Couch Drums · Source active").font(.caption).foregroundStyle(Color.mint).padding(.bottom, 8)
+            }
+        }
+    }
+}
+
+private struct StudioSwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack {
+                configuration.label
+                Spacer()
+                Capsule().fill(configuration.isOn ? Color.ember : Color.white.opacity(0.2))
+                    .frame(width: 46, height: 27)
+                    .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                        Circle().fill(.white).frame(width: 23, height: 23).padding(2).shadow(radius: 1)
+                    }
+            }.contentShape(Rectangle()).frame(minHeight: 44)
+        }.buttonStyle(PressStyle()).accessibilityValue(configuration.isOn ? "On" : "Off")
+    }
+}
+
+private struct LevelControl: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    private var progress: Double {
+        min(1, max(0, (value - range.lowerBound) / (range.upperBound - range.lowerBound)))
+    }
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(1, geo.size.width - 16)
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.15)).frame(height: 5)
+                Capsule().fill(Color.ember).frame(width: w * progress + 8, height: 5)
+                Circle().fill(.white).frame(width: 16, height: 16).shadow(
+                    color: .black.opacity(0.24), radius: 2, y: 1
+                ).offset(x: w * progress)
+            }.frame(maxHeight: .infinity).contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0).onChanged { e in
+                        value =
+                            range.lowerBound + min(1, max(0, (e.location.x - 8) / w))
+                            * (range.upperBound - range.lowerBound)
+                    })
+        }.accessibilityElement().accessibilityAdjustableAction { direction in
+            let step = (range.upperBound - range.lowerBound) / 100
+            value = min(range.upperBound, max(range.lowerBound, value + (direction == .increment ? step : -step)))
         }
     }
 }

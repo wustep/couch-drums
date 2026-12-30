@@ -8,7 +8,7 @@
 
 typedef struct {
     float envelope, treble, previous, priorLevel, priorTreble;
-    double until, lastEnd;
+    double until, lastEnd, refractory;
 } CDDetector;
 typedef struct { double time; float peak; } CDOnset;
 float cd_splitPeak(float peak, int notes);
@@ -43,6 +43,9 @@ bool cd_read(CDKit *s, CDAudio *audio);
 const float *cd_samples(const CDAudio *audio);
 const float *cd_speaker(const CDAudio *audio);
 const float *cd_slope(const CDAudio *audio);
+void cd_controls(CDKit *s, float master, double refractory, int bpm, float clickVolume);
+void cd_countIn(CDKit *s, int beats, bool continuous);
+int cd_remaining(CDKit *s);
 void cd_mute(CDKit *s, bool mute);
 void cd_probe(CDKit *s, bool trigger);
 double cd_echo(CDKit *s);
@@ -61,7 +64,7 @@ AVAudioSourceNode * cd_source(CDKit * kit, AVAudioFormat * format);
 #include <TargetConditionals.h>
 #if TARGET_OS_OSX
 typedef struct CDHAL CDHAL;
-CDHAL * _Nullable cd_halStart(CDKit * _Nonnull kit, bool input, double * _Nonnull inRate,
+CDHAL * _Nullable cd_halStart(CDKit * _Nonnull kit, bool input, uint32_t inputID, uint32_t outputID, double * _Nonnull inRate,
                               double * _Nonnull outRate, int * _Nonnull status);
 uint32_t cd_halDevice(CDHAL * _Nonnull session, bool input);
 void cd_halStop(CDHAL * _Nonnull session);
