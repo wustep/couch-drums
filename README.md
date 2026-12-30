@@ -2,7 +2,7 @@
 
 Play a couch, desk, stack of books or floor with sticks, hands or feet. The Mac and iPhone apps share a Swift package, a native audio engine, a polygon editor and the same setup files. Tap the illustrated pads to try the kits without enabling the camera.
 
-**[Round 11 results](eval/ROUND-11.md) · release blocked.** Continuous replay of nine indoor takes cut unmatched notes from 89 to 67 and kept all 87 detected target contacts. Dense couch playback was identical. On six separate recordings R11 removed 13 unmatched notes and missed four more targets. Loud scrapes still trigger. [Test in your own room](#check-accuracy-and-record-a-playtest) with a fresh six-tap guide.
+**[Round 12 results](eval/ROUND-12.md) · release blocked.** With 50 ms of camera delay, guided vision improved from 87 to 134 correct notes out of 210 on the dense couch clip. Zero-delay chords improved from 7 to 9 of 24. None completed at 50 or 80 ms. All 15 continuous indoor replays were unchanged, including false triggers on scrapes. [Test in your own room](#check-accuracy-and-record-a-playtest) with a six-tap guide. R11 guides still work.
 
 ## Build and launch
 
@@ -102,7 +102,11 @@ bin="$(swift build -c release --show-bin-path)/couch-drums-eval"
 
 `./scripts/evaluate.sh` runs Release tests, synthetic comparisons and the fixture comparison. Add `--matrix` to print the actual timing assignment by reference zone, including dropped labels, extra predictions and complete simultaneous groups. The additional `synthetic --challenge` scenes mix irregular intervals and kick-plus-hand pairs. The separate latency command uses the default mic and speakers and saves no audio. Five clicks calibrate the median return delay and level. The command checks all 12 triggered responses against that delay and exits with an error on missing or off-time responses. The drop count covers application queues. Grant mic permission to the requesting process. Use a quiet room and an audible, comfortable volume. macOS buffer changes are device-wide. The app restores the prior size on normal stop if nobody else has changed it. The aggregate comparison uses distinct default input and output devices, creates a private aggregate, destroys it on exit and checks the default routes and buffer sizes. It does not set a new default device or change microphone mode.
 
-In fixture and session replay the camera alone routes notes. The rendered soundtrack supplies onset timing and velocity. The shared `automatic` tracker scores each surface from local motion and checks for earlier repetitions when the camera is late. Sparse scenes retain geometric tip tracking. Zoned precision divides correctly timed, correctly assigned voices by **all emissions**. Zoned recall divides by **all reference strikes**. Per-zone recall includes misses. Raw onset F1 compares detected times with distinct impact groups.
+In fixture and session replay the camera alone routes notes. The rendered soundtrack supplies onset timing and velocity. The shared `automatic` tracker compares current and preceding motion with each guided surface. An extra guided voice needs movement in the current frame. Sparse scenes retain geometric tip tracking. Zoned precision divides correctly timed, correctly assigned voices by **all emissions**. Zoned recall divides by **all reference strikes**. Per-zone recall includes misses. Raw onset F1 compares detected times with distinct impact groups.
+
+### Round 12 camera delay and chords
+
+The [report](eval/ROUND-12.md) includes all 24 chord assignments and a changing-delay replay with a fixed guide. With the local evaluation media, run `python3 eval/round12.py` to compare the R11 squash with the working tree. The Python tests below check the saved tables without media.
 
 ### Round 11 continuous evaluation
 

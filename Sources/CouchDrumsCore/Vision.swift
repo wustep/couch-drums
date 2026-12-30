@@ -508,8 +508,9 @@ public final class MotionTracker {
                     (horizon < 0.025 && !direct.isEmpty && focus == direct)
                     || (sparse.fresh && focus == approach)
                     || (repeated != nil && focus.first == repeated)
-            } else if direct.count < 2 {
-                // A single-template match cannot disprove two distinct tips.
+            } else if direct.count < 2, direct.allSatisfy({ zones[$0].visual?.isScene == true }) {
+                // Keep two distinct tips, or a clear tip on an unlearned pad.
+                // Regional guesses can still compete with learned patches.
                 let localized = motionMap.locate(zones, fallback: focus, sources: sources, lag: horizon)
                 focus = localized.zones
                 evidenceByZone = localized.evidence

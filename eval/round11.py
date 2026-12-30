@@ -52,14 +52,20 @@ def verify_sources(confirm):
 def run(version, part, out, skip_build=False):
     root = BUILD/"r10" if version == "r10" else Path(".")
     binary = root/".build/release/couch-drums-eval" if skip_build else build(version)
-    if part == "couch":
-        data = subprocess.check_output([binary, "fixture", "fixtures/couch-drums.mp4", "--sweep", "--r7",
-                                        "--r9", "--split", "validation", "--quantum", "64",
-                                        "--lookahead", "0", "--visual-guide"])
-        (out/f"{version}-couch.csv").write_bytes(data)
-        return
-    trace = BUILD/"trace"/version
+    replay(binary, version, part, out, BUILD/"trace")
+
+
+def replay(binary, version, part, out, trace_root):
+    trace = trace_root/version
     trace.mkdir(exist_ok=True, parents=True)
+    if part in ("couch", "varying"):
+        args = [binary, "fixture", "fixtures/couch-drums.mp4", "--sweep", "--r7", "--r9",
+                "--split", "validation", "--quantum", "64", "--lookahead", "0", "--visual-guide"]
+        if part == "varying":
+            args.append("--vary-lag")
+        data = subprocess.check_output(args, env=dict(os.environ, COUCH_TRACE=str(trace)))
+        (out/f"{version}-{part}.csv").write_bytes(data)
+        return
 
     def one(name):
         data = subprocess.check_output([binary, "scenes", "continuous"],

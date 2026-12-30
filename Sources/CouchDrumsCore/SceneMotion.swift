@@ -7,6 +7,8 @@ struct SceneMotion {
     static let columns = 40, rows = 24
     static let cells = columns * rows
     static let width = 8 * cells + ImpactLocator.count
+    static let motionDecay = 0.052
+    static let instantGain: Float = 0.85
     private var locator = ImpactLocator()
     private var temporalResolution: Float = 0
     private var recent = [Float](repeating: 0, count: 3 * cells)
@@ -45,14 +47,14 @@ struct SceneMotion {
                 map[2 * n + j] += u * gy
             }
         }
-        let fast = Float(exp(-dt / 0.052))
+        let fast = Float(exp(-dt / Self.motionDecay))
         let slow = Float(exp(-dt / 0.15))
         // At low frame rates a stick can cross several cells between
         // exposures. Trust the longer path over the instantaneous velocity
         // and emphasize the largest displacements in the difference map.
         let sparseTime = Float(min(1, max(0, (dt - 1.0 / 60) * 60)))
         temporalResolution = 1 - sparseTime
-        let instant = 0.85 - 0.40 * sparseTime
+        let instant = Self.instantGain - 0.40 * sparseTime
         for i in 0..<n {
             let scale = 2 * (1 - sparseTime) / sqrt(map[i] + 1)
             let level = sqrt(map[i])
@@ -87,35 +89,43 @@ struct SceneMotion {
     }
 
     func locate(_ zones: [Zone], fallback: [Int], sources: [LocalSource], lag: Double) -> Focus {
-        guard sources.count >= 2, vector.count == Self.width,
-            fallback.allSatisfy({ zones[$0].visual?.isScene == true })
-        else { return Focus(fallback) }
+        guard sources.count >= 2, vector.count == Self.width else { return Focus(fallback) }
         let locality = temporalResolution
-        // At low frame rates there is little instantaneous flow. Give the
-        // contact estimate more weight, diminishing it with camera age.
-        let prior = (0.56 - 0.34 * locality) / Float(1 + lag / 0.03)
-        var proposals = [(index: Int, rank: Float, local: Float, global: Float)]()
+        // A late frame can catch the pause between lift and descent. Fade in
+        // the preceding movement over two 60 Hz frames. At low frame rates
+        // there is little directional information, so retain the contact prior.
+        let age = Float(max(0, lag))
+        let history = min(1, age * 30) * locality
+        let prior = (0.56 - 0.34 * locality) / (1 + age / 0.03)
+        var proposals = [(index: Int, rank: Float, local: Float, attack: Float, global: Float)]()
         for source in sources {
             let i = source.index
             let global = zones[i].visual!.similarity(vector)
-            let local = source.score(vector)
-            let rank = global + prior * locator.support(zones[i]) + 1.6 * locality * local
-            proposals.append((i, rank, local, global))
+            let score = source.score(vector, history: history, locality: locality)
+            let rank = global + prior * locator.support(zones[i]) + 1.6 * locality * score.local
+            proposals.append((i, rank, score.local, score.attack, global))
         }
         // Sources were sorted by geometry at calibration. Swift's stable
         // sort retains that order even if two guides are identical.
         proposals.sort { $0.rank > $1.rank }
         guard let first = proposals.first, first.global > 0.12 || first.local > 0.3 else { return Focus(fallback) }
+        // An unlearned pad still owns an ambiguous regional guess. Let a
+        // positive local match beat it, without ever inventing a cold guide.
+        if fallback.contains(where: { zones[$0].visual?.isScene != true }),
+            first.local * locality <= 0.40 || first.global <= 0.1
+        {
+            return Focus(fallback)
+        }
         var result = [first.index]
+        let freshness = locality * max(0, 1 - age / 0.15)
         for next in proposals.dropFirst() {
             let candidate = zones[next.index]
             // A single broad motion can match several overlapping guides.
             // Require a separately localized peak for each additional voice.
-            guard next.local > 0.40 + 0.24 * (1 - locality), next.global > 0.1,
+            guard next.attack > 0.40 + 0.24 * (1 - freshness), next.global > 0.1,
                 result.allSatisfy({ other in
                     let primary = zones[other]
-                    let distance = (primary.center - candidate.center).length
-                    return distance > primary.radius + candidate.radius
+                    return primary.isSeparated(from: candidate)
                         && primary.visual!.similarity(candidate.visual!.template) < 0.68
                 })
             else { continue }
@@ -127,16 +137,60 @@ struct SceneMotion {
     }
 }
 
-/// One linear detector per physical patch. Learn the signed approach from
-/// that pad's six prompts, treating motion during all other prompts as
-/// interference. Precompute the matched and contrast filters off the camera
-/// hot path. No layout, limb names or instrument roles select these filters.
+/// Two views of each guided patch. The instantaneous one can corroborate
+/// another voice. The longer one helps rank pads even during a reversal.
+/// Both use the same persisted scene vector, including pre-R12 guides.
 struct LocalSource {
     let index: Int
-    private let offsets: [Int]
-    private let weights: [Float]
-    private let filter: [Float]
-    private let floor: Float
+    private let cells: [Cell]
+    private let instant, trajectory: Filter
+
+    private struct Cell {
+        let offset: Int
+        let weight: Float
+
+        // The 52 ms moving average includes the current frame. Subtract its
+        // nominal 60 Hz contribution on *both* sides of the comparison to
+        // keep present and preceding flow distinct. This is an approximation
+        // for other cadences. The mix fades out toward 30 Hz.
+        static let currentShare = Float(1 - exp(-1 / (60 * SceneMotion.motionDecay))) / SceneMotion.instantGain
+
+        func sample(_ vector: [Float]) -> SIMD8<Float> {
+            let n = SceneMotion.cells
+            let i = offset
+            let now = SIMD4(vector[i], vector[i + n], vector[i + 2 * n], 0)
+            let recent = SIMD4(vector[i + 3 * n], vector[i + 4 * n], vector[i + 5 * n], 0)
+            // Restore contrast lost to temporal averaging. The signed luma
+            // channel helps distinguish phases but depends on which side of
+            // a stick faces the camera, so keep it out of the attack test.
+            var earlier = 2 * (recent - Self.currentShare * now)
+            earlier[3] = vector[i + 7 * n]
+            return SIMD8(lowHalf: now, highHalf: earlier) * weight
+        }
+    }
+
+    /// Contrast a pad's motion with motion at the same place during the
+    /// other prompts. Fit once per setup, never on an audio callback.
+    private struct Filter {
+        let coefficients: [SIMD8<Float>]
+        let level: Float
+
+        init(target: [SIMD8<Float>], others: [[SIMD8<Float>]], typicalLevel: Float) {
+            func length(_ x: [SIMD8<Float>]) -> Float {
+                max(1e-6, sqrt(x.reduce(SIMD8<Float>.zero) { $0 + $1 * $1 }.sum()))
+            }
+            let power = length(target)
+            let positive = target.map { $0 / power }
+            var contrast = positive
+            for other in others {
+                let scale = 1 / (Float(others.count) * length(other))
+                for k in contrast.indices { contrast[k] -= other[k] * scale }
+            }
+            let scale = 1 / length(contrast)
+            coefficients = positive.indices.map { 0.5 * (positive[$0] + contrast[$0] * scale) }
+            level = power * typicalLevel
+        }
+    }
 
     static func learn(_ zones: [Zone]) -> [Self] {
         let ids = zones.indices.filter { !zones[$0].cameraOnly && zones[$0].visual?.isScene == true }.sorted {
@@ -153,49 +207,46 @@ struct LocalSource {
         let c = zone.center
         let rx = max(0.02, zone.points.map { abs($0.x - c.x) }.max()! * 1.25)
         let ry = max(0.02, zone.points.map { abs($0.y - c.y) }.max()! * 1.25)
-        var indices = [Int]()
-        var mask = [Float]()
+        var patch = [Cell]()
         for i in 0..<SceneMotion.cells {
             let x = ((Double(i % SceneMotion.columns) + 0.5) / Double(SceneMotion.columns) - c.x) / rx
             let y = ((Double(i / SceneMotion.columns) + 0.5) / Double(SceneMotion.rows) - c.y) / ry
             let distance = x * x + y * y
             if distance > 6.25 { continue }
-            let value = Float(exp(-0.5 * distance))
-            for channel in [0, 1, 2, 7] {
-                indices.append(i + channel * SceneMotion.cells)
-                mask.append(value)
-            }
+            patch.append(Cell(offset: i, weight: Float(exp(-0.5 * distance))))
         }
-        offsets = indices
-        weights = mask
-        func length(_ x: [Float]) -> Float { max(1e-6, sqrt(x.reduce(0) { $0 + $1 * $1 })) }
-        func patch(_ i: Int) -> [Float] {
+        cells = patch
+        func samples(_ i: Int) -> [SIMD8<Float>] {
             let template = zones[i].visual!.template
-            return indices.indices.map { template[indices[$0]] * mask[$0] }
+            return patch.map { $0.sample(template) }
         }
-        let target = patch(index)
-        let power = length(target)
-        let positive = target.map { $0 / power }
-        var contrast = positive
-        for other in ids where other != index {
-            let distractor = patch(other)
-            let scale = 1 / (Float(ids.count - 1) * length(distractor))
-            for k in contrast.indices { contrast[k] -= distractor[k] * scale }
+        func current(_ samples: [SIMD8<Float>]) -> [SIMD8<Float>] {
+            samples.map { SIMD8(lowHalf: $0.lowHalf, highHalf: .zero) }
         }
-        let scale = 1 / length(contrast)
-        filter = positive.indices.map { 0.5 * (positive[$0] + contrast[$0] * scale) }
-        floor = max(0.001, 0.62 * power * (zone.visual?.typicalLevel ?? 1))
+        let level = zone.visual?.typicalLevel ?? 1
+        let target = samples(index)
+        let others = ids.filter { $0 != index }.map(samples)
+        instant = Filter(target: current(target), others: others.map(current), typicalLevel: level)
+        trajectory = Filter(target: target, others: others, typicalLevel: level)
     }
 
-    func score(_ vector: [Float]) -> Float {
-        var energy: Float = 0
-        var product: Float = 0
-        for i in offsets.indices {
-            let x = vector[offsets[i]] * weights[i]
+    func score(_ vector: [Float], history: Float, locality: Float) -> (local: Float, attack: Float) {
+        var energy = SIMD8<Float>.zero
+        var current = SIMD4<Float>.zero
+        var path = SIMD8<Float>.zero
+        for k in cells.indices {
+            let x = cells[k].sample(vector)
             energy += x * x
-            product += x * filter[i]
+            current += x.lowHalf * instant.coefficients[k].lowHalf
+            path += x * trajectory.coefficients[k]
         }
-        return product / max(floor, sqrt(energy))
+        let magnitude = max(0.001, sqrt(energy.lowHalf.sum()))
+        let now = current.sum() / max(magnitude, 0.62 * instant.level)
+        let recent = path.sum() / max(0.001, sqrt(energy.sum()), 0.62 * trajectory.level)
+        // For an additional voice require a fresh patch with guide-scale
+        // energy. A strong history alone may only select the primary pad.
+        let attack = current.sum() / max(magnitude, (0.62 + 0.38 * locality) * instant.level)
+        return (now + history * (recent - now), attack)
     }
 }
 
@@ -226,9 +277,15 @@ public struct SurfaceGuide {
 }
 
 extension Zone {
-    fileprivate var radius: Double {
-        let c = center
-        return points.map { ($0 - c).length }.max() ?? 0
+    // A gap on the line joining the centers proves that the polygons do
+    // not overlap. Bounding circles can overlap even on adjacent desk pads.
+    fileprivate func isSeparated(from other: Zone) -> Bool {
+        let axis = other.center - center
+        func project(_ p: Point) -> Double { p.x * axis.x + p.y * axis.y }
+        guard let end = points.map(project).max(), let start = other.points.map(project).min() else {
+            return false
+        }
+        return end < start
     }
 }
 

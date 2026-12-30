@@ -29,6 +29,10 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
     if calibrated && (split == nil || !args.contains("--r7") || data.session.setup.useSurfaceAudio == true) {
         throw BenchError.invalid
     }
+    let varying = args.contains("--vary-lag")
+    if varying && (!calibrated || !r9 || args.contains("--blocks") || args.contains("--profiles")) {
+        throw BenchError.invalid
+    }
     let r7 = args.contains("--r7")
     let r6 = args.contains("--r6")
     let r5 = args.contains("--r5")
@@ -48,7 +52,8 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
     var raw: [Double]?
     for model in models {
         pipeline.model = model
-        for (bin, ms) in [0, 30, 50, 80].enumerated() {
+        let delays = varying ? [55] : [0, 30, 50, 80]
+        for (bin, ms) in delays.enumerated() {
             var take = data
             var accepted = [Int]()
             if calibrated, let split {
@@ -68,6 +73,15 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
                 }
             }
             pipeline.delay = Double(ms) / 1000
+            if varying {
+                // One fixed guide at 55 ms. Simulate ordered delivery varying
+                // between 30 and 80 ms, on a clock independent of the marks.
+                take.session.source += "-varying"
+                take.session.frameArrivals = take.session.frameTimes.map { t in
+                    t + pipeline.delay + 0.025 * sin(2 * .pi * t / 1.3)
+                }
+                pipeline.useArrivalTimes = true
+            }
             for prediction in ((r5 || r6 || r7) ? [true] : [false, true]) {
                 if args.contains("--blocks") && (!prediction || ms == 0) { continue }
                 pipeline.predict = prediction
@@ -97,6 +111,14 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
                         let onset =
                             split?.score(part, reference: times, predicted: predicted)
                             ?? Score(reference: times, predicted: predicted)
+                        if r9, let directory = ProcessInfo.processInfo.environment["COUCH_TRACE"] {
+                            // Record the actual one-to-one assignment. Keep
+                            // unmatched emissions separate from chord voices.
+                            let pairs = score.pairs.map { [$0.reference, $0.prediction] }
+                            let url = URL(fileURLWithPath: directory)
+                                .appendingPathComponent("\(part.rawValue)-\(ms).json")
+                            try JSONEncoder().encode(pairs).write(to: url)
+                        }
                         row(take, pipeline, part, score, trial, onset, accepted)
                     }
                 }

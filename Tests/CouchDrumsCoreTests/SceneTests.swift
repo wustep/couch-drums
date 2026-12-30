@@ -121,6 +121,88 @@ final class SceneTests: XCTestCase {
         XCTAssertEqual(Set(tracker.process(frame(0.02)).focus), [3, 4])
     }
 
+    // These patches use the same 60 Hz scene vector as LiveAnalyzer. Two
+    // disjoint guided pads and one untrained one share a single instrument.
+    private func gesture(_ frames: [[Int]]) -> SceneMotion {
+        var scene = SceneMotion()
+        func frame(_ pads: [Int], _ time: Double) -> GrayFrame {
+            var pixels = [UInt8](repeating: 40, count: 160 * 96)
+            for pad in pads {
+                let x = [27, 80, 133][pad]
+                for row in 28..<38 {
+                    for col in (x - 4)..<(x + 4) { pixels[row * 160 + col] = 215 }
+                }
+            }
+            return GrayFrame(width: 160, height: 96, pixels: pixels, time: time)
+        }
+        var previous = frame([], 0)
+        for (i, pads) in frames.enumerated() {
+            let current = frame(pads, Double(i + 1) / 60)
+            scene.advance(current, previous: previous, exposure: 0)
+            previous = current
+        }
+        return scene
+    }
+
+    private func partialKit(paused: Bool) throws -> [Zone] {
+        var zones = Array(Setup.desk.zones.prefix(3))
+        for i in zones.indices {
+            zones[i].instrument = .snare
+            guard i != 2 else { continue }
+            let example = gesture(paused ? [[i], [i]] : [[i]]).vector
+            zones[i].visual = try XCTUnwrap(VisualProfile(examples: Array(repeating: example, count: 6)))
+        }
+        return zones
+    }
+
+    func testLateFrameCanRankAPausedStrokeButCannotAddItToAChord() throws {
+        let zones = try partialKit(paused: true)
+        let sources = LocalSource.learn(zones)
+        let paused = gesture([[0], [0]])
+        // The last difference is zero. Only the earlier movement distinguishes
+        // the pads. Neither a missing frame nor a camera gap may supply it.
+        XCTAssertEqual(paused.match(zones, fallback: [2]), [2])
+        for age in [0.03, 0.05, 0.08] {
+            XCTAssertEqual(paused.locate(zones, fallback: [2], sources: sources, lag: age).zones, [0])
+            let both = gesture([[0, 1], [0, 1]])
+            XCTAssertEqual(both.locate(zones, fallback: [2], sources: sources, lag: age).zones.count, 1)
+        }
+        var afterGap = paused
+        let blank = [UInt8](repeating: 40, count: 160 * 96)
+        afterGap.advance(
+            GrayFrame(width: 160, height: 96, pixels: blank, time: 1),
+            previous: GrayFrame(width: 160, height: 96, pixels: blank, time: 0), exposure: 0)
+        XCTAssertEqual(afterGap.locate(zones, fallback: [2], sources: sources, lag: 0.05).zones, [2])
+    }
+
+    func testPartialGuideRequiresPositiveEvidenceToOverruleARegionalGuess() throws {
+        var zones = try partialKit(paused: false)
+        XCTAssertEqual(gesture([[]]).match(zones, fallback: [2]), [2])
+        XCTAssertEqual(gesture([[2]]).match(zones, fallback: [2]), [2])
+        XCTAssertEqual(gesture([[0]]).match(zones, fallback: [2]), [0])
+        XCTAssertEqual(Set(gesture([[0, 1]]).match(zones, fallback: [2])), [0, 1])
+        var overlap = zones
+        overlap[1].points = zones[0].points
+        XCTAssertEqual(gesture([[0, 1]]).match(overlap, fallback: [0]).count, 1)
+        zones[0].cameraOnly = true
+        XCTAssertEqual(gesture([[0]]).match(zones, fallback: [2]), [2])
+    }
+
+    func testChordNeedsFreshLocalEnergyAndIsIndependentOfSurfacePolarity() throws {
+        let zones = try partialKit(paused: false)
+        let source = try XCTUnwrap(LocalSource.learn(zones).first)
+        var sample = gesture([[0]]).vector
+        let n = SceneMotion.cells
+        let a = source.score(sample, history: 0, locality: 1)
+        XCTAssertGreaterThan(a.attack, 0.8)
+        for k in (7 * n)..<(8 * n) { sample[k] = -sample[k] }
+        let reversed = source.score(sample, history: 0, locality: 1)
+        XCTAssertEqual(reversed.attack, a.attack, accuracy: 0.0001)
+        let weak = source.score(sample.map { $0 * 0.3 }, history: 0, locality: 1)
+        XCTAssertLessThan(weak.attack, 0.4)
+        XCTAssertGreaterThan(weak.local, weak.attack)
+    }
+
     func testRoomDetectorRejectsSlowHandlingAndResonanceButRearms() {
         var detector = OnsetDetector()
         func block(_ i: Int, _ pcm: [Float]) -> Onset? {

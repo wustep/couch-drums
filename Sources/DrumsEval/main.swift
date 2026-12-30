@@ -11,6 +11,7 @@ let usage = """
     fixture MOVIE --sweep --split validation --blocks (paired 2 s block counts)
     --sweep --r7 [--visual-guide]   # shipped automatic model, one causal row per delay
     --sweep --r7 --r9 [--starter] [--visual-guide] [--lookahead MS]   # onset and playback metrics
+    --sweep --r7 --r9 --visual-guide --vary-lag   # fixed 55 ms guide, 30–80 ms varying playback frame age
     --sweep --r6   # historical visual controls
     --sweep --r5 [--profiles FILE]   # R4, limb detector, automatic and optionally six-shot calibration
     couch-drums-eval fixture MOVIE --audit OUT.csv
