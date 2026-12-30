@@ -56,6 +56,14 @@ public struct Zone: Identifiable, Codable, Equatable, Sendable {
     public var cameraOnly = false
     public var visual: VisualProfile?
     public var acoustic: SurfaceSignature?
+    /// Median first-5-ms level from six prompts. Independent of the optional router.
+    public var guideRMS: Float?
+
+    public mutating func forgetGuide() {
+        visual = nil
+        acoustic = nil
+        guideRMS = nil
+    }
 
     public init(id: String = UUID().uuidString, name: String, instrument: Instrument, points: [Point]) {
         self.id = id
@@ -152,7 +160,8 @@ public struct Setup: Identifiable, Codable, Equatable, Sendable {
             (0...0.15).contains(lookAhead), (0...0.5).contains(lag), (0...0.25).contains(bleedDelay),
             (0...2).contains(bleedGain), (0.0001...1).contains(threshold),
             zones.allSatisfy({ zone in
-                (zone.acoustic?.valid ?? true) && (zone.visual?.valid ?? true) && !zone.id.isEmpty
+                (zone.guideRMS.map { $0 > 0 && $0 <= 1 } ?? true)
+                    && (zone.acoustic?.valid ?? true) && (zone.visual?.valid ?? true) && !zone.id.isEmpty
                     && zone.points.count >= 3
                     && zone.points.allSatisfy { $0 == $0.clipped }
                     && zone.calibration.soft >= 0 && zone.calibration.hard > zone.calibration.soft

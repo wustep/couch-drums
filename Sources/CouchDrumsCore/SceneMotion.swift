@@ -217,6 +217,9 @@ public struct SurfaceGuide {
     }
     public func apply(to target: inout Zone) {
         guard complete else { return }
+        // Give a single clipped tap or a quiet brush no leverage over the floor.
+        let levels = sound.compactMap(\.attackRMS).sorted()
+        target.guideRMS = levels.count == 6 ? (levels[2] + levels[3]) / 2 : nil
         target.acoustic = SurfaceSignature.learn(sound)
         target.visual = motion.count >= 3 ? VisualProfile(examples: motion) : nil
     }

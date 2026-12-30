@@ -4,6 +4,8 @@ import Foundation
 /// describe the local mic and surface together. No waveform is persisted.
 public struct SurfaceSignature: Codable, Equatable, Sendable {
     let values: [Float]
+    // Only for the guide's common mic gate. Timbre matching ignores level.
+    let attackRMS: Float?
     // Optional so profiles learned before spectral matching still decode.
     private let bands: [Float]?
     // Twelve signed time-bin averages capture the low-frequency attack
@@ -27,6 +29,7 @@ public struct SurfaceSignature: Codable, Equatable, Sendable {
         guard monitorBound == 0 || (x.map(abs).max() ?? 0) > monitorBound * 2.5 else { return nil }
         let power = x.reduce(Float(0)) { $0 + $1 * $1 }
         guard power.isFinite && power > 1e-7 else { return nil }
+        attackRMS = min(1, sqrt(power / Float(n)))
         var bins = [Float](repeating: 0, count: 12)
         for i in 0..<n { bins[i * bins.count / n] += x[i] }
         let length = sqrt(bins.reduce(Float(0)) { $0 + $1 * $1 })
@@ -83,6 +86,7 @@ public struct SurfaceSignature: Codable, Equatable, Sendable {
         _ mean: [Float], bands: [Float]?, spread: Float, bandSpread: Float?,
         variance: [Float], bandVariance: [Float]?, contour: (mean: [Float], spread: Float, variance: [Float])?
     ) {
+        attackRMS = nil
         self.variance = variance
         self.bandVariance = bandVariance
         shape = contour?.mean

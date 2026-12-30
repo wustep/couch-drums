@@ -31,8 +31,8 @@ typedef struct { _Atomic unsigned head, tail; } Cursor;
 struct CDKit {
     CDDetector detector;
     double inputRate, outputRate;
-    _Atomic float threshold, bleed, echoGain, master, clickVolume;
-    _Atomic double refractory;
+    _Atomic float threshold, strikeFloor, bleed, echoGain, master, clickVolume;
+    _Atomic double refractory, approach;
     _Atomic int bpm, countCommand, remaining;
     double untilBeat;
     int beatNumber, clickIndex, countLeft, lastTempo;
@@ -126,6 +126,7 @@ void cd_destroy(CDKit *s) {
 void cd_prepare(CDKit *s, double inputRate, double outputRate) {
     s->inputRate=inputRate; s->outputRate=outputRate;
     s->detector=(CDDetector){0};
+    s->approach=0;
     s->untilBeat=0; s->clickIndex=480; s->remaining=0; s->countLeft=0;
     s->countCommand=-1; s->lastTempo=0; s->beatNumber=0; s->counting=false;
     s->commandsPos.tail=s->commandsPos.head;
@@ -157,6 +158,8 @@ int cd_import(CDKit *s, const float *x, int n, double rate) {
     s->custom[s->customCount]=(Sample){copy,n,rate};
     return sounds+s->customCount++;
 }
+void cd_approach(CDKit *s, double arrival) { s->approach=arrival; }
+void cd_strikeFloor(CDKit *s, float floor) { s->strikeFloor=floor; }
 void cd_settings(CDKit *s, float threshold, double delay, float bleed, double lookAhead, bool listen) {
     s->threshold=threshold; s->delay=delay; s->bleed=bleed; s->lookAhead=lookAhead; s->listen=listen;
 }
@@ -274,6 +277,7 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
                 }
             }
             if (s->measure && t >= probe && t-probe < .12) {
+                s->detector.strikeFloor=0;
                 CDOnset onset=cd_detect(&s->detector,x+i,n,t,s->inputRate,s->threshold,0,INFINITY);
                 if (onset.peak>0) {
                     PUSH(attacks,((Attack){onset,time,mach_absolute_time()*s->scale}));
@@ -289,6 +293,8 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
         if (!s->listen) continue;
         float slope;
         float peak=reference(s,t,&slope);
+        s->detector.strikeFloor=s->strikeFloor;
+        s->detector.approach=s->approach;
         CDOnset onset=cd_detect(&s->detector,x+i,n,t,s->inputRate,s->threshold,peak,slope);
         unsigned mode=s->surfaceMode;
         if (!(mode & 1u)) {

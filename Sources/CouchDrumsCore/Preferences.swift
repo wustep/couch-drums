@@ -72,6 +72,17 @@ extension Setup {
         get { retrigger ?? 0.016 }
         set { retrigger = min(0.18, max(0.012, newValue)) }
     }
+    /// Global input gate. The quietest pad sets it even if the current
+    /// camera prediction is wrong. Keep partial kits within 6 dB of the
+    /// user's threshold so an unlearned, quieter pad remains playable.
+    public var strikeFloor: Float {
+        let pads = zones.filter { !$0.cameraOnly }
+        let levels = pads.compactMap(\.guideRMS)
+        guard let quietest = levels.min() else { return 0 }
+        let gain = min(1, threshold / 0.018)
+        let floor = (2 / Float(3)) * quietest * gain
+        return levels.count == pads.count ? floor : min(floor, 2 * threshold)
+    }
     public var sensitivity: Double {
         get { max(0, min(1, log(0.2 / Double(threshold)) / log(200))) }
         set { threshold = Float(0.2 / pow(200, max(0, min(1, newValue)))) }
@@ -91,8 +102,7 @@ extension Setup {
         for i in zones.indices {
             zones[i].calibration = Calibration()
             zones[i].cameraOnly = false
-            zones[i].visual = nil
-            zones[i].acoustic = nil
+            zones[i].forgetGuide()
         }
     }
 }

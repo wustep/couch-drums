@@ -24,7 +24,8 @@ def check():
     print("SceneMotion.swift SHA-256", hashlib.sha256((core/"SceneMotion.swift").read_bytes()).hexdigest())
     # Symbols prove inclusion only. SceneTests and TrackingTests exercise the
     # default selection and live/replay agreement separately.
-    symbols = [b"ImpactLocator", b"SceneMotion", b"SurfaceGuide", b"LiveAnalyzer", b"CouchDrums.UDP.v2"]
+    symbols = [b"ImpactLocator", b"SceneMotion", b"SurfaceGuide", b"LiveAnalyzer", b"CouchDrums.UDP.v2",
+               b"_cd_approach", b"_cd_strikeFloor"]
     for exe in (mac/"Contents/MacOS/CouchDrums", phone/"CouchDrumsIOS", runner):
         archs = output("lipo", "-archs", exe).split()
         if "arm64" not in archs:
@@ -38,7 +39,7 @@ def check():
                 data = section.read_bytes()
                 if not all(symbol in data for symbol in symbols):
                     raise ValueError(f"Missing scene calibration, analyzer or sensor v2 in {exe} ({arch})")
-                print(exe.name, arch, "· SceneMotion, SurfaceGuide, LiveAnalyzer and sensor v2 present")
+                print(exe.name, arch, "· camera, guide, mic gate and sensor v2 present")
 
 
 if __name__ == "__main__":

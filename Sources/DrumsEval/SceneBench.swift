@@ -3,7 +3,7 @@ import Foundation
 
 /// The manifest contains reviewed physical zones and *blocks* of prompts.
 /// Times within a block are not supplied to either calibration or routing.
-private struct Recording: Decodable {
+struct Recording: Decodable {
     struct Target: Decodable {
         let id: String
         let rect: [Double]
@@ -74,12 +74,12 @@ private struct Recording: Decodable {
     }
 }
 
-private struct Prompt {
+struct Prompt {
     let zone: Int
     let times: Range<Double>
 }
 
-private struct SceneRun {
+struct SceneRun {
     let name, split: String
     let prompts: [Prompt]
     let reference: [Hit]
@@ -134,9 +134,9 @@ private struct SceneRun {
         return (setup, guides.map(\.count))
     }
 
-    func assisted(_ trial: Trial, setup: Setup) -> [Hit] {
+    func assisted(_ trial: Trial, setup: Setup, within interval: Range<Double>? = nil) -> [Hit] {
         var hits = [Hit]()
-        for (t, focus) in zip(trial.onsets, trial.proposals) where reviewed(t) {
+        for (t, focus) in zip(trial.onsets, trial.proposals) where interval?.contains(t) ?? reviewed(t) {
             for i in setup.surfaceRoutes(focus: focus, signature: signature(play, at: t)) {
                 hits.append(Hit(t, setup.zones[i].id, 0))
             }
@@ -156,7 +156,6 @@ private struct SceneRun {
         var detector = Evaluation()
         detector.quantum = quantum
         let guideOnsets = try detector.run(training).onsets
-        var raw: [Double]?
         let waits = !primaryOnly && comparison && quantum == 64 && split != "synthetic" ? [0, 10, 20, 30] : [0]
         for ms in (primaryOnly ? [0] : [0, 30, 50, 80]) {
             for ahead in waits {
@@ -173,22 +172,17 @@ private struct SceneRun {
                     setup.zones.allSatisfy({ !$0.cameraOnly })
                 else { throw BenchError.invalid }
                 let vision = try engine.run(calibrated)
-                var modes = [(String, [Hit])]()
+                var modes = [(String, [Hit], [Double])]()
                 if !comparison {
                     let cold = try engine.run(play)
                     engine.model = .round6
                     let old = try engine.run(play)
-                    guard old.onsets == cold.onsets, cold.onsets == vision.onsets else {
+                    guard old.onsets == cold.onsets else {
                         throw BenchError.invalid
                     }
-                    modes += [("round6", old.hits), ("cold", cold.hits)]
+                    modes += [("round6", old.hits, old.onsets), ("cold", cold.hits, cold.onsets)]
                 }
-                guard raw == nil || raw == vision.onsets
-                else { throw BenchError.invalid }
-                raw = vision.onsets
-                let times = vision.onsets.filter(reviewed)
                 let unique = Set(reference.map(\.time)).map { Hit($0, "", 0) }
-                let onset = Score(reference: unique, predicted: times.map { Hit($0, "", 0) })
                 var optIn = setup
                 optIn.useSurfaceAudio = true
                 // Keep identical crossing timestamps for both modes, including
@@ -196,8 +190,12 @@ private struct SceneRun {
                 let routed = zip(vision.onsets, vision.proposals).flatMap { time, focus in
                     focus.zones.map { Hit(time, setup.zones[$0].id, 0) }
                 }
-                modes += [("vision", routed), ("assisted", assisted(vision, setup: optIn))]
-                for (mode, events) in modes {
+                modes += [
+                    ("vision", routed, vision.onsets), ("assisted", assisted(vision, setup: optIn), vision.onsets),
+                ]
+                for (mode, events, crossings) in modes {
+                    let times = crossings.filter(reviewed)
+                    let onset = Score(reference: unique, predicted: times.map { Hit($0, "", 0) })
                     let score = Score(reference: reference, predicted: events.filter { reviewed($0.time) })
                     if primaryOnly, mode == "vision", let directory = ProcessInfo.processInfo.environment["COUCH_TRACE"] {
                         var lines = ["kind,time,reference,prediction,crossing"]

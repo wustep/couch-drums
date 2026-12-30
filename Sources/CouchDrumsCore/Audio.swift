@@ -17,6 +17,13 @@ public struct OnsetDetector {
         self.threshold = threshold
         state.refractory = min(0.18, max(0.012, refractory))
     }
+    public init(setup: Setup) {
+        self.init(threshold: setup.threshold, refractory: setup.guardSeconds)
+        state.strikeFloor = setup.strikeFloor
+    }
+    public mutating func observe(_ motion: MotionResult, at arrival: Double) {
+        if motion.approach { state.approach = arrival }
+    }
     public mutating func process(
         _ samples: UnsafeBufferPointer<Float>, time: Double,
         rate: Double, reference: Float = 0, slopeReference: Float = .infinity
@@ -291,12 +298,13 @@ public final class DrumAudio {
         cd_countIn(dsp, Int32(max(0, min(beats, 16))), continuous)
     }
     public var beatsRemaining: Int { Int(cd_remaining(dsp)) }
-    public func configure(_ setup: Setup, muted: Bool = false) {
+    public func configure(_ setup: Setup, muted: Bool = false, calibrating: Bool = false) {
         guardTime = setup.guardSeconds
         cd_controls(dsp, master, guardTime, Int32(tempo), clickLevel)
         cd_settings(
             dsp, setup.threshold, setup.bleedDelay, setup.bleedRejection ? setup.bleedGain : 0, setup.lookAhead,
             setup.trigger == .fused)
+        cd_strikeFloor(dsp, calibrating ? 0 : setup.strikeFloor)
         cd_mute(dsp, muted)
         let sound = setup.sound
         let bank = Kit.allCases.firstIndex(of: sound.kit)! * Instrument.allCases.count
@@ -309,6 +317,9 @@ public final class DrumAudio {
                 soft: c.soft, hard: c.hard, curve: c.curve)
         }
         focus(setup.zones.indices.first { !setup.zones[$0].cameraOnly }.map { [$0] } ?? [])
+    }
+    public func observe(_ motion: MotionResult, at arrival: Double) {
+        if motion.approach { cd_approach(dsp, arrival) }
     }
     public func focus(_ zones: [Int]) { focus(Focus(zones)) }
     // The 5 ms acoustic window must never buy an extra camera frame.

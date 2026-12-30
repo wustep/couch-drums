@@ -86,4 +86,113 @@ final class DenseTests: XCTestCase {
         setup.zones[1].visual = setup.zones[0].visual
         XCTAssertTrue(setup.guidance(for: 0).joined().contains("Looks like"))
     }
+
+    func testSixTapLevelIsRobustPortableAndIndependentOfRouting() throws {
+        var kit = Setup.desk
+        kit.zones = Array(kit.zones.prefix(2))
+        XCTAssertEqual(try Setup.read(kit.json()).strikeFloor, 0)
+        var guide = SurfaceGuide()
+        for (i, amplitude) in [Float(1), 0.01, 0.3, 0.4, 0.2, 0.3].enumerated() {
+            let level = try XCTUnwrap(SurfaceSignature(samples: [Float](repeating: amplitude, count: 240), rate: 48000))
+            guide.observe(time: Double(i), signature: level, vector: nil)
+            guide.observe(time: Double(i) + 0.03, signature: level, vector: nil)
+        }
+        guide.apply(to: &kit.zones[0])
+        XCTAssertEqual(try XCTUnwrap(kit.zones[0].guideRMS), 0.3, accuracy: 0.0001)
+        XCTAssertEqual(kit.strikeFloor, 2 * kit.threshold)
+        kit.zones[1].guideRMS = 0.15
+        XCTAssertEqual(kit.strikeFloor, 0.1, accuracy: 0.0001)
+        kit.zones.reverse()
+        kit.zones[0].instrument = .crash1
+        kit.zones[0].id = "other"
+        kit.zones[0].name = "Desk"
+        kit.zones[1].acoustic = nil
+        kit.useSurfaceAudio = true
+        XCTAssertEqual(try Setup.read(kit.json()).strikeFloor, 0.1, accuracy: 0.0001)
+        kit.zones[0].cameraOnly = true
+        XCTAssertEqual(kit.strikeFloor, 0.2, accuracy: 0.0001)
+        kit.threshold *= 0.5
+        XCTAssertEqual(kit.strikeFloor, 0.1, accuracy: 0.0001)
+        kit.zones[1].forgetGuide()
+        XCTAssertEqual(kit.strikeFloor, 0)
+        kit.zones[0].guideRMS = 1.1
+        XCTAssertThrowsError(try kit.validate())
+        kit.resetControls()
+        XCTAssertTrue(kit.zones.allSatisfy { $0.guideRMS == nil })
+    }
+
+    func testGuideRejectsHandlingAndSlowEdgesWithoutConsumingAFlam() throws {
+        var kit = Setup.desk
+        kit.bleedRejection = false
+        for i in kit.zones.indices { kit.zones[i].guideRMS = 0.3 }
+        for quantum in [32, 64] {
+            // A brush, a sharp but very weak tick, then two strokes 20 ms apart.
+            var pcm = [Float](repeating: 0, count: 6400)
+            for i in 0..<32 {
+                pcm[128 + i] = 0.01 * Float(i)
+                pcm[191 - i] = pcm[128 + i]
+            }
+            pcm[3000] = 0.045
+            pcm[3180] = 0.75
+            pcm[4140] = 0.70
+            var detector = OnsetDetector(setup: kit)
+            var times = [Int]()
+            let live = DrumAudio()
+            live.configure(kit)
+            var left = [Float](repeating: 0, count: quantum)
+            var right = left
+            var heard = [Int]()
+            pcm.withUnsafeBufferPointer { buffer in
+                for i in stride(from: 0, to: pcm.count, by: quantum) {
+                    let x = UnsafeBufferPointer(rebasing: buffer[i..<i + quantum])
+                    let t = 1 + Double(i) / 48000
+                    if let hit = detector.process(x, time: t, rate: 48000) {
+                        times.append(Int(((hit.time - 1) * 48000).rounded()))
+                    }
+                    live.simulate(x, at: t, scene: Focus([0]), left: &left, right: &right)
+                    while let hit = live.poll() { heard.append(Int(((hit.input - 1) * 48000).rounded())) }
+                }
+            }
+            XCTAssertEqual(times, [3180, 4140])
+            XCTAssertEqual(heard, times)
+            live.configure(kit, calibrating: true)
+            let tick = Array(pcm[2992..<2992 + quantum])
+            tick.withUnsafeBufferPointer {
+                live.simulate($0, at: 2, scene: Focus([0]), left: &left, right: &right)
+            }
+            XCTAssertNotNil(live.poll())
+        }
+    }
+
+    func testSoftContactNeedsRecentDeliveredPadMotionEvenWithLookAhead() throws {
+        var kit = Setup.desk
+        kit.zones = Array(kit.zones.prefix(1))
+        kit.zones[0].points = [Point(0.1, 0.1), Point(0.5, 0.1), Point(0.5, 0.6), Point(0.1, 0.6)]
+        kit.zones[0].guideRMS = 0.3
+        kit.lookAhead = 0.040
+        var metadata = Session(setup: kit, rate: 48000)
+        metadata.width = 160
+        metadata.height = 90
+        metadata.frameTimes = [0.0, 0.033]
+        var pcm = [Float](repeating: 0, count: 9600)
+        let blank = [UInt8](repeating: 16, count: 160 * 90)
+        var moved = blank
+        for y in 10..<46 { for x in 30..<70 { moved[y * 160 + x] = 220 } }
+        var take = try Replay(session: metadata, frames: Data(blank + moved), mic: pcm)
+        // Movement alone cannot trigger the microphone.
+        XCTAssertEqual(try Evaluation().run(take).onsets, [])
+        pcm[4320] = 0.09
+        take.mic = pcm
+        XCTAssertEqual(try Evaluation().run(take).onsets, [0.09])
+        // The frame is available before the routing deadline, but after the attack.
+        take.session.frameArrivals = [0.0, 0.100]
+        XCTAssertEqual(try Evaluation().run(take).onsets, [])
+        take.session.frameArrivals = nil
+        take.frames = Data(blank + blank)
+        XCTAssertEqual(try Evaluation().run(take).onsets, [])
+        take.frames = Data(blank + moved)
+        take.mic[4320] = 0
+        take.mic[7200] = 0.09
+        XCTAssertEqual(try Evaluation().run(take).onsets, [])
+    }
 }

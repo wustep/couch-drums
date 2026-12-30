@@ -84,8 +84,7 @@ struct SettingsSheet: View {
                     // A different microphone and surface need fresh local examples.
                     imported.useSurfaceAudio = nil
                     for i in imported.zones.indices {
-                        imported.zones[i].acoustic = nil
-                        imported.zones[i].visual = nil
+                        imported.zones[i].forgetGuide()
                     }
                     studio.choose(imported)
                 }
@@ -716,7 +715,7 @@ struct StudioSettings: View {
             .disabled(studio.setup.learnedSurfaces < 2)
         }.disabled(studio.busy)
         Text(
-            "Tap each zone six times, about half a second apart. Repeat after moving the camera. Learn at least two zones for matching. Optional mic matching adds 5 ms plus processing."
+            "Tap each zone six times, half a second apart. These taps set the mic floor and teach motion. Repeat after moving the mic or camera. Optional sound matching needs two zones and adds 5 ms plus processing."
         ).font(.caption).foregroundStyle(dim)
     }
     @ViewBuilder private var practice: some View {

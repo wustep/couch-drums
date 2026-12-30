@@ -1,0 +1,83 @@
+scene,time,kind,target,evidence
+room01,23.829479,hit,plastic,Tap and lift just left of stack
+room01,24.280958,hit,plastic,Shaft meets desk lip with tip overhanging
+room01,25.222979,hit,plastic,Tip straddles left edge of sheet
+room01,25.707895,hit,plastic,Fast lift after contact left of stack
+room01,26.191843,hit,plastic,Tip left of top sheet
+room01,26.659021,hit,plastic,Downstroke just left of paper before lateral strokes
+room01,29.745104,scrape,,Traverses paper
+room01,31.205,scrape,,First contact of rightward paper drag
+room01,32.018002,scrape,,Sheet moves with tip
+room01,32.662792,scrape,,Drag toward desk lip
+room01,33.337761,scrape,,Second drag toward lip
+room01,34.514637,scrape,,Sweeps along right side
+room01,35.147415,scrape,,Pulls across paper
+room01,35.725437,scrape,,Drawn along desk to front
+room01,37.736916,hit,plastic,Tap and lift on bare right side
+room01,39.133907,hit,paper,Tip lands inside paper then springs up
+room01,39.620667,hit,plastic,Blur and shadow converge on bare desk to right of sheet
+room01,42.225,hit,plastic,Swing to exposed left desktop
+room01,42.638,hit,plastic,Shorter sharp tap at same spot
+room01,43.092,hit,plastic,Last left desk tap then withdrawal
+room02,17.753834,hit,metal,Tip contacts left edge of panel then withdraws
+room02,19.683313,scrape,,Runs right along face with sustained noisy tail
+room02,22.161,noise,,Weak isolated disturbance with stick raised
+room02,22.271490,hit,carpet,Floor stroke and lift low in frame
+room02,22.880636,hit,carpet,New low floor stroke near strip
+room02,23.213114,hit,carpet,Separate stroke at left of metal track
+room02,26.018,scrape,,Leftward pass on panel
+room02,26.566,scrape,,Reverses on panel without lifting
+room05,27.281,bounce,,Second impulse at bottle without new stroke
+room05,28.157990,other,,Green marker moves on impact
+room05,29.111,noise,,Small preceding tick during same downswing
+room05,30.192303,other,,Hits base area between pens outside both targets
+room05,31.216072,other,,Another tap on same area between pens
+room05,33.110458,hit,glass,Light isolated tick with tip against bottle
+room05,34.895283,scrape,,Slides onto stapler from lid
+room05,36.108063,scrape,,Continues along stapler
+room06,34.392616,scrape,,Drags tip back across fabric with continuing noise
+room06,36.120636,hit,cloth,Clear seat stroke and lift
+room06,39.637615,hit,wood,Near arm tap
+room06,41.468346,hit,wood,Same arm with quick rebound
+room06,42.206585,hit,wood,Isolated arm contact before slower sweeps
+room06,43.238918,hit,wood,Another isolated contact with short decay
+room06,49.351749,hit,wood,Final strong strike on arm and withdrawal
+room11,13.133927,hit,wood,Tap on exposed lower frame
+room11,14.419583,hit,cloth,Clear downswing on right cushion
+room11,15.004750,hit,cloth,Independent stroke on left cushion
+room11,16.925,hit,cloth,Soft tap at front seam with rebound like next three
+room11,18.075500,hit,cloth,Soft damped edge tap near wooden support
+room11,18.704374,hit,cloth,Second edge tap with same damped waveform
+room11,19.958792,hit,cloth,Clear downswing in center
+room11,21.797291,hit,cloth,Last hard stroke before lateral sweeps
+room11,22.388948,scrape,,Lateral pass across cushion
+room11,23.574926,scrape,,Pulls across cushion with sustained noise
+room11,26.045,hit,wood,Upper right rail strike and lift
+room11,26.588,hit,wood,Second strike on rail
+room13,29.331228,hit,metal,Tap at grille like published metal marks 31 and 32
+room13,30.844177,hit,metal,Fourth tap on grille
+room13,32.528366,scrape,,Moves across grille with multiple ridged contacts
+room13,33.221,hit,metal,Final grille stroke with prompt lift
+room14,23.118,scrape,,Slides along wood
+room14,25.257156,hit,metal,Upper mailbox stroke partly out of frame
+room14,25.576,bounce,,Second ring of 25.539 impact
+room14,25.863813,hit,metal,Lower lip tap then retreats
+room14,26.373697,hit,metal,Upper mailbox stroke with discrete attack
+room14,26.790,scrape,,Crosses lip during downward sweep
+room14,28.657,scrape,,Slides between mailbox fronts
+room14,29.441479,scrape,,Draws tip along top of sill
+room14,30.613678,scrape,,Repeated long drag along sill
+room14,34.965343,hit,wood,Distinct front tap and decay similar to mark 53
+room14,36.105824,scrape,,Moves continuously along front
+room15,22.837292,hit,wood,Final light tap on stile
+room16,23.789135,hit,wood,Separate approach to upper perforated rail
+room16,23.925,bounce,,Same downward movement catches lower edge
+room16,24.485,hit,cloth,Very soft cushion contact with brief compression then lift
+room16,25.088,hit,cloth,Soft downstroke left of center
+room16,25.665,hit,cloth,Another damped tap then transitions to rubbing
+room16,27.016,scrape,,Horizontal fabric rub
+room16,28.380,scrape,,Continuous horizontal movement
+room16,29.542927,hit,cloth,Separate jab into center
+room16,30.881,hit,cloth,Downstroke and rebound as at 30.218
+room16,31.526,scrape,,Slides down cushion
+room16,33.642,scrape,,Sustained descending sweep

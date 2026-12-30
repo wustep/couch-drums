@@ -98,7 +98,7 @@ public struct Evaluation {
     public func run(_ replay: Replay) throws -> Trial {
         let setup = replay.session.setup
         let rate = replay.session.rate
-        var detector = OnsetDetector(threshold: setup.threshold, refractory: setup.guardSeconds)
+        var detector = OnsetDetector(setup: setup)
         let motion = MotionTracker(setup)
         motion.predict = predict
         motion.model = model
@@ -111,9 +111,36 @@ public struct Evaluation {
         let quantum = max(1, min(self.quantum, 64))
         let monitorPCM = replay.session.speakerIsPCM == true
         let recordedSlope = !replay.slopes.isEmpty && replay.slopes.count == replay.speaker.count
+        // Analyze once in camera order. Two independent cursors consume
+        // these observations at block start (detection) and at crossing
+        // plus look-ahead (routing). Only the router can see later frames.
+        var video = [(time: Double, result: MotionResult)]()
+        for frameIndex in replay.session.frameTimes.indices {
+            let captured = replay.session.frameTimes[frameIndex]
+            let arrival = useArrivalTimes ? replay.session.frameArrivals?[frameIndex] : nil
+            let available = arrival ?? (captured + delay)
+            let age = arrival != nil && setup.lag > 0 ? setup.lag : available - captured
+            let start = tick()
+            let frame = replay.frame(frameIndex)
+            if poseEvery > 0 && frameIndex % poseEvery == 0 {
+                let t = tick()
+                hints = try pose.tips(in: frame)
+                trial.poseCosts.append(tick() - t)
+                if !hints.isEmpty { trial.poseFrames += 1 }
+            }
+            let result = motion.process(frame, lag: max(0, age - setup.lookAhead), pose: hints)
+            video.append((available, result))
+            trial.videoCosts.append(tick() - start)
+        }
+        var detectionFrame = 0
         if setup.trigger == .fused {
             replay.mic.withUnsafeBufferPointer { samples in
                 for i in stride(from: 0, to: samples.count, by: quantum) {
+                    while detectionFrame < video.count && video[detectionFrame].time <= Double(i) / rate {
+                        let (time, result) = video[detectionFrame]
+                        detector.observe(result, at: time)
+                        detectionFrame += 1
+                    }
                     let start = tick()
                     let block = UnsafeBufferPointer(rebasing: samples[i..<min(i + quantum, samples.count)])
                     var reference: Float = 0
@@ -143,34 +170,20 @@ public struct Evaluation {
                 }
             }
         }
-        func advance(until deadline: Double) throws {
-            while frameIndex < replay.session.frameTimes.count {
-                let captured = replay.session.frameTimes[frameIndex]
-                let arrival = useArrivalTimes ? replay.session.frameArrivals?[frameIndex] : nil
-                let available = arrival ?? (captured + delay)
-                guard available <= deadline else { break }
-                let age = arrival != nil && setup.lag > 0 ? setup.lag : available - captured
-                let start = tick()
-                let frame = replay.frame(frameIndex)
-                if poseEvery > 0 && frameIndex % poseEvery == 0 {
-                    let t = tick()
-                    hints = try pose.tips(in: frame)
-                    trial.poseCosts.append(tick() - t)
-                    if !hints.isEmpty { trial.poseFrames += 1 }
-                }
-                let result = motion.process(frame, lag: max(0, age - setup.lookAhead), pose: hints)
+        func advance(until deadline: Double) {
+            while frameIndex < video.count && video[frameIndex].time <= deadline {
+                let (available, result) = video[frameIndex]
                 focus = result.scene
                 for (index, velocity) in result.strikes
                 where setup.trigger == .camera || setup.zones[index].cameraOnly {
                     trial.hits.append(Hit(available, setup.zones[index].id, velocity))
                 }
-                trial.videoCosts.append(tick() - start)
                 frameIndex += 1
             }
         }
         trial.onsets = onsets.map(\.time)
         for onset in onsets {
-            try advance(until: onset.time + setup.lookAhead)
+            advance(until: onset.time + setup.lookAhead)
             trial.proposals.append(focus)
             let routes = focus.zones
             let peak = cd_splitPeak(onset.peak, Int32(routes.count))
@@ -180,7 +193,7 @@ public struct Evaluation {
                 trial.hits.append(Hit(onset.time + setup.lookAhead, zone.id, max(1, velocity)))
             }
         }
-        try advance(until: .infinity)
+        advance(until: .infinity)
         return trial
     }
 }

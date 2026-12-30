@@ -1,0 +1,67 @@
+scene,time,kind,target,evidence
+tray,39.202072,scrape,,Moves along the orange dish with sustained contact
+tray,40.280689,hit,foil,Tip meets front foil ribs and lifts
+tray,40.840031,hit,foil,Separate front tap then withdrawal
+tray,58.373417,other,,Isolated impulse at pale backing left of dish
+tray,60.887562,other,,Tip meets top of cabinet
+tray,63.736323,noise,,Offscreen end noise after player has withdrawn
+posters,41.385021,other,,Isolated onset without identifiable target in frame
+posters,42.065907,other,,Separate impulse outside visible playing area
+posters,42.861,other,,Offscreen impulse in repeated sequence
+posters,43.491,other,,Offscreen impulse in repeated sequence
+posters,44.124,other,,Offscreen impulse in repeated sequence
+posters,54.508385,hit,post,Hits lower post then pulls away
+posters,55.653530,other,,Downstroke below bottom crop near floor
+posters,56.190739,other,,Another stroke below bottom crop
+posters,56.805897,other,,Separate offscreen strike near floor
+posters,57.425957,other,,Last offscreen strike near floor
+chair,9.376,scrape,,Same slat sweep as preceding scratch
+chair,15.647,scrape,,Multiple slats in one sweep
+chair,16.158115,scrape,,Drags across posts from left to right
+chair,16.758541,scrape,,Repeats sweep toward right support
+chair,17.287,scrape,,Draws across seat
+chair,17.911,scrape,,Draws across seat
+chair,18.525,scrape,,Draws across seat
+chair,20.290,scrape,,Wide slow seat sweep
+chair,20.854,scrape,,Another sweep with extended noise
+chair,30.280624,hit,back,Tip contacts lower slat and springs away
+chair,39.117,scrape,,Same pass on backrest
+chair,39.447,scrape,,Tip sweeps across slats
+chair,40.455,scrape,,Continuation on slats
+chair,40.931301,scrape,,Tip sweeps across slats
+chair,41.932,scrape,,Final long pass on slats
+chair,42.561,hit,seat,Distinct tap and lift at rear seat corner
+folding,34.165,hit,seat,New downswing on middle seat with immediate lift
+folding,34.696,hit,seat,Second brief seat strike
+alcove,47.543053,hit,drywall,Tip meets wall and pulls away
+alcove,48.286957,hit,drywall,New jab at same spot
+alcove,49.045750,hit,drywall,Separate jab lower on wall
+alcove,50.276489,scrape,,Continuous slide upward
+alcove,51.104874,hit,drywall,Brief tap and lift before switching to shelf
+alcove,51.743252,hit,wood,First downswing on shelf
+alcove,52.437157,hit,wood,Separate shelf tap
+alcove,53.117741,hit,wood,Separate shelf tap
+alcove,53.860031,hit,wood,Separate shelf tap
+alcove,56.009762,hit,wood,Shelf tap and lift
+alcove,56.698387,hit,wood,Another shelf tap and lift
+alcove,60.590675,scrape,,Long scrape over upper face
+alcove,62.520458,scrape,,Traverses front of shelf with sustained tail
+fabric,66.055779,scrape,,Tracks down armrest shaft without a fresh lift
+fabric,66.550888,scrape,,Second traverse down shaft
+fabric,69.061928,hit,cloth,Fast fabric strike and visible recoil
+fabric,71.886948,hit,cloth,Brief fabric strike between two marked taps
+fabric,76.660301,hit,cloth,Seat compression and lift before sustained rubs
+fabric,77.069,scrape,,Tip compresses and drags to right
+fabric,77.683,scrape,,Another drag across seat
+fabric,78.340,scrape,,Tip stays in contact with seat
+fabric,79.233,scrape,,Rubs top of armrest
+fabric,79.816,scrape,,Moves along armrest
+fabric,80.519,scrape,,Moves along armrest
+fabric,80.855,scrape,,Moves along armrest
+fabric,81.992,scrape,,Moves along armrest
+fabric,82.587,scrape,,Moves along armrest
+fabric,83.598,scrape,,Moves along armrest
+fabric,84.890,scrape,,Moves along armrest
+fabric,85.896,scrape,,Moves along armrest
+fabric,86.182,scrape,,Moves along armrest
+fabric,87.010,scrape,,Final sweep along armrest

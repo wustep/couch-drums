@@ -347,7 +347,7 @@ final class Studio: ObservableObject {
         updateClick()
         var active = setup
         if cameraFallback { active.trigger = .camera }
-        audio.configure(active, muted: muted)
+        audio.configure(active, muted: muted, calibrating: isCalibrating)
         let assist = !isCalibrating && !testingEcho && !testingLatency && setup.useSurfaceAudio == true && setup.learnedSurfaces >= 2
         audio.captureSurfaces(active.trigger == .fused && (learningZone != nil || assist))
         if isCalibrating {
@@ -546,11 +546,12 @@ final class Studio: ObservableObject {
             lastAge = arrival
         }
         if !editing && anchored != zones { anchored = zones }
-        if !editing && !isCalibrating && !testingLatency && !testingEcho && lastFocus != motion.scene {
-            lastFocus = motion.scene
-            audio.focus(motion.scene, at: arrival)
-        }
         if !editing && !isCalibrating && !testingLatency && !testingEcho {
+            audio.observe(motion, at: arrival)
+            if lastFocus != motion.scene {
+                lastFocus = motion.scene
+                audio.focus(motion.scene, at: arrival)
+            }
             for strike in motion.strikes
             where setup.zones.indices.contains(strike.zone)
                 && (cameraFallback || setup.trigger == .camera || setup.zones[strike.zone].cameraOnly)
@@ -764,8 +765,7 @@ final class Studio: ObservableObject {
     }
     func forgetSurface() {
         var edited = setup
-        edited.zones[selected].visual = nil
-        edited.zones[selected].acoustic = nil
+        edited.zones[selected].forgetGuide()
         if edited.learnedSurfaces < 2 { edited.useSurfaceAudio = nil }
         setup = edited
     }

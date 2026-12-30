@@ -66,6 +66,17 @@ CDOnset cd_detect(CDDetector *d, const float *x, int n, double time, double rate
     float tail = d->tailPeak;
     d->tailPeak = fmaxf(peak, tail*expf(-n/(rate*0.100)));
     if (!attack || offset < 0 || time + offset/rate < d->until) return none;
+    // Test both impact strength and sharpness against the quietest guide.
+    // Half the minimum slope of the ordinary gate is enough for a borderline
+    // strike. A louder peak can compensate for a softer edge. This uses only
+    // the current block. A rejected partial attack never starts the guard.
+    float floor = d->strikeFloor;
+    // A swing within two 30 Hz frames can corroborate a soft tap. Use arrival
+    // time at the start of this block. Neither future video nor routing
+    // look-ahead can rescue a sound. Keep the underlying noise tests.
+    double age = time - d->approach;
+    if (d->approach > 0 && age >= 0 && age <= 0.067) floor = fminf(floor, 2 * threshold);
+    if (peak < floor || peak * edge < floor * floor * (12000 / rate)) return none;
     // A calibrated monitor raises the raw floors just before the next
     // stroke. In that case compare its edge to the actual monitor bound.
     bool clearsMonitor = edge >= 1.5f*threshold + 1.15f*slopeReference;

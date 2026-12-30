@@ -8,7 +8,8 @@
 
 typedef struct {
     float envelope, treble, previous, priorLevel, priorTreble, olderLevel, olderTreble, tailPeak;
-    double until, lastEnd, refractory, lastHit;
+    double until, lastEnd, refractory, lastHit, approach;
+    float strikeFloor;
 } CDDetector;
 typedef struct { double time; float peak; } CDOnset;
 float cd_splitPeak(float peak, int notes);
@@ -32,6 +33,8 @@ typedef struct {
     double inputBlock, accepted, scheduled;
 } CDEvent;
 typedef struct { double time; int count; float samples[256], speaker[256], slope[256]; } CDAudio;
+void cd_approach(CDKit *s, double arrival);
+void cd_strikeFloor(CDKit *s, float floor);
 void cd_settings(CDKit *s, float threshold, double delay, float bleed, double lookAhead, bool listen);
 typedef struct { CDRoute a, b, c; } CDChord;
 bool cd_scene(CDKit *s, CDChord chord);

@@ -22,7 +22,7 @@ let usage = """
     couch-drums-eval tapping WEBM LABELS.json
     couch-drums-eval guided-check NEW_DIRECTORY
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
-    couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control|home|indoor [DIRECTORY]
+    couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control|home|indoor|continuous [DIRECTORY]
     couch-drums-eval greatest-hits DIRECTORY   # original Greatest Hits mic WAV and footage
     couch-drums-eval surfaces   # separate synthetic impact experiment
     couch-drums-eval sensor-check   # local Bonjour pairing and 32 quiet test hits
@@ -206,7 +206,12 @@ do {
     }
     switch args.first {
     case "scenes" where (2...3).contains(args.count):
-        try sceneSweep(args[1], root: args.count == 3 ? args[2] : "build/eval-media/vis-data")
+        let root = args.count == 3 ? args[2] : "build/eval-media/vis-data"
+        if args[1] == "continuous" {
+            try continuousReplay(root: root)
+        } else {
+            try sceneSweep(args[1], root: root)
+        }
     case "greatest-hits" where args.count == 2: try greatestHits(URL(fileURLWithPath: args[1]))
     case "surfaces": try surfaceCheck()
     case "sensor-check": try sensorCheck()

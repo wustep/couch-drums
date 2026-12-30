@@ -123,6 +123,9 @@ public struct MotionResult {
     public var strikes: [(zone: Int, velocity: Int)]
     public var energy: Double
     public var contact: Point?
+    /// A fresh increase in movement inside a microphone pad. It may
+    /// corroborate a soft sound, but can never create a mic onset.
+    public internal(set) var approach = false
 }
 
 private struct Mask {
@@ -367,6 +370,7 @@ public final class MotionTracker {
         var evidence: [(zone: Int, score: Double)] = []
         var strokes: [Stroke] = []
         var energy = 0.0
+        var approach = false
         let dt = min(0.25, max(0.001, frame.time - prev.time))
         let lead = predict ? min(1, max(0, lag) / 0.05) : 0
         let horizon = predict ? max(0, lag) : 0
@@ -383,6 +387,11 @@ public final class MotionTracker {
             let value = motion.energy
             let direction = motion.direction
             energy = max(energy, value)
+            // Mean luma change above the 9-level dead band. Require a new
+            // upswing in the same polygon, not a continuously moving arm.
+            if !zone.cameraOnly && dt <= 0.1 && value > max(10, 1.5 * tracks[i].energy) {
+                approach = true
+            }
             var track = tracks[i]
             if value > 0.1 { track.trajectory.update(motion.center, at: frame.time) }
             let strength = value / (1 + track.floor * 0.48)
@@ -529,7 +538,7 @@ public final class MotionTracker {
         let scene = Focus(focus, directContact: directContact, evidence: evidenceByZone)
         return MotionResult(
             focus: focus, scene: scene, strikes: strikes, energy: energy,
-            contact: focus.first.flatMap { tracks[$0].trajectory.predicted(after: lag) })
+            contact: focus.first.flatMap { tracks[$0].trajectory.predicted(after: lag) }, approach: approach)
     }
     /// Detect an entering tip in isolation, a downward push at a pedal,
     /// or the first deceleration after a motion peak in a crowded scene.

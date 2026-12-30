@@ -1,0 +1,13 @@
+scene,span,mode,start,end,accepted,visual_profiles,audio_profiles,original,added,other,expected,detected,matched,correct,triggers,onsets_matched,physical_matched,original_matched,original_correct,playback_correct,zones
+tray,full,vision,38.408636,63.93052083333333,6|6,2,0,23,2,2,25,37,25,21,37,25,27,23,19,21,foil=10/14|dish=11/11
+tray,full,assisted,38.408636,63.93052083333333,6|6,2,2,23,2,2,25,37,25,21,37,25,27,23,19,21,foil=10/14|dish=11/11
+posters,full,vision,31.649354,60.0,6|6,2,0,26,1,9,27,39,26,26,39,26,33,25,25,26,paper=12/13|post=14/14
+posters,full,assisted,31.649354,60.0,6|6,2,2,26,1,9,27,39,26,24,39,26,33,25,23,24,paper=10/13|post=14/14
+chair,full,vision,8.939083,43.0,6|6,2,0,36,2,0,38,76,38,33,76,38,38,36,32,33,seat=8/13|back=25/25
+chair,full,assisted,8.939083,43.0,6|6,2,2,36,2,0,38,76,38,36,76,38,38,36,35,36,seat=11/13|back=25/25
+folding,full,vision,15.273968499999999,36.0,6|6,2,0,24,2,0,26,28,26,20,28,26,26,24,18,20,seat=17/18|trim=3/8
+folding,full,assisted,15.273968499999999,36.0,6|6,2,2,24,2,0,26,28,26,22,28,26,26,24,20,22,seat=17/18|trim=5/8
+alcove,full,vision,45.263542,65.93252083333333,6|6,2,0,9,10,0,19,26,19,19,26,19,19,9,9,19,wood=14/14|drywall=5/5
+alcove,full,assisted,45.263542,65.93252083333333,6|6,2,2,9,10,0,19,26,19,19,26,19,19,9,9,19,wood=14/14|drywall=5/5
+fabric,full,vision,65.8109895,92.15872916666666,6|6,2,0,14,3,0,17,22,17,9,22,17,17,14,8,9,cloth=7/15|metal=2/2
+fabric,full,assisted,65.8109895,92.15872916666666,6|6,2,2,14,3,0,17,22,17,11,22,17,17,14,9,11,cloth=9/15|metal=2/2

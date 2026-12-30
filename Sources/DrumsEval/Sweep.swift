@@ -44,6 +44,7 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
             : r5
                 ? [.round4, .limbs, .automatic] + (profiles == nil ? [] : [.guided])
                 : VisionModel.allCases.filter { $0 != .guided }
+    var guideOnsets: [Double]?
     var raw: [Double]?
     for model in models {
         pipeline.model = model
@@ -52,10 +53,10 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
             var accepted = [Int]()
             if calibrated, let split {
                 take.session.labels = []
-                if raw == nil { raw = try pipeline.run(take).onsets }
+                if guideOnsets == nil { guideOnsets = try pipeline.run(take).onsets }
                 accepted = try couchGuide(
                     &take, dev: split.select(labels, .dev),
-                    onsets: raw!.filter { $0 + take.session.setup.lookAhead < split.boundary },
+                    onsets: guideOnsets!.filter { $0 + max(0.005, take.session.setup.lookAhead) < split.boundary },
                     lag: Double(ms) / 1000)
             }
             if model == .guided, let profiles {
@@ -71,7 +72,7 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
                 if args.contains("--blocks") && (!prediction || ms == 0) { continue }
                 pipeline.predict = prediction
                 let trial = try pipeline.run(take)
-                if let raw, raw != trial.onsets { throw BenchError.invalid }
+                if !calibrated, let raw, raw != trial.onsets { throw BenchError.invalid }
                 raw = trial.onsets
                 for part in parts {
                     var events = trial.hits
@@ -209,9 +210,19 @@ private func couchGuide(_ take: inout Replay, dev: [Hit], onsets: [Double], lag:
             _ = camera.analyze(take.frame(frame), arrival: arrived)
             frame += 1
         }
-        guides[i].observe(time: t, signature: nil, vector: camera.example(at: t + setup.lookAhead))
+        // Use the same six isolated opportunities as Studio for mic level.
+        // Strip all acoustic profiles before replay. Routing stays visual.
+        let rate = take.session.rate
+        let start = Int((t * rate).rounded())
+        let end = start + Int((0.005 * rate).rounded())
+        guard end <= take.mic.count else { throw BenchError.invalid }
+        let sound = SurfaceSignature(samples: Array(take.mic[start..<end]), rate: rate)
+        guides[i].observe(time: t, signature: sound, vector: camera.example(at: t + setup.lookAhead))
     }
-    for i in guides.indices { guides[i].apply(to: &take.session.setup.zones[i]) }
+    for i in guides.indices {
+        guides[i].apply(to: &take.session.setup.zones[i])
+        take.session.setup.zones[i].acoustic = nil
+    }
     guard take.session.setup.learnedSurfaces == 0 else { throw BenchError.invalid }
     return guides.map(\.count)
 }
