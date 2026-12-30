@@ -1,4 +1,5 @@
 import Dispatch
+import DrumDSP
 import Foundation
 
 @inline(__always) private func tick() -> Double { Double(DispatchTime.now().uptimeNanoseconds) * 1e-9 }
@@ -7,6 +8,9 @@ public struct Score {
     public let expected, detected, matched, correctZone: Int
     public let errors: [Double]
     public let velocityMAE: Double
+    /// Keep the exact timing assignment used for scoring available for diagnosis.
+    public let pairs: [(reference: Hit, prediction: Hit?)]
+    public let extras: [Hit]
     public var precision: Double { Double(matched) / Double(max(1, detected)) }
     public var recall: Double { Double(matched) / Double(max(1, expected)) }
     public var f1: Double { 2 * Double(matched) / Double(max(1, expected + detected)) }
@@ -19,13 +23,14 @@ public struct Score {
         // ties prefer matching the right member of a chord.
         let refs = reference.sorted { ($0.time, $0.zone) < ($1.time, $1.zone) }
         let events = predicted.sorted { ($0.time, $0.zone) < ($1.time, $1.zone) }
-        var used = Set<Int>()
+        var used = [Int: Hit]()
+        var unmatched: [Hit] = []
         var offsets = [Double]()
         var velocities = [Double]()
         var zones = 0
         for event in events {
             let candidates = refs.indices.filter {
-                !used.contains($0) && abs(refs[$0].time - event.time) <= tolerance
+                used[$0] == nil && abs(refs[$0].time - event.time) <= tolerance
             }
             guard
                 let j = candidates.min(by: { a, b in
@@ -33,12 +38,17 @@ public struct Score {
                     let db = abs(refs[b].time - event.time)
                     return da == db ? (refs[a].zone == event.zone && refs[b].zone != event.zone) : da < db
                 })
-            else { continue }
-            used.insert(j)
+            else {
+                unmatched.append(event)
+                continue
+            }
+            used[j] = event
             offsets.append(event.time - refs[j].time)
             if event.zone == refs[j].zone { zones += 1 }
             velocities.append(abs(Double(event.velocity) - Double(refs[j].velocity)))
         }
+        pairs = refs.enumerated().map { ($0.element, used[$0.offset]) }
+        extras = unmatched
         matched = offsets.count
         correctZone = zones
         errors = offsets
@@ -76,17 +86,21 @@ public struct Evaluation {
         motion.predict = predict
         let pose = PoseTracker()
         var trial = Trial()
-        var focus = [Int]()
+        var focus = Focus([])
+        var history = CDPattern()
         var frameIndex = 0
         var hints: [Point] = []
-        var onsets: [(time: Double, peak: Float)] = []
+        var onsets: [Onset] = []
         let quantum = max(1, min(self.quantum, 64))
+        let monitorPCM = replay.session.speakerIsPCM == true
+        let recordedSlope = !replay.slopes.isEmpty && replay.slopes.count == replay.speaker.count
         if setup.trigger == .fused {
             replay.mic.withUnsafeBufferPointer { samples in
                 for i in stride(from: 0, to: samples.count, by: quantum) {
                     let start = tick()
                     let block = UnsafeBufferPointer(rebasing: samples[i..<min(i + quantum, samples.count)])
                     var reference: Float = 0
+                    var slope: Float = monitorPCM || recordedSlope ? 0 : .infinity
                     if rejectBleed && !replay.speaker.isEmpty {
                         let k = i - Int(setup.bleedDelay * rate)
                         let lower = max(0, k - Int(rate * 0.004))
@@ -94,11 +108,17 @@ public struct Evaluation {
                         if lower < upper {
                             for j in lower..<upper {
                                 reference = max(reference, abs(replay.speaker[j]) * setup.bleedGain)
+                                if recordedSlope && setup.bleedGain > 0 {
+                                    slope = max(slope, replay.slopes[j] * setup.bleedGain)
+                                } else if monitorPCM {
+                                    let last = j > 0 ? replay.speaker[j - 1] : 0
+                                    slope = max(slope, abs(replay.speaker[j] - last) * setup.bleedGain)
+                                }
                             }
                         }
                     }
                     if let event = detector.process(
-                        block, time: Double(i) / rate, rate: rate, reference: reference)
+                        block, time: Double(i) / rate, rate: rate, reference: reference, slopeReference: slope)
                     {
                         onsets.append(event)
                     }
@@ -122,7 +142,7 @@ public struct Evaluation {
                     if !hints.isEmpty { trial.poseFrames += 1 }
                 }
                 let result = motion.process(frame, lag: max(0, age - setup.lookAhead), pose: hints)
-                focus = result.focus
+                focus = result.scene
                 for (index, velocity) in result.strikes
                 where setup.trigger == .camera || setup.zones[index].cameraOnly {
                     trial.hits.append(Hit(available, setup.zones[index].id, velocity))
@@ -133,9 +153,11 @@ public struct Evaluation {
         }
         for onset in onsets {
             try advance(until: onset.time + setup.lookAhead)
-            for i in focus {
+            let routes = focus.routes(for: onset, history: &history)
+            let peak = cd_splitPeak(onset.peak, Int32(routes.count))
+            for i in routes {
                 let zone = setup.zones[i]
-                let velocity = zone.calibration.velocity(onset.peak)
+                let velocity = zone.calibration.velocity(peak)
                 if velocity > 0 { trial.hits.append(Hit(onset.time + setup.lookAhead, zone.id, velocity)) }
             }
         }

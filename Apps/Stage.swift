@@ -4,7 +4,8 @@ import SwiftUI
 
 struct PadBank: View {
     @ObservedObject var studio: Studio
-    @Environment(\.accessibilityReduceMotion) private var reduce
+    let compact: Bool
+    private let keys = Array("qweasdzxc").map(String.init)
     private var layout: [Int] {
         let order: [Instrument] = [
             .crash1, .ride, .crash2, .hiHat, .rackTom, .floorTom, .leftKick, .snare, .rightKick,
@@ -17,7 +18,7 @@ struct PadBank: View {
     }
     var body: some View {
         GeometryReader { proxy in
-            let gap: CGFloat = proxy.size.width > 600 ? 12 : 7
+            let gap: CGFloat = proxy.size.width > 600 ? 12 : 8
             let rows = max(1, min(3, (layout.count + 2) / 3))
             let height = max(96, (proxy.size.height - gap * CGFloat(rows - 1)) / CGFloat(rows))
             if layout.count <= 9 && proxy.size.height >= CGFloat(rows) * 96 + CGFloat(rows - 1) * gap {
@@ -36,7 +37,13 @@ struct PadBank: View {
                         let zone = studio.setup.zones[index]
                         Pad(
                             zone: zone, instrument: studio.setup.sound.mix(for: zone).instrument,
-                            last: studio.history.last { $0.zone == zone.id }?.id
+                            last: studio.history.last { $0.zone == zone.id },
+                            latest: studio.history.last?.zone == zone.id,
+                            key: compact
+                                ? nil
+                                : indices.firstIndex(of: index).flatMap {
+                                    keys.indices.contains($0) ? keys[$0] : nil
+                                }
                         ) { studio.tap(index) }
                         .frame(height: height)
                         .contextMenu { Button("Edit \(zone.name)") { studio.select(index) } }
@@ -48,28 +55,60 @@ struct PadBank: View {
 }
 
 private struct Pad: View {
-    let zone: Zone, instrument: Instrument, last: UUID?, play: () -> Void
+    let zone: Zone, instrument: Instrument
+    let last: Studio.Flash?
+    let latest: Bool
+    let key: String?
+    let play: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var down = false
     @State private var lit = false
+
     var body: some View {
         GeometryReader { proxy in
             let big = proxy.size.width > 190
-            let shape = RoundedRectangle(cornerRadius: big ? 18 : 14, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: big ? 21 : 17, style: .continuous)
+            let ink = instrument.tint
+            let accent = lit || down
+            let level = Double(last?.velocity ?? 0) / 127
             ZStack {
+                shape.fill(Color(red: 0.117, green: 0.123, blue: 0.144))
+                    .shadow(color: .black.opacity(0.4), radius: 3, y: 3)
                 shape.fill(
                     LinearGradient(
-                        colors: [.white.opacity(0.106), .white.opacity(0.045)],
+                        colors: [.white.opacity(0.08), .white.opacity(0.012)],
                         startPoint: .top, endPoint: .bottom))
-                shape.strokeBorder(.white.opacity(0.07), lineWidth: 1)
-                shape.fill(instrument.tint.opacity(lit || down ? 0.32 : 0))
-                shape.strokeBorder(instrument.tint.opacity(lit || down ? 0.85 : 0), lineWidth: 1.5)
-                VStack(spacing: 4) {
-                    DrumFace(instrument: instrument)
-                        .padding(.horizontal, 12).padding(.top, big ? 8 : 11)
-                    Text(zone.name).font(.system(size: big ? 14 : 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.88)).lineLimit(1).minimumScaleFactor(0.74)
-                        .padding(.horizontal, 6).padding(.bottom, big ? 14 : 12)
+                shape.fill(
+                    RadialGradient(
+                        colors: [ink.opacity(accent ? 0.42 : latest ? 0.19 : 0.075), ink.opacity(0)],
+                        center: UnitPoint(x: 0.5, y: 0.42), startRadius: 0,
+                        endRadius: min(proxy.size.height, proxy.size.width) * 0.95))
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [.white.opacity(0.18), .white.opacity(0.044)],
+                        startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                shape.fill(ink.opacity(accent ? 0.08 + 0.18 * level : 0))
+                shape.strokeBorder(ink.opacity(accent ? 1 : latest ? 0.72 : 0), lineWidth: accent ? 2.5 : 1.5)
+                DrumFace(instrument: instrument)
+                    .padding(.horizontal, big ? 25 : 4)
+                    .padding(.top, big ? 6 : 10)
+                    .padding(.bottom, big ? 27 : 25)
+                    .scaleEffect(accent && !reduce ? 0.955 : 1)
+                VStack(spacing: 0) {
+                    Spacer()
+                    Text(zone.name).font(.system(size: big ? 15 : 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(latest ? ink : .white.opacity(0.92))
+                        .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 6)
+                        .padding(.bottom, big ? 13 : 14)
+                }
+                if latest || accent {
+                    VStack {
+                        Spacer()
+                        Capsule().fill(ink).frame(
+                            width: max(12, proxy.size.width * (big ? 0.18 : 0.32) * (down ? 1 : level)), height: 3
+                        )
+                        .shadow(color: ink.opacity(0.65), radius: 5)
+                    }.padding(.bottom, 5)
                 }
             }
             .scaleEffect(down && !reduce ? 0.981 : 1)
@@ -82,10 +121,26 @@ private struct Pad: View {
                     down = pressed
                 }, perform: {}
             )
+            .overlay(alignment: .topLeading) {
+                #if os(macOS)
+                if let key, let char = key.first {
+                    Button(action: play) {
+                        Text(key.uppercased()).font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.6)).frame(width: 23, height: 22)
+                            .background(.black.opacity(0.19), in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(0.12)))
+                    }
+                    .buttonStyle(PressStyle()).keyboardShortcut(KeyEquivalent(char), modifiers: [])
+                    .padding(13).help("Play \(zone.name) (\(key.uppercased()))")
+                }
+                #endif
+            }
             .accessibilityElement(children: .ignore).accessibilityLabel(zone.name)
             .accessibilityAddTraits(.isButton).accessibilityAction { play() }
-            .task(id: last) {
-                guard last != nil else { return }
+            .task(id: last?.id) {
+                guard let last, CMClockGetTime(CMClockGetHostTimeClock()).seconds - last.time < 0.15 else {
+                    return
+                }
                 lit = true
                 do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
                 withAnimation(reduce ? nil : .easeOut(duration: 0.15)) { lit = false }
@@ -100,7 +155,7 @@ private struct DrumFace: View {
     let instrument: Instrument
     var body: some View {
         Canvas { context, size in
-            let scale = min(size.width / 148, size.height / 108)
+            let scale = min(size.width / 142, size.height / 108)
             guard scale > 0 else { return }
             context.translateBy(x: size.width / 2, y: size.height / 2)
             context.scaleBy(x: scale, y: scale)
@@ -114,11 +169,22 @@ private struct DrumFace: View {
             func rim(_ w: Double, _ h: Double, _ y: Double, _ shade: Color, _ width: Double) {
                 context.stroke(oval(w, h, y), with: .color(shade), lineWidth: width)
             }
-            disk(124, 58, 17, .black.opacity(0.28))
+            for layer in 0..<5 {
+                let d = Double(layer)
+                disk(102 + 6 * d, 40 + 5 * d, 20, .black.opacity(0.08))
+            }
+            let chrome = Gradient(colors: [.white.opacity(0.96), .gray, .white.opacity(0.84), .gray, .white])
+            func metal(_ rect: CGRect, radius: Double) {
+                context.fill(
+                    Path(roundedRect: rect, cornerRadius: radius),
+                    with: .linearGradient(
+                        chrome, startPoint: .init(x: rect.minX, y: rect.minY),
+                        endPoint: .init(x: rect.maxX, y: rect.minY)))
+            }
             if instrument.isKick {
                 let side = instrument == .leftKick ? -1.0 : 1.0
-                context.scaleBy(x: side, y: 1)
-                context.rotate(by: .degrees(-12))
+                context.scaleBy(x: side * 0.89, y: 0.89)
+                context.rotate(by: .degrees(-15))
                 let base = CGRect(x: -25, y: -26, width: 50, height: 80)
                 context.fill(Path(roundedRect: base, cornerRadius: 19), with: .color(.black.opacity(0.65)))
                 context.fill(
@@ -126,6 +192,9 @@ private struct DrumFace: View {
                     with: .linearGradient(
                         Gradient(colors: [color.opacity(0.85), color.opacity(0.38)]),
                         startPoint: .init(x: -24, y: -25), endPoint: .init(x: 25, y: 46)))
+                context.stroke(
+                    Path(roundedRect: base.offsetBy(dx: 0, dy: -5).insetBy(dx: 2, dy: 2), cornerRadius: 17),
+                    with: .color(.white.opacity(0.46)), lineWidth: 0.9)
                 for j in 0..<7 {
                     context.fill(
                         Path(roundedRect: CGRect(x: -15, y: -13 + 7 * j, width: 30, height: 2), cornerRadius: 1),
@@ -137,56 +206,77 @@ private struct DrumFace: View {
                 context.fill(
                     Path(roundedRect: CGRect(x: -13, y: -52, width: 26, height: 17), cornerRadius: 6),
                     with: .color(color))
-                disk(8, 8, -12, .black.opacity(0.65))
+                metal(CGRect(x: -14, y: 35, width: 28, height: 4), radius: 2)
+                metal(CGRect(x: -16, y: -18, width: 32, height: 4), radius: 2)
+                disk(8, 8, -15, .black.opacity(0.65))
+                disk(4, 4, -15, .white.opacity(0.7))
+                for i in [-1.0, 1.0] {
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: i * 10 - 2, y: 41, width: 4, height: 4)),
+                        with: .color(.white.opacity(0.7)))
+                }
             } else if [.crash1, .crash2, .hiHat, .ride].contains(instrument) {
                 context.rotate(by: .degrees(instrument == .crash1 ? 10 : instrument == .crash2 ? -10 : 0))
-                let w = instrument == .hiHat ? 106.0 : 132.0
+                let w = instrument == .hiHat ? 108.0 : instrument == .ride ? 136.0 : 126.0
                 if instrument == .hiHat {
                     disk(w, 60, 11, color.opacity(0.68))
                     disk(w, 60, 8, .black.opacity(0.8))
                 }
                 disk(w, 64, 3, Color(red: 0.51, green: 0.31, blue: 0.12))
-                let sheen: [Color] = [color, .brown, color, .yellow.opacity(0.5), color, .brown, color]
+                let gold = Color(red: 0.67, green: 0.39, blue: 0.13)
+                let pearl = Color(red: 1, green: 0.91, blue: 0.67)
+                let bronze = Color(red: 0.5, green: 0.27, blue: 0.09)
+                let sheen: [Color] = [
+                    gold, color, pearl, color, bronze, color, pearl, gold, color, bronze, color, pearl, gold,
+                ]
                 context.fill(
                     oval(w, 64), with: .conicGradient(Gradient(colors: sheen), center: .zero, angle: .degrees(40))
                 )
-                for j in stride(from: 3.0, to: 39.0, by: 3.5) {
-                    rim(w - j, 64 - j * 64 / w, 0, .black.opacity(0.17), 0.75)
+                for j in stride(from: 3.0, to: w - 35, by: 2.8) {
+                    rim(w - j, 64 - j * 64 / w, 0, .black.opacity(0.16), 0.6)
                 }
                 rim(w, 64, 0, .white.opacity(0.48), 1)
-                disk(39, 21, -5, color.opacity(0.8))
+                context.fill(
+                    oval(39, 21, -5),
+                    with: .linearGradient(
+                        Gradient(colors: [pearl, color, gold]), startPoint: .init(x: -8, y: -15),
+                        endPoint: .init(x: 10, y: 2)))
                 rim(40, 21, -5, .white.opacity(0.35), 1)
                 disk(15, 9, -9, .black.opacity(0.72))
+                metal(CGRect(x: -6, y: -21, width: 12, height: 3), radius: 1.5)
                 context.fill(
                     Path(roundedRect: CGRect(x: -2, y: -23, width: 4, height: 13), cornerRadius: 2),
                     with: .color(.white.opacity(0.74)))
             } else {
                 let w = instrument == .rackTom ? 103.0 : 120.0
-                let depth = instrument == .snare ? 16.0 : 31.0
+                let depth = instrument == .snare ? 20.0 : instrument == .rackTom ? 27.0 : 34.0
                 for j in stride(from: depth / 2, through: -depth / 2, by: -1) {
                     disk(w, 61, j, color.opacity(0.45))
                 }
-                rim(w, 61, depth / 2, .white.opacity(0.34), 2)
+                rim(w, 61, depth / 2 + 1, .black.opacity(0.8), 3)
+                rim(w, 61, depth / 2, .white.opacity(0.7), 2)
+                rim(w, 61, depth / 2 - 3, .black.opacity(0.4), 1)
                 for n in -2...2 {
                     let x = Double(n) * w / 5.0
                     let y = sqrt(1 - pow(x / (w / 2), 2)) * 30 - depth / 2
                     context.fill(
                         Path(roundedRect: CGRect(x: x - 2, y: y, width: 4, height: depth), cornerRadius: 2),
                         with: .color(.black.opacity(0.55)))
-                    context.fill(
-                        Path(
-                            roundedRect: CGRect(x: x - 1, y: y + 2, width: 2, height: depth * 0.6),
-                            cornerRadius: 1), with: .color(.white.opacity(0.62)))
+                    metal(CGRect(x: x - 2.5, y: y + 2, width: 5, height: depth - 4), radius: 1.5)
+                    metal(CGRect(x: x - 3.3, y: y + depth - 6, width: 6.6, height: 4), radius: 1)
                 }
                 let y = -depth / 2
                 disk(w, 61, y, .black)
-                rim(w, 61, y, color, 3)
+                rim(w, 61, y, .white.opacity(0.85), 3)
+                rim(w - 4, 58, y, color, 1.5)
                 context.fill(
                     oval(w - 9, 53, y),
                     with: .linearGradient(
-                        Gradient(colors: [color.opacity(0.92), color.opacity(0.52)]),
+                        Gradient(colors: [color, color.opacity(0.82), color.opacity(0.53)]),
                         startPoint: .init(x: -30, y: y - 30), endPoint: .init(x: 30, y: y + 28)))
                 rim(w - 16, 47, y, .white.opacity(0.3), 1)
+                rim(w - 20, 45, y, .black.opacity(0.13), 0.8)
+                rim(w - 30, 40, y, .white.opacity(0.12), 0.7)
                 for n in 0..<8 {
                     let a = Double(n) * Double.pi / 4
                     context.fill(
@@ -234,7 +324,10 @@ struct LiveStage: View {
             .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
         }
     }
-    private func draw(_ ctx: inout GraphicsContext, size: CGSize) {
+    func draw(
+        _ ctx: inout GraphicsContext, size: CGSize,
+        now: Double = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+    ) {
         func xy(_ p: Point) -> CGPoint { CGPoint(x: p.x * size.width, y: p.y * size.height) }
         func handle(_ p: Point, _ color: Color) {
             let v = xy(p)
@@ -243,27 +336,44 @@ struct LiveStage: View {
             ctx.stroke(dot, with: .color(.black), lineWidth: 1.3)
         }
         let zones = studio.editing ? studio.setup.zones : studio.anchored
-        let now = CMClockGetTime(CMClockGetHostTimeClock()).seconds
         for (index, zone) in zones.enumerated() {
             let selected = studio.editing && studio.selected == index
-            let age = now - (studio.history.last { $0.zone == zone.id }?.time ?? -1)
+            let hit = studio.history.last { $0.zone == zone.id }
+            let age = now - (hit?.time ?? -1)
             let light = reduce ? (age < 0.14 ? 1.0 : 0.0) : max(0, 1 - age / 0.22)
+            let tint = studio.setup.sound.mix(for: zone).instrument.tint
             var polygon = Path()
             polygon.addLines(zone.points.map(xy))
             polygon.closeSubpath()
-            let tint = zone.instrument.tint
-            ctx.fill(polygon, with: .color(tint.opacity(0.18 + 0.62 * light)), style: FillStyle(eoFill: true))
-            ctx.stroke(polygon, with: .color(selected ? .white : tint), lineWidth: selected ? 3 : 1.7)
+            let impact = light * (0.45 + 0.55 * Double(hit?.velocity ?? 0) / 127)
+            let weight = (selected ? 2.5 : 1.5) + impact * 1.5
+            ctx.fill(
+                polygon, with: .color(tint.opacity((selected ? 0.28 : 0.12) + 0.66 * impact)),
+                style: FillStyle(eoFill: true))
+            ctx.stroke(
+                polygon, with: .color(.black.opacity(0.68)),
+                style: StrokeStyle(lineWidth: weight + 2, lineJoin: .round))
+            ctx.stroke(
+                polygon, with: .color(selected || light > 0.65 ? .white : tint),
+                style: StrokeStyle(lineWidth: weight, lineJoin: .round))
             if selected { zone.points.forEach { handle($0, .white) } }
+            let small = polygon.boundingRect.width < 57
             let center = xy(zone.center)
-            let title = Text(zone.name).font(.system(size: size.width < 520 ? 9 : 12, weight: .bold))
-                .foregroundColor(.white)
+            let short = ["L", "R", "SN", "RT", "FT", "HH", "RD", "C1", "C2"][zone.instrument.index]
+            let name = small && !selected ? short : String(zone.name.prefix(18))
+            let text = light > 0.1 && hit != nil ? String(hit?.velocity ?? 0) : name
+            let title = Text(text).font(
+                .system(size: small ? 10 : 12, weight: .bold, design: .rounded).monospacedDigit()
+            )
+            .foregroundColor(light > 0.1 ? .black : .white)
             let label = ctx.resolve(title)
-            let measured = label.measure(in: CGSize(width: 110, height: 30))
+            let measured = label.measure(in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
+            let pad = small ? 3.0 : 6.0
             let box = CGRect(
-                x: center.x - measured.width / 2 - 4, y: center.y - measured.height / 2 - 2,
-                width: measured.width + 8, height: measured.height + 4)
-            ctx.fill(Path(roundedRect: box, cornerRadius: 5), with: .color(.black.opacity(0.65)))
+                x: center.x - measured.width / 2 - pad, y: center.y - measured.height / 2 - 2.5,
+                width: measured.width + 2 * pad, height: measured.height + 5)
+            ctx.fill(
+                Path(roundedRect: box, cornerRadius: 6), with: .color(light > 0.1 ? tint : .black.opacity(0.8)))
             ctx.draw(label, at: center)
         }
         if studio.drawing {

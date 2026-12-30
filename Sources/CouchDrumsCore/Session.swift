@@ -8,6 +8,9 @@ public struct Session: Codable {
     public var frameTimes: [Double] = []
     public var frameArrivals: [Double]?
     public var quantum: Int?
+    /// Raw monitor samples can supply the first difference directly.
+    /// Guided takes store the two envelopes separately.
+    public var speakerIsPCM: Bool?
     public var labels: [Hit] = []
     public var output: [Hit] = []
     public var prompts: [Hit] = []
@@ -89,7 +92,7 @@ public final class SessionRecorder {
     public let pattern: GuidedPattern
     public let start: Double
     private var session: Session
-    private var mic: [Float] = [], speaker: [Float] = []
+    private var mic: [Float] = [], speaker: [Float] = [], slopes: [Float] = []
     private let frames: FileHandle
     public init(at url: URL, setup: Setup, rate: Double, start: Double, quantum: Int = 64) throws {
         self.url = url
@@ -116,7 +119,8 @@ public final class SessionRecorder {
         session.frameArrivals?.append(max(frame.time, arrival ?? frame.time) - start)
     }
     public func append(
-        time: Double, pcm: UnsafeBufferPointer<Float>, reference: UnsafeBufferPointer<Float>? = nil
+        time: Double, pcm: UnsafeBufferPointer<Float>, reference: UnsafeBufferPointer<Float>? = nil,
+        slope: UnsafeBufferPointer<Float>? = nil
     ) {
         let offset = Int(((time - start) * session.rate).rounded())
         guard offset < Int((pattern.duration + 3) * session.rate) else { return }
@@ -124,9 +128,15 @@ public final class SessionRecorder {
             let silence = repeatElement(Float(0), count: offset - mic.count)
             mic.append(contentsOf: silence)
             speaker.append(contentsOf: silence)
+            slopes.append(contentsOf: silence)
         }
         let skip = min(pcm.count, max(0, mic.count - offset))
         mic.append(contentsOf: pcm.dropFirst(skip))
+        if let slope, slope.count == pcm.count {
+            slopes.append(contentsOf: slope.dropFirst(skip))
+        } else {
+            slopes.append(contentsOf: repeatElement(.infinity, count: pcm.count - skip))
+        }
         if let reference, reference.count == pcm.count {
             speaker.append(contentsOf: reference.dropFirst(skip))
         } else {
@@ -142,6 +152,9 @@ public final class SessionRecorder {
         session.labels = pattern.labels(mic: mic, rate: session.rate)
         try mic.withUnsafeBytes { try Data($0).write(to: url.appendingPathComponent("mic.f32")) }
         try speaker.withUnsafeBytes { try Data($0).write(to: url.appendingPathComponent("speaker.f32")) }
+        if slopes.contains(where: \.isFinite) {
+            try slopes.withUnsafeBytes { try Data($0).write(to: url.appendingPathComponent("slope.f32")) }
+        }
         try session.save(at: url)
         return session
     }
@@ -152,6 +165,7 @@ public struct Replay {
     public var frames: Data
     public var mic: [Float]
     public var speaker: [Float] = []
+    public var slopes: [Float] = []
 
     public init(session: Session, frames: Data, mic: [Float]) throws {
         let area = session.width * session.height
@@ -173,6 +187,14 @@ public struct Replay {
         if FileManager.default.fileExists(atPath: reference.path) {
             speaker = try Data(contentsOf: reference).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
         }
+        let slope = url.appendingPathComponent("slope.f32")
+        if FileManager.default.fileExists(atPath: slope.path) {
+            let bytes = try Data(contentsOf: slope)
+            guard bytes.count == speaker.count * MemoryLayout<Float>.size else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            slopes = bytes.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        }
     }
     public func frame(_ i: Int) -> GrayFrame {
         let w = session.width
@@ -186,6 +208,9 @@ public struct Replay {
         try session.save(at: url)
         try frames.write(to: url.appendingPathComponent("camera.gray"))
         try mic.withUnsafeBytes { try Data($0).write(to: url.appendingPathComponent("mic.f32")) }
+        if !slopes.isEmpty {
+            try slopes.withUnsafeBytes { try Data($0).write(to: url.appendingPathComponent("slope.f32")) }
+        }
         if !speaker.isEmpty {
             try speaker.withUnsafeBytes { try Data($0).write(to: url.appendingPathComponent("speaker.f32")) }
         }

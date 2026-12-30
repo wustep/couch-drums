@@ -3,7 +3,7 @@ import Foundation
 
 /// Deterministic evaluation material. No recorded kit or fixture samples.
 public enum Synthetic {
-    public static func scene(_ variant: Int) throws -> Replay {
+    public static func scene(_ variant: Int, challenge: Bool = false) throws -> Replay {
         let w = 320
         let h = 180
         let fps = 60.0
@@ -15,18 +15,35 @@ public enum Synthetic {
         func project(_ p: Point) -> Point { Point(p.x, p.y + (p.x - 0.5) * slope) }
         for i in setup.zones.indices { setup.zones[i].points = setup.zones[i].points.map(project) }
         var meta = Session(setup: setup, rate: rate)
+        meta.speakerIsPCM = true
         meta.width = w
         meta.height = h
-        meta.source = "synthetic-\(variant)"
+        meta.source = (challenge ? "chords-" : "synthetic-") + String(variant)
         var t = 0.45
         var contacts = [(time: Double, zone: Int, velocity: Int)]()
-        for i in 0..<64 {
-            let zone = i < 24 ? (i * 3 + variant) % 5 : i < 44 ? 3 : [4, 0, 3, 4, 2, 3][i % 6]
-            let velocity = 41 + (i * 37 + variant * 11) % 86
-            contacts.append((t, zone, velocity))
-            meta.labels.append(Hit(t, setup.zones[zone].id, velocity))
-            t += i < 24 ? 0.26 : i < 44 ? 0.075 : 0.0625
+        if challenge {
+            // A separate test for changes of tempo and non-repeating sticking.
+            // Keep the original regression scenes and their waveforms intact.
+            var rhythm = UInt32(39 + variant)
+            func draw(_ count: Int) -> Int {
+                rhythm = rhythm &* 1_664_525 &+ 1_013_904_223
+                return Int(rhythm >> 8) % count
+            }
+            for beat in 0..<48 {
+                let chord = beat % 3 == 1
+                contacts.append((t, draw(chord ? 4 : 5), 40 + draw(86)))
+                if chord { contacts.append((t, 4, 48 + draw(78))) }
+                t += Double((beat < 24 ? 155 : 75) + draw(58)) / 1000
+            }
+        } else {
+            for i in 0..<64 {
+                let zone = i < 24 ? (i * 3 + variant) % 5 : i < 44 ? 3 : [4, 0, 3, 4, 2, 3][i % 6]
+                let velocity = 41 + (i * 37 + variant * 11) % 86
+                contacts.append((t, zone, velocity))
+                t += i < 24 ? 0.26 : i < 44 ? 0.075 : 0.0625
+            }
         }
+        meta.labels = contacts.map { Hit($0.time, setup.zones[$0.zone].id, $0.velocity) }
         let duration = t + 0.35
         var mic = [Float](repeating: 0, count: Int(duration * rate))
         var speaker = mic
@@ -85,7 +102,7 @@ public enum Synthetic {
                 }
                 for (j, strike) in contacts.enumerated() {
                     let dt = now - strike.time
-                    let half = j < 24 ? 0.10 : 0.037
+                    let half = j < (challenge ? 32 : 24) ? 0.10 : 0.037
                     guard abs(dt) < half else { continue }
                     let target = setup.zones[strike.zone].center
                     let x = target.x + sin(Double(j) * 9) * 0.035

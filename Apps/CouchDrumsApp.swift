@@ -2,9 +2,9 @@ import CouchDrumsCore
 import SwiftUI
 
 extension Color {
-    static let ember = Color(red: 1, green: 0.43, blue: 0.22)
-    static let console = Color(red: 0.073, green: 0.077, blue: 0.082)
-    static let shell = Color(red: 0.123, green: 0.129, blue: 0.137)
+    static let ember = Color(red: 1, green: 0.46, blue: 0.24)
+    static let console = Color(red: 0.064, green: 0.068, blue: 0.079)
+    static let shell = Color(red: 0.146, green: 0.155, blue: 0.177)
 }
 
 extension Instrument {
@@ -18,6 +18,17 @@ extension Instrument {
     }
 }
 
+struct PressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(!enabled ? 0.48 : configuration.isPressed ? 0.72 : 1)
+            .scaleEffect(configuration.isPressed && !reduce ? 0.97 : 1)
+            .animation(reduce ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+}
+
+#if !RENDER_SNAPSHOTS
 @main struct CouchDrumsApp: App {
     @StateObject private var studio = Studio()
     @Environment(\.scenePhase) private var phase
@@ -42,23 +53,31 @@ extension Instrument {
     }
 }
 
+#endif
+
 struct Console: View {
     @ObservedObject var studio: Studio
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    #if os(macOS)
-    let compact = false
-    #else
-    let compact = true
-    #endif
+    var compact: Bool = {
+        #if os(iOS)
+        true
+        #else
+        false
+        #endif
+    }()
     var body: some View {
-        VStack(spacing: compact ? 14 : 18) {
+        VStack(spacing: compact ? 13 : 16) {
             header
-            controls
+            if compact {
+                HStack(spacing: 10) {
+                    setupButton.frame(maxWidth: 94)
+                    sounds
+                }
+            }
             ZStack {
                 if studio.live || studio.editing {
                     LiveStage(studio: studio)
                 } else {
-                    PadBank(studio: studio)
+                    PadBank(studio: studio, compact: compact)
                 }
                 if !studio.prompt.isEmpty {
                     VStack {
@@ -73,8 +92,8 @@ struct Console: View {
             if studio.editing { editBar } else { meter }
             transport
         }
-        .padding(.horizontal, compact ? 16 : 26)
-        .padding(.vertical, compact ? 10 : 20)
+        .padding(.horizontal, compact ? 14 : 24)
+        .padding(.vertical, compact ? 8 : 19)
         .background(Color.console.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .tint(.ember)
@@ -102,105 +121,172 @@ struct Console: View {
         Binding(get: { studio.message != nil }, set: { if !$0 { studio.message = nil } })
     }
     private var header: some View {
-        HStack(spacing: 9) {
-            Image(systemName: "waveform.path").font(.title2.bold()).foregroundStyle(Color.ember)
-            Text("Couch Drums").font(.system(size: compact ? 21 : 24, weight: .bold, design: .rounded))
-            Spacer()
-            if studio.sensor {
-                Label(studio.linkStatus, systemImage: "iphone.radiowaves.left.and.right")
-                    .labelStyle(.iconOnly).foregroundStyle(Color.ember).help(studio.linkStatus)
+        HStack(spacing: compact ? 8 : 13) {
+            HStack(spacing: compact ? 9 : 11) {
+                Image(systemName: "waveform")
+                    .font(.system(size: compact ? 19 : 21, weight: .bold))
+                    .foregroundStyle(.black.opacity(0.86))
+                    .frame(width: compact ? 32 : 36, height: compact ? 32 : 36)
+                    .background(Color.ember.gradient, in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityHidden(true)
+                Text("Couch Drums")
+                    .font(.system(size: compact ? 21 : 23, weight: .bold, design: .rounded))
+                    .tracking(-0.55).lineLimit(1).minimumScaleFactor(0.8)
             }
-            Button {
-                studio.panel = .settings
-            } label: {
-                Image(systemName: "slider.horizontal.3").font(.title3).frame(width: 40, height: 40)
-            }.buttonStyle(.plain).accessibilityLabel("Audio, camera and sensor settings")
-        }
-    }
-    private var controls: some View {
-        HStack(spacing: 12) {
-            Button {
-                studio.panel = .setup
-            } label: {
-                HStack(spacing: 7) {
-                    if !compact { Image(systemName: "square.stack.3d.up") }
-                    Text(studio.setup.name).lineLimit(1).fontWeight(.medium)
-                    Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
-                }.frame(minHeight: 34)
-            }.buttonStyle(.plain).disabled(studio.guiding)
-            Spacer(minLength: 0)
-            if studio.setup.sounds.count <= 3 && !compact {
-                HStack(spacing: 2) {
-                    ForEach(studio.setup.sounds.indices, id: \.self) { i in
-                        let active = studio.setup.activeSound == i
-                        Button {
-                            studio.setup.activeSound = i
-                        } label: {
-                            Text(studio.setup.sounds[i].name).lineLimit(1).font(.subheadline.weight(.medium))
-                                .padding(.horizontal, 14).frame(minWidth: 90, minHeight: 30)
-                                .foregroundStyle(active ? Color.white : Color.secondary)
-                                .background(active ? Color.white.opacity(0.14) : .clear, in: Capsule())
-                        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
-                    }
-                }.padding(3).background(Color.shell, in: Capsule())
+            if compact {
+                Spacer(minLength: 0)
             } else {
-                Menu {
-                    ForEach(studio.setup.sounds.indices, id: \.self) { i in
-                        Button {
-                            studio.setup.activeSound = i
-                        } label: {
-                            if studio.setup.activeSound == i {
-                                Label(studio.setup.sounds[i].name, systemImage: "checkmark")
-                            } else {
-                                Text(studio.setup.sounds[i].name)
-                            }
-                        }
-                    }
-                } label: {
-                    Text(studio.setup.sound.name).lineLimit(1).fontWeight(.semibold)
-                }.menuStyle(.button)
+                Divider().frame(height: 21).padding(.horizontal, 3)
+                setupButton
+                Spacer(minLength: 0)
+                sounds
+            }
+            if studio.sensor {
+                Image(systemName: "iphone.radiowaves.left.and.right")
+                    .foregroundStyle(Color.ember).help(studio.linkStatus).accessibilityLabel(studio.linkStatus)
             }
             Button {
                 studio.panel = .sound
             } label: {
-                Image(systemName: "dial.medium").font(.title3).frame(width: 36, height: 36)
-            }.buttonStyle(.plain).accessibilityLabel("Edit sounds and zone calibration")
+                HStack(spacing: 7) {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 16, weight: .medium))
+                    if !compact { Text("Mix").font(.system(size: 14, weight: .medium)) }
+                }
+                .padding(.horizontal, compact ? 0 : 13).frame(minWidth: 44, minHeight: compact ? 44 : 38)
+                .background(Color.shell, in: Capsule())
+            }.buttonStyle(PressStyle()).accessibilityLabel("Edit kit, samples and zone calibration").help(
+                "Sound & feel")
+            Button {
+                studio.panel = .settings
+            } label: {
+                Image(systemName: "gearshape").font(.system(size: 18, weight: .medium))
+                    .frame(width: compact ? 44 : 38, height: compact ? 44 : 38)
+                    .background(Color.shell, in: Circle())
+            }.buttonStyle(PressStyle()).accessibilityLabel("Audio, camera and sensor settings").help(
+                "Studio settings")
         }
     }
+
+    private var setupButton: some View {
+        Button {
+            studio.panel = .setup
+        } label: {
+            HStack(spacing: compact ? 5 : 8) {
+                Image(systemName: studio.setup.name == "Couch" ? "sofa" : "square.stack.3d.up")
+                    .font(.system(size: compact ? 15 : 17, weight: .medium))
+                Text(studio.setup.name).font(.system(size: compact ? 14 : 15, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.76)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(
+                    .secondary)
+            }
+            .frame(maxWidth: compact ? 110 : 150, minHeight: 44, alignment: .leading).fixedSize(
+                horizontal: false, vertical: true
+            )
+            .contentShape(Rectangle())
+        }.buttonStyle(PressStyle()).disabled(studio.guiding).help("Switch or manage setups")
+    }
+
+    @ViewBuilder private var sounds: some View {
+        if studio.setup.sounds.count <= 3 {
+            HStack(spacing: 2) {
+                ForEach(studio.setup.sounds.indices, id: \.self) { i in
+                    let active = studio.setup.activeSound == i
+                    let name = studio.setup.sounds[i].name
+                    Button {
+                        studio.setup.activeSound = i
+                    } label: {
+                        Text(name)
+                            .font(.system(size: compact ? 13 : 14, weight: active ? .semibold : .medium))
+                            .lineLimit(1).minimumScaleFactor(0.72)
+                            .padding(.horizontal, compact ? 5 : 10)
+                            .frame(maxWidth: .infinity, minHeight: compact ? 38 : 32)
+                            .foregroundStyle(active ? .white : .white.opacity(0.64))
+                            .background {
+                                if active {
+                                    Capsule().fill(Color.white.opacity(0.15).gradient)
+                                        .overlay(Capsule().strokeBorder(.white.opacity(0.1)))
+                                        .shadow(color: .black.opacity(0.24), radius: 3, y: 2)
+                                }
+                            }
+                            .contentShape(Capsule())
+                    }.buttonStyle(PressStyle()).accessibilityAddTraits(active ? .isSelected : []).help(name)
+                }
+            }
+            .padding(4).frame(maxWidth: compact ? .infinity : 316)
+            .background(.black.opacity(0.4), in: Capsule()).overlay(Capsule().strokeBorder(.white.opacity(0.08)))
+            .accessibilityElement(children: .contain).accessibilityLabel("Sound setting")
+        } else {
+            Menu {
+                Picker("Sound setting", selection: $studio.setup.activeSound) {
+                    ForEach(studio.setup.sounds.indices, id: \.self) { i in
+                        Text(studio.setup.sounds[i].name).tag(i)
+                    }
+                }
+            } label: {
+                Label(studio.setup.sound.name, systemImage: "music.note.list").lineLimit(1)
+            }.menuStyle(.button)
+        }
+    }
+
     private var meter: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: compact ? 11 : 16) {
             if let hit = studio.history.last {
-                Text(hit.name).lineLimit(1).font(.subheadline.weight(.medium)).foregroundStyle(
-                    hit.instrument.tint)
-                Text("\(hit.velocity)").monospacedDigit().foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Circle().fill(hit.instrument.tint).frame(width: 7, height: 7)
+                    Text(hit.name).font(.system(size: compact ? 13 : 14, weight: .semibold)).lineLimit(1)
+                    Text("\(hit.velocity)").font(
+                        .system(size: compact ? 14 : 16, weight: .bold, design: .rounded)
+                    )
+                    .monospacedDigit().foregroundStyle(hit.instrument.tint)
+                }.accessibilityElement(children: .ignore).accessibilityLabel(
+                    "\(hit.name), velocity \(hit.velocity)")
             } else {
-                Text(studio.live ? (studio.videoReady ? "Listening" : "Connecting…") : "Tap a pad")
-                    .foregroundStyle(.secondary).font(.subheadline)
+                Label(
+                    studio.live ? (studio.videoReady ? "Listening" : "Connecting…") : "Tap a pad",
+                    systemImage: studio.live ? "waveform" : "hand.tap"
+                )
+                .font(.system(size: compact ? 13 : 14, weight: .medium)).foregroundStyle(.secondary)
             }
             Canvas { ctx, size in
-                let stride = size.width / 32
-                for i in 0..<32 {
-                    let index = studio.history.count - 32 + i
+                let count = compact ? 20 : 32
+                let stride = size.width / CGFloat(count)
+                let width = min(7, stride * 0.55)
+                for i in 0..<count {
+                    let index = studio.history.count - count + i
                     let hit = index >= 0 ? studio.history[index] : nil
-                    let height = max(2, size.height * Double(hit?.velocity ?? 0) / 127)
+                    let height = max(3, size.height * pow(Double(hit?.velocity ?? 0) / 127, 2))
                     let bar = CGRect(
-                        x: Double(i) * stride, y: (size.height - height) / 2, width: min(5, stride * 0.62),
+                        x: (Double(i) + 0.5) * stride - width / 2, y: (size.height - height) / 2, width: width,
                         height: height)
+                    let color = hit?.instrument.tint ?? .white.opacity(0.16)
                     ctx.fill(
-                        Path(roundedRect: bar, cornerRadius: 2),
-                        with: .color(hit?.instrument.tint ?? .white.opacity(0.22)))
+                        Path(roundedRect: bar, cornerRadius: min(3, width / 2)),
+                        with: .color(color.opacity(0.58 + Double(i) * 0.42 / Double(count))))
                 }
-            }.frame(height: 28).accessibilityHidden(true)
+            }.frame(minWidth: 40, idealWidth: 120, maxWidth: .infinity).frame(height: 30).accessibilityHidden(
+                true)
             if let latency = studio.latency {
-                Label(String(format: "%.1f ms", latency * 1000), systemImage: "waveform")
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary).help(
-                        "Mic onset to sample output")
+                telemetry("waveform", String(format: "%.1f ms", latency * 1000)).help(
+                    "Mic onset to sample output")
             } else if let age = studio.cameraAge {
-                Label(String(format: "%.0f ms", age * 1000), systemImage: "camera")
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                telemetry("camera", String(format: "%.0f ms", age * 1000)).help("Camera frame age")
+            } else if !compact {
+                Label(
+                    studio.setup.trigger.rawValue, systemImage: studio.setup.trigger == .camera ? "video" : "mic"
+                )
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
             }
-        }.frame(height: 34)
+        }.frame(height: 38).padding(.horizontal, compact ? 4 : 10)
     }
+
+    private func telemetry(_ icon: String, _ value: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon).foregroundStyle(Color.mint)
+            Text(value).monospacedDigit()
+        }.font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 10).frame(height: 26).background(.white.opacity(0.07), in: Capsule())
+    }
+
     private var editBar: some View {
         HStack {
             if studio.drawing {
@@ -220,7 +306,7 @@ struct Console: View {
         }.buttonStyle(.bordered).frame(minHeight: 34)
     }
     private var transport: some View {
-        HStack(spacing: compact ? 8 : 14) {
+        HStack(spacing: compact ? 8 : 10) {
             Button {
                 if studio.calibrating { studio.calibrate() } else { studio.toggleLive() }
             } label: {
@@ -228,10 +314,11 @@ struct Console: View {
                     studio.calibrating ? "Cancel" : studio.live ? "Stop" : "Go live",
                     systemImage: studio.live ? "stop.fill" : "video.fill"
                 )
-                .font(.headline).foregroundStyle(.black)
-                .frame(minWidth: compact ? 95 : 124, minHeight: 44)
-                .background(Color.ember, in: Capsule())
-            }.buttonStyle(.plain).keyboardShortcut(.space, modifiers: [])
+                .font(.system(size: 16, weight: .semibold)).foregroundStyle(.black.opacity(0.86))
+                .frame(minWidth: compact ? 126 : 150, minHeight: 48)
+                .background(Color.ember.gradient, in: Capsule()).overlay(
+                    Capsule().strokeBorder(.white.opacity(0.14)))
+            }.buttonStyle(PressStyle()).keyboardShortcut(.space, modifiers: [])
             Spacer(minLength: 0)
             transportButton(
                 studio.editing ? "Done" : "Zones", studio.editing ? "checkmark" : "skew", studio.editing
@@ -258,10 +345,10 @@ struct Console: View {
         Button(action: action) {
             HStack(spacing: 7) {
                 Image(systemName: icon).font(.system(size: 18, weight: .medium))
-                if !compact { Text(text).font(.subheadline.weight(.medium)) }
+                if !compact { Text(text).font(.system(size: 14, weight: .medium)) }
             }.foregroundStyle(active ? Color.ember : Color.primary)
-                .padding(.horizontal, compact ? 0 : 13).frame(minWidth: 44, minHeight: 44)
+                .padding(.horizontal, compact ? 0 : 17).frame(minWidth: 48, minHeight: 48)
                 .background(Color.shell, in: Capsule())
-        }.buttonStyle(.plain).accessibilityLabel(text).help(text)
+        }.buttonStyle(PressStyle()).accessibilityLabel(text).help(text)
     }
 }

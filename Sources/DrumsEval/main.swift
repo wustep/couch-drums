@@ -3,9 +3,9 @@ import Dispatch
 import Foundation
 
 let usage = """
-    couch-drums-eval fixture MOVIE [LABELS] [--compare] [--pose] [--delay MS] [--lookahead MS] [--camera]
-    couch-drums-eval synthetic [--save DIRECTORY] [--compare] [--camera]
-    couch-drums-eval session DIRECTORY [--compare] [--delay MS] [--lookahead MS] [--camera]
+    couch-drums-eval fixture MOVIE [LABELS] [--compare] [--matrix] [--pose] [--quantum N] [--delay MS] [--lookahead MS] [--camera]
+    couch-drums-eval synthetic [--challenge] [--save DIRECTORY] [--compare] [--matrix] [--camera]
+    couch-drums-eval session DIRECTORY [--compare] [--matrix] [--delay MS] [--lookahead MS] [--camera]
     couch-drums-eval enst AUDIO ANNOTATIONS
     couch-drums-eval latency [32]   # uses the mic and plays quiet test clicks
     """
@@ -62,6 +62,7 @@ func report(_ name: String, _ trial: Trial, _ reference: [Hit], audioOnly: Bool 
     print("Absolute error", summarize(score.errors.map(abs)), String(format: "  bias %+.2f ms", signed * 1000))
     if !trial.videoCosts.isEmpty { print("Video/frame", summarize(trial.videoCosts)) }
     if !trial.audioCosts.isEmpty { print("Audio/buffer", summarize(trial.audioCosts)) }
+    if args.contains("--matrix") && !audioOnly { printMatrix(score) }
     if !trial.poseCosts.isEmpty {
         print("Vision hand pose", summarize(trial.poseCosts), "frames with landmarks", trial.poseFrames)
     }
@@ -154,9 +155,11 @@ do {
     case "session" where args.count >= 2: try evaluate(Replay(url: URL(fileURLWithPath: args[1])))
     case "synthetic":
         for i in 0..<3 {
-            let scene = try Synthetic.scene(i)
+            let scene = try Synthetic.scene(i, challenge: args.contains("--challenge"))
             if let out = option("--save") {
-                try scene.save(at: URL(fileURLWithPath: out).appendingPathComponent("scene-\(i).drumsession"))
+                try scene.save(
+                    at: URL(fileURLWithPath: out).appendingPathComponent(
+                        (args.contains("--challenge") ? "chords-" : "scene-") + "\(i).drumsession"))
             }
             try evaluate(scene)
         }

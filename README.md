@@ -2,7 +2,7 @@
 
 Play a couch, desk, stack of books or floor with sticks, hands or feet. The Mac and iPhone apps share a Swift package, a native audio engine, a polygon editor and the same setup files. Tap the illustrated pads to try the kits without enabling the camera.
 
-[Round 1 measurements and tradeoffs](eval/ROUND-1.md) cover native audio timing, the 524-hit fixture, synthetic scenes and the remaining hardware checks.
+[Round 2 results](eval/ROUND-2.md) compare the new detector with the [Round 1 baseline](eval/ROUND-1.md). The comparison includes the 524-hit fixture, per-zone errors, camera delay, synthetic rolls and chords, and 32-frame Mac audio timing.
 
 ## Build and launch
 
@@ -46,10 +46,11 @@ The pad view, editor, JSON and mixer work independently of camera permission. Us
 
 ## Play and calibrate
 
+- Tap the illustrated pads or use **Q W E**, **A S D** and **Z X C** for the first three rows on Mac. Space toggles live play. The illuminated rim marks the latest pad. The history strip shows the latest velocity and recent hits.
 - Choose **Couch** or **Tabletop** at top left. Set the camera on a steady surface with the strike areas in view. Choose **Go live**. On Mac, Automatic tries Continuity Camera first. The settings panel also lists individual cameras.
 - Choose **Zones** to select and move a polygon. Drag a selected corner to reshape it. Choose **Add zone**, tap three or more corners, then **Close shape**. Select the zone name to rename, assign or remove it. **Re-anchor** keeps the tracked positions and learns fresh visual features. Texture helps. Reposition the corners manually after a large move.
-- Switch sound settings at the top. The dial opens kit selection, per-zone assignments, tuning in semitones, level, pan and velocity controls. **Duplicate setting** creates a separate mix. **Import sample** decodes up to ten seconds of audio supported by AVAudioFile, using the first channel. Importing a new file briefly stops the graph. Switching prepared settings is live.
-- Set **Soft** just above the quiet floor and **Hard** at a firm strike. Smaller curve values lift light hits. A single threshold controls mic sensitivity. For pillows and quiet kicks, select **Camera only** globally or for an individual zone. Broad movement can cause extra camera-only notes.
+- Switch sound settings at the top. Choose **Mix** on Mac or the sliders on iPhone for kit selection, per-zone assignments, tuning in semitones, level, pan and velocity controls. **Duplicate setting** creates a separate mix. **Import sample** decodes up to ten seconds of audio supported by AVAudioFile, using the first channel. Importing a new file briefly stops the graph. Switching prepared settings is live.
+- Set **Soft** just above the quiet floor and **Hard** at a firm strike. Smaller curve values lift light hits. A single threshold controls mic sensitivity. For pillows and quiet kicks, select **Camera only** globally or for an individual zone. Broad movement can cause extra camera-only notes. The gear opens input, latency, calibration and sensor controls.
 - With speakers at playing volume, run **Measure with a click** in a quiet room. This estimates acoustic delay and gain for the output-aware gate. Repeat after changing devices, volume or placement. Use **Test mic to output** for a live response time. The meter also updates on each normal mic hit.
 - Set **Camera lag** to zero for automatic frame age or run **Calibrate with three claps**. Clap visibly over a zone three times, about a second apart. **Look-ahead** gives vision longer to select a zone and delays playback. Start at zero.
 - **Virtual MIDI source** publishes General MIDI percussion notes on channel 10. Select Couch Drums as an input in your DAW. Local audio continues.
@@ -68,15 +69,16 @@ The CLI uses FFmpeg on PATH for movies and external audio. Label extraction also
 ```sh
 swift build -c release --product couch-drums-eval
 bin="$(swift build -c release --show-bin-path)/couch-drums-eval"
-"$bin" fixture fixtures/couch-drums.mp4 --compare --pose
+"$bin" fixture fixtures/couch-drums.mp4 --compare --matrix --pose
 "$bin" fixture fixtures/couch-drums.mp4 --quantum 32 --delay 35 --lookahead 10
 "$bin" synthetic --compare --save build/scenes
+"$bin" synthetic --challenge --compare --matrix
 "$bin" session build/scenes/scene-0.drumsession
 "$bin" latency 32
 "$bin" latency 64
 ```
 
-`./scripts/evaluate.sh` runs Release tests, synthetic comparisons and the fixture comparison. The separate latency command uses the default mic and speakers, plays short clicks and responses, and saves no audio. Grant mic permission to the requesting process. Use a quiet room and an audible, comfortable volume. macOS buffer changes are device-wide. The app restores the prior size on normal stop if nobody else has changed it.
+`./scripts/evaluate.sh` runs Release tests, synthetic comparisons and the fixture comparison. Add `--matrix` to print the actual timing assignment by reference zone, including dropped labels, extra predictions and complete simultaneous groups. The additional `synthetic --challenge` scenes mix irregular intervals and kick-plus-hand pairs. The separate latency command uses the default mic and speakers, plays short clicks and responses, and saves no audio. Grant mic permission to the requesting process. Use a quiet room and an audible, comfortable volume. macOS buffer changes are device-wide. The app restores the prior size on normal stop if nobody else has changed it.
 
 To regenerate the overlay labels, use the original 2560 × 1440, 60 fps file and the exact layout below. The script checks the decoded counter against the cumulative strike count through the last strike. It fails if that check fails.
 
@@ -87,6 +89,10 @@ cmp build/recheck.json eval/labels/couch-drums-labels.json
 
 Only the top-left 1534 × 718 crop, reduced to 320 × 150 luma, and the 48 kHz mono downmix enter the detector. The evaluation compares its output with the separate labels. The fixture contains a produced soundtrack. Its signal conditions differ from a raw room mic. The reference couch template was adjusted on this clip, so treat the results as a development baseline.
 
+### Offscreen screenshots
+
+After a Release Mac build, run `./scripts/render.sh`. Pass an optional measured latency in milliseconds to show the Mac badge, for example `./scripts/render.sh 3.73`. The renderer uses the shared SwiftUI views, an excerpt of the labeled velocities, and the iPhone portrait content area. It runs on Mac without a camera, user library or simulator. Both PNGs are local under `build/screenshots/` as `r2-mac.png` and `r2-ios.png`.
+
 ### Add a guided take
 
 Select **Mic + camera**, go live and finish editing. Choose the record-circle **Guide** control, then play each prompt once as the marker fills. The standard sequence is eight snare hits, eight hi-hats and eight right kicks. The app saves a folder in Documents/Couch Drums. On iPhone, move the folder from Files or use Finder file sharing. The take contains private audio and low-resolution camera frames.
@@ -95,7 +101,7 @@ Select **Mic + camera**, go live and finish editing. Choose the record-circle **
 "$bin" session "$HOME/Documents/Couch Drums/Take-1234567890.drumsession" --compare
 ```
 
-Each folder contains a `session.json` setup, frame and event timeline, `camera.gray` luma frames, `mic.f32` mono PCM, and `speaker.f32` time-aligned output envelope. Float data is little-endian. Replay uses recorded frame arrivals and the detector block size by default. The CLI reports both original scheduled output and recomputed results when available. Prompt labels use a separate peak-rise search within 270 ms of each cue. Silent prompts are skipped. Review these approximate labels before treating them as reference data.
+Each folder contains a `session.json` setup, frame and event timeline, `camera.gray` luma frames, `mic.f32` mono PCM, and `speaker.f32` time-aligned output envelope. New recordings also store the peak first difference in `slope.f32` to distinguish sharp taps from bass-heavy returns. Older bundles use the level gate alone. Synthetic bundles mark `speaker.f32` as raw monitor PCM. Float data is little-endian. Replay uses recorded frame arrivals and the detector block size by default. The CLI reports both original scheduled output and recomputed results when available. Prompt labels use a separate peak-rise search within 270 ms of each cue. Silent prompts are skipped. Review these approximate labels before treating them as reference data.
 
 ### Optional ENST-Drums adapter and rights
 
@@ -119,5 +125,5 @@ Metal, Acoustic and Electronic use original procedural percussion in `Sources/Dr
 | `Sources/DrumDSP` | C onset detector, speaker reference, mixer and HAL callbacks plus AVAudioEngine node blocks |
 | `Apps` | Shared SwiftUI controls, platform preview layers and app lifecycle |
 | `Sources/DrumsEval` | CLI, FFmpeg adapter and acoustic benchmark |
-| `eval` | Overlay extractor, reference labels and Round 1 results |
+| `eval` | Overlay extractor, reference labels and measurement reports |
 | `Tests/CouchDrumsCoreTests` | DSP, geometry, motion, persistence, packet, session and end-to-end tests |

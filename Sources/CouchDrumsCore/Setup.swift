@@ -39,7 +39,7 @@ public struct Calibration: Codable, Equatable, Sendable {
     public var soft: Float
     public var hard: Float
     public var curve: Float
-    public init(soft: Float = 0.006, hard: Float = 0.36, curve: Float = 0.58) {
+    public init(soft: Float = 0.006, hard: Float = 0.68, curve: Float = 0.53) {
         self.soft = soft
         self.hard = hard
         self.curve = curve

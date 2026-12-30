@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=build/DerivedMac/Build/Products/Release
+modules=build/DerivedMac/Build/Intermediates.noindex/GeneratedModuleMaps
+mkdir -p build/screenshots
+swiftc -parse-as-library -D RENDER_SNAPSHOTS -module-cache-path build/swiftcache \
+    -I "$out" -Xcc -fmodule-map-file="$modules"/DrumDSP.modulemap \
+    Apps/{CouchDrumsApp,Stage,Settings,Studio}.swift scripts/Render.swift \
+    "$out"/CouchDrumsCore.o "$out"/DrumDSP.o -framework AudioToolbox -framework AVFAudio \
+    -o build/render
+build/render "$@"

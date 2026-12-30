@@ -8,7 +8,9 @@ _Static_assert(ATOMIC_INT_LOCK_FREE == 2 && ATOMIC_LLONG_LOCK_FREE == 2, "Requir
 enum { layers = 3, alternates = 3, sounds = 27, voices = 40, capacity = 256, history = 1024 };
 typedef struct { float *pcm; int count; double rate; } Sample;
 typedef struct { Sample sample; double position, step; float l, r; } Voice;
-typedef struct { CDRoute a,b; int velocity; double time; } Command;
+// The video queue precomputes all choices. The render callback only indexes
+// a bounded value snapshot, even for a three-way chord.
+typedef struct { CDChord choices[CDBandCount]; float age; unsigned revision; int velocity; double time; } Command;
 typedef struct { _Atomic unsigned head, tail; } Cursor;
 
 // Each ring has one producer and one consumer. All indices wrap modulo a
@@ -31,11 +33,14 @@ struct CDKit {
     _Atomic double delay, lookAhead, probeTime, echo;
     _Atomic bool listen, record, muted, probe, measure;
     _Atomic int frames, inputFrames, dropped;
-    // Absolute millisecond tag in upper bits, rendered peak (Q15) in lower 16.
+    // Millisecond tag, peak first difference and peak level, both Q15.
+    float lastL, lastR;
     _Atomic uint64_t bins[history];
     Cursor attacksPos, commandsPos, eventsPos, audioPos;
     CDOnset attacks[capacity];
     Command commands[capacity], focus;
+    CDPattern pattern;
+    unsigned revision; // command producer only
     CDEvent events[capacity];
     CDAudio audio[capacity];
     Sample bank[sounds*layers*alternates];
@@ -94,7 +99,8 @@ static Sample synth(int kit, int drum, int layer, int alt) {
 CDKit *cd_create(void) {
     CDKit *s = calloc(1,sizeof(CDKit));
     s->probeIndex = 480;
-    s->focus.a.zone = -1; s->focus.b.zone = -1;
+    for (int i=0; i<CDBandCount; ++i)
+        s->focus.choices[i]=(CDChord){{.zone=-1},{.zone=-1},{.zone=-1}};
     s->inputRate=s->outputRate=48000;
     cd_settings(s,.018,.004,.18,0,true);
     for(int i=0;i<sounds*layers*alternates;i++)
@@ -109,6 +115,8 @@ void cd_destroy(CDKit *s) {
 void cd_prepare(CDKit *s, double inputRate, double outputRate) {
     s->inputRate=inputRate; s->outputRate=outputRate;
     s->detector=(CDDetector){0};
+    s->pattern.count=0;
+    s->lastL=s->lastR=0;
     memset(s->active,0,sizeof(s->active));
     s->attacksPos.tail=s->attacksPos.head;
     s->audioPos.tail=s->audioPos.head;
@@ -132,6 +140,7 @@ int cd_import(CDKit *s, const float *x, int n, double rate) {
     return sounds+s->customCount++;
 }
 void cd_settings(CDKit *s, float threshold, double delay, float bleed, double lookAhead, bool listen) {
+    ++s->revision;
     s->threshold=threshold; s->delay=delay; s->bleed=bleed; s->lookAhead=lookAhead; s->listen=listen;
 }
 static bool enqueue(CDKit *s, Command command) {
@@ -139,9 +148,15 @@ static bool enqueue(CDKit *s, Command command) {
     PUSH(commands,command);
     return s->commandsPos.head!=before;
 }
-bool cd_focus(CDKit *s, CDRoute a, CDRoute b) { return enqueue(s,(Command){a,b,0,0}); }
+bool cd_scene(CDKit *s, CDChord low, CDChord body, CDChord mixed, CDChord bright, float age) {
+    return enqueue(s,(Command){.choices={low,body,mixed,bright},.age=age,.revision=s->revision});
+}
+bool cd_focus(CDKit *s, CDRoute a, CDRoute b) {
+    CDChord chord = {a,b,{.zone=-1}};
+    return cd_scene(s,chord,chord,chord,chord,0);
+}
 bool cd_play(CDKit *s, CDRoute route, int velocity, double time) {
-    return velocity>0 && enqueue(s,(Command){route,{0},velocity,time});
+    return velocity>0 && enqueue(s,(Command){.choices[0].a=route,.velocity=velocity,.time=time});
 }
 bool cd_poll(CDKit *s, CDEvent *event) {
     CDEvent *p=PEEK(events);
@@ -156,6 +171,7 @@ bool cd_read(CDKit *s, CDAudio *audio) {
 }
 const float *cd_samples(const CDAudio *audio) { return audio->samples; }
 const float *cd_speaker(const CDAudio *audio) { return audio->speaker; }
+const float *cd_slope(const CDAudio *audio) { return audio->slope; }
 void cd_mute(CDKit *s, bool mute) { s->muted=mute; }
 void cd_probe(CDKit *s, bool trigger) { s->measure=trigger; s->echo=0; s->echoGain=0; s->probe=true; }
 double cd_echo(CDKit *s) { return s->echo; }
@@ -164,15 +180,19 @@ int cd_inputBuffer(CDKit *s) { return s->inputFrames; }
 int cd_buffer(CDKit *s) { return s->frames; }
 int cd_dropped(CDKit *s) { return s->dropped; }
 
-static float reference(CDKit *s, double time) {
+static float reference(CDKit *s, double time, float *slope) {
     int64_t bin=(int64_t)((time-s->delay)*1000);
-    int peak=0;
+    int peak=0, edge=0;
     for(int j=-4;j<=3;j++) {
         uint64_t tag=bin+j;
         uint64_t sample=atomic_load_explicit(&s->bins[tag%history],memory_order_relaxed);
-        if ((sample>>16)==tag && (sample&65535)>peak) peak=sample&65535;
+        if ((sample>>32)!=(uint32_t)tag) continue;
+        if ((sample&65535)>peak) peak=sample&65535;
+        if (((sample>>16)&65535)>edge) edge=(sample>>16)&65535;
     }
-    return peak/32767.f*s->bleed;
+    float gain=s->bleed/32767.f;
+    *slope = s->inputRate==s->outputRate ? edge*gain : INFINITY;
+    return peak*gain;
 }
 void cd_input(CDKit *s, const float *x, int frames, double time) {
     s->inputFrames=frames;
@@ -185,7 +205,10 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
             for (int j=0;j<n;j++) {
                 uint64_t tag=(uint64_t)((block.time+j/s->inputRate)*1000);
                 uint64_t packed=atomic_load_explicit(&s->bins[tag%history],memory_order_relaxed);
-                if ((packed>>16)==tag) block.speaker[j]=(packed&65535)/32767.f;
+                if ((packed>>32)==(uint32_t)tag) {
+                    block.speaker[j]=(packed&65535)/32767.f;
+                    block.slope[j]=s->inputRate==s->outputRate ? ((packed>>16)&65535)/32767.f : INFINITY;
+                }
             }
             PUSH(audio,block);
         }
@@ -205,7 +228,7 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
                 }
             }
             if (s->measure && t >= probe && t-probe < .12) {
-                CDOnset onset=cd_detect(&s->detector,x+i,n,t,s->inputRate,s->threshold,0);
+                CDOnset onset=cd_detect(&s->detector,x+i,n,t,s->inputRate,s->threshold,0,INFINITY);
                 if (onset.peak>0) {
                     PUSH(attacks,onset);
                     s->measure=false;
@@ -218,7 +241,9 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
             continue;
         }
         if (!s->listen) continue;
-        CDOnset onset=cd_detect(&s->detector,x+i,n,t,s->inputRate,s->threshold,reference(s,t));
+        float slope;
+        float peak=reference(s,t,&slope);
+        CDOnset onset=cd_detect(&s->detector,x+i,n,t,s->inputRate,s->threshold,peak,slope);
         if (onset.peak>0) PUSH(attacks,onset);
     }
 }
@@ -246,15 +271,25 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
     for (int i=0;i<capacity;i++) {
         Command *p=PEEK(commands);
         if(!p) break;
-        if(p->velocity) fire(s,p->a,p->velocity,0,p->time,time,false);
-        else s->focus=*p;
+        if(p->velocity) fire(s,p->choices[0].a,p->velocity,0,p->time,time,false);
+        else {
+            if (s->focus.revision!=p->revision) s->pattern.count=0;
+            s->focus=*p;
+        }
         POP(commands);
     }
     for(int i=0;i<capacity;i++) {
         CDOnset *p=PEEK(attacks);
         if(!p || time<p->time+s->lookAhead) break;
-        fire(s,s->focus.a,0,p->peak,p->time,time,true);
-        fire(s,s->focus.b,0,p->peak,p->time,time,true);
+        CDChord *chord=&s->focus.choices[p->band];
+        CDRoute primary=chord->a;
+        if (s->focus.age>0 && primary.zone>=0)
+            primary=cd_predict(&s->pattern,p->time,primary,s->focus.age);
+        else s->pattern.count=0;
+        float peak=cd_splitPeak(p->peak,1+(chord->b.zone>=0)+(chord->c.zone>=0));
+        fire(s,primary,0,peak,p->time,time,true);
+        fire(s,chord->b,0,peak,p->time,time,true);
+        fire(s,chord->c,0,peak,p->time,time,true);
         POP(attacks);
     }
     if(atomic_exchange(&s->probe,false)) { s->probeIndex=0; s->probeTime=time; }
@@ -278,11 +313,17 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
         }
         left[i]=fminf(1,fmaxf(-1,left[i])); right[i]=fminf(1,fmaxf(-1,right[i]));
         uint64_t tag=(uint64_t)((time+i/s->outputRate)*1000);
-        int peak=fmaxf(fabsf(left[i]),fabsf(right[i]))*32767;
+        unsigned peak=fmaxf(fabsf(left[i]),fabsf(right[i]))*32767;
+        unsigned edge=fmaxf(fabsf(left[i]-s->lastL),fabsf(right[i]-s->lastR))*32767;
+        s->lastL=left[i]; s->lastR=right[i];
         _Atomic uint64_t *slot=&s->bins[tag%history];
         uint64_t old=atomic_load_explicit(slot,memory_order_relaxed);
-        if((old>>16)!=tag || peak>(old&65535))
-            atomic_store_explicit(slot,(tag<<16)|peak,memory_order_relaxed);
+        if ((old>>32)==(uint32_t)tag) {
+            if (peak<(old&65535)) peak=old&65535;
+            if (edge<((old>>16)&65535)) edge=(old>>16)&65535;
+        }
+        uint64_t packed=(tag<<32)|(edge<<16)|peak;
+        if (old!=packed) atomic_store_explicit(slot,packed,memory_order_relaxed);
         if (mute) left[i]=right[i]=0;
     }
 }

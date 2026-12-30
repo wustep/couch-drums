@@ -7,13 +7,15 @@
 #pragma clang assume_nonnull begin
 
 typedef struct {
-    float envelope, treble, previous;
+    float envelope, treble, previous, priorLevel, priorTreble;
     double until, lastEnd;
 } CDDetector;
-typedef struct { double time; float peak; } CDOnset;
+enum { CDLow, CDBody, CDMixed, CDBright, CDBandCount };
+typedef struct { double time; float peak; int band; } CDOnset;
+float cd_splitPeak(float peak, int notes);
 int cd_velocity(float peak, float soft, float hard, float curve);
 CDOnset cd_detect(CDDetector *d, const float *x, int n, double time, double rate,
-                  float threshold, float reference);
+                  float threshold, float reference, float slopeReference);
 typedef struct CDKit CDKit;
 CDKit *cd_create(void);
 void cd_destroy(CDKit *s);
@@ -29,8 +31,14 @@ typedef struct {
     float peak;
     bool mic;
 } CDEvent;
-typedef struct { double time; int count; float samples[256], speaker[256]; } CDAudio;
+typedef struct { double time; int count; float samples[256], speaker[256], slope[256]; } CDAudio;
 void cd_settings(CDKit *s, float threshold, double delay, float bleed, double lookAhead, bool listen);
+typedef struct { CDRoute a, b, c; } CDChord;
+typedef struct { double time; CDRoute route; } CDObservation;
+typedef struct { CDObservation past[24]; int count; } CDPattern;
+// Called only on a single unambiguous but late visual contact.
+CDRoute cd_predict(CDPattern *history, double time, CDRoute visible, float age);
+bool cd_scene(CDKit *s, CDChord low, CDChord body, CDChord mixed, CDChord bright, float age);
 bool cd_focus(CDKit *s, CDRoute primary, CDRoute secondary);
 bool cd_play(CDKit *s, CDRoute route, int velocity, double time);
 bool cd_poll(CDKit *s, CDEvent *event);
@@ -38,6 +46,7 @@ void cd_record(CDKit *s, bool enable);
 bool cd_read(CDKit *s, CDAudio *audio);
 const float *cd_samples(const CDAudio *audio);
 const float *cd_speaker(const CDAudio *audio);
+const float *cd_slope(const CDAudio *audio);
 void cd_mute(CDKit *s, bool mute);
 void cd_probe(CDKit *s, bool trigger);
 double cd_echo(CDKit *s);

@@ -5,17 +5,23 @@ import DrumDSP
 import CoreAudio
 #endif
 
+public struct Onset {
+    public let time: Double
+    public let peak: Float
+    let band: Int32
+}
+
 public struct OnsetDetector {
     private var state = CDDetector()
     public var threshold: Float
     public init(threshold: Float = 0.018) { self.threshold = threshold }
     public mutating func process(
         _ samples: UnsafeBufferPointer<Float>, time: Double,
-        rate: Double, reference: Float = 0
-    ) -> (time: Double, peak: Float)? {
+        rate: Double, reference: Float = 0, slopeReference: Float = .infinity
+    ) -> Onset? {
         guard let ptr = samples.baseAddress, samples.count > 0 else { return nil }
-        let onset = cd_detect(&state, ptr, Int32(samples.count), time, rate, threshold, reference)
-        return onset.peak > 0 ? (onset.time, onset.peak) : nil
+        let onset = cd_detect(&state, ptr, Int32(samples.count), time, rate, threshold, reference, slopeReference)
+        return onset.peak > 0 ? Onset(time: onset.time, peak: onset.peak, band: onset.band) : nil
     }
 }
 
@@ -93,7 +99,7 @@ public final class DrumAudio {
     private var engine: AVAudioEngine?
     private var imported: [String: Int32] = [:]
     private var routes: [CDRoute] = []
-    private var activeFocus: [Int] = []
+    private var activeFocus = Focus([])
     private let empty = CDRoute(zone: -1, sample: 0, level: 0, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1)
     public private(set) var rate = 48000.0
     public private(set) var outputRate = 48000.0
@@ -260,13 +266,18 @@ public final class DrumAudio {
         }
         focus(setup.zones.indices.first { !setup.zones[$0].cameraOnly }.map { [$0] } ?? [])
     }
-    public func focus(_ zones: [Int]) {
-        func route(_ i: Int) -> CDRoute {
-            guard zones.indices.contains(i), routes.indices.contains(zones[i]) else { return empty }
-            return routes[zones[i]]
+    public func focus(_ zones: [Int]) { focus(Focus(zones)) }
+    public func focus(_ scene: Focus) {
+        activeFocus = scene
+        guard running else { return }
+        func chord(_ zones: [Int]) -> CDChord {
+            func route(_ i: Int) -> CDRoute {
+                guard zones.indices.contains(i), routes.indices.contains(zones[i]) else { return empty }
+                return routes[zones[i]]
+            }
+            return CDChord(a: route(0), b: route(1), c: route(2))
         }
-        activeFocus = zones
-        if running { cd_focus(dsp, route(0), route(1)) }
+        cd_scene(dsp, chord(scene.low), chord(scene.body), chord(scene.mixed), chord(scene.bright), scene.age)
     }
     public func play(_ zone: Int, velocity: Int = 100, time: Double = ProcessInfo.processInfo.systemUptime) {
         guard routes.indices.contains(zone) else { return }
@@ -284,13 +295,22 @@ public final class DrumAudio {
     public func drain(_ write: (Double, UnsafeBufferPointer<Float>, UnsafeBufferPointer<Float>) throws -> Void)
         rethrows
     {
+        try drain { time, mic, speaker, _ in try write(time, mic, speaker) }
+    }
+    public func drain(
+        _ write: (Double, UnsafeBufferPointer<Float>, UnsafeBufferPointer<Float>, UnsafeBufferPointer<Float>)
+            throws -> Void
+    )
+        rethrows
+    {
         var audio = CDAudio()
         while cd_read(dsp, &audio) {
             try withUnsafePointer(to: &audio) { ptr in
                 let n = Int(ptr.pointee.count)
                 try write(
                     ptr.pointee.time, UnsafeBufferPointer(start: cd_samples(ptr), count: n),
-                    UnsafeBufferPointer(start: cd_speaker(ptr), count: n))
+                    UnsafeBufferPointer(start: cd_speaker(ptr), count: n),
+                    UnsafeBufferPointer(start: cd_slope(ptr), count: n))
             }
         }
     }

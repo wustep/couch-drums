@@ -100,7 +100,7 @@ final class Studio: ObservableObject {
     private var visualTime = 0.0
     private var lastAge = 0.0
     private var lastPrompt = 0.0
-    private var lastFocus: [Int] = []
+    private var lastFocus: Focus?
     private var saveJob: DispatchWorkItem?
     private let disk = DispatchQueue(label: "CouchDrums.library", qos: .utility)
     private static let store = URL.applicationSupportDirectory.appending(path: "CouchDrums/library.json")
@@ -118,7 +118,14 @@ final class Studio: ObservableObject {
             self?.received(frame, arrival: arrival, revision: revision, motion: motion, zones: zones)
         }
     }
-    init() {
+    init(previewSetup: Setup? = nil) {
+        if let previewSetup {
+            library = [previewSetup]
+            setup = previewSetup
+            anchored = previewSetup.zones
+            analyzer = Analyzer(previewSetup)
+            return
+        }
         let saved = (try? Data(contentsOf: Self.store)).flatMap {
             try? JSONDecoder().decode([Setup].self, from: $0)
         }
@@ -152,7 +159,7 @@ final class Studio: ObservableObject {
         let muted = calibrating
         #endif
         audio.configure(setup, muted: muted)
-        if !lastFocus.isEmpty {
+        if let lastFocus {
             audio.focus(lastFocus.filter { setup.zones.indices.contains($0) && !setup.zones[$0].cameraOnly })
         }
     }
@@ -238,7 +245,7 @@ final class Studio: ObservableObject {
         audio.stop()
         latency = nil
         cameraAge = nil
-        lastFocus = []
+        lastFocus = nil
         prompt = ""
         generation = analyzer.reset(setup)
         configure()
@@ -270,9 +277,9 @@ final class Studio: ObservableObject {
             lastAge = arrival
         }
         if !editing && anchored != zones { anchored = zones }
-        if !editing && !testingLatency && lastFocus != motion.focus {
-            lastFocus = motion.focus
-            audio.focus(lastFocus)
+        if !editing && !testingLatency && lastFocus != motion.scene {
+            lastFocus = motion.scene
+            audio.focus(motion.scene)
         }
         if !editing && !calibrating && !testingLatency {
             for strike in motion.strikes where setup.trigger == .camera || setup.zones[strike.zone].cameraOnly {
@@ -303,7 +310,7 @@ final class Studio: ObservableObject {
             let zone = setup.zones[event.zone]
             let flash = Flash(
                 zone: zone.id, name: zone.name, velocity: event.velocity,
-                time: hostTime(), instrument: zone.instrument)
+                time: hostTime(), instrument: setup.sound.mix(for: zone).instrument)
             history = Array((history + [flash]).suffix(32))
             recorder?.append(Hit(event.output, zone.id, event.velocity))
             midi?.send(note: setup.sound.mix(for: zone).instrument.note, velocity: event.velocity)
@@ -325,7 +332,7 @@ final class Studio: ObservableObject {
             }
         }
         if let recorder {
-            audio.drain { recorder.append(time: $0, pcm: $1, reference: $2) }
+            audio.drain { recorder.append(time: $0, pcm: $1, reference: $2, slope: $3) }
             let elapsed = hostTime() - recorder.start
             if elapsed >= recorder.pattern.duration {
                 finishTake()
@@ -412,7 +419,7 @@ final class Studio: ObservableObject {
     func finishTake() {
         guard let take = recorder else { return }
         audio.record(false)
-        audio.drain { take.append(time: $0, pcm: $1, reference: $2) }
+        audio.drain { take.append(time: $0, pcm: $1, reference: $2, slope: $3) }
         guiding = false
         prompt = ""
         recorder = nil
@@ -477,7 +484,7 @@ final class Studio: ObservableObject {
             try audio.load(new)
             let restart = live && setup.trigger != new.trigger
             if restart { stopLive() }
-            lastFocus = []
+            lastFocus = nil
             selected = 0
             vertices = []
             drawing = false
