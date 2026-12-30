@@ -9,3 +9,8 @@ xcuserdata/
 fixtures/*.mp4
 fixtures/*.mov
 tmp/
+*.mp4
+*.mov
+*.drumsession/
+__pycache__/
+*.pyc

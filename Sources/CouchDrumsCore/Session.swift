@@ -1,0 +1,193 @@
+import Foundation
+
+/// All media and events use seconds from one monotonic host-clock origin.
+public struct Session: Codable {
+    public var setup: Setup
+    public var rate: Double
+    public var width = 0, height = 0
+    public var frameTimes: [Double] = []
+    public var frameArrivals: [Double]?
+    public var quantum: Int?
+    public var labels: [Hit] = []
+    public var output: [Hit] = []
+    public var prompts: [Hit] = []
+    public var source = "guided"
+    public init(setup: Setup, rate: Double) {
+        self.setup = setup
+        self.rate = rate
+    }
+    public func save(at url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        try encoder.encode(self).write(to: url.appendingPathComponent("session.json"), options: .atomic)
+    }
+    public static func read(_ url: URL) throws -> Session {
+        let session = try JSONDecoder().decode(
+            Self.self, from: Data(contentsOf: url.appendingPathComponent("session.json")))
+        try session.setup.validate()
+        guard session.rate > 0, session.rate <= 384000, (1...4096).contains(session.width),
+            (1...4096).contains(session.height), session.frameTimes == session.frameTimes.sorted()
+        else { throw CocoaError(.fileReadCorruptFile) }
+        if let arrivals = session.frameArrivals {
+            guard arrivals.count == session.frameTimes.count, arrivals == arrivals.sorted(),
+                zip(session.frameTimes, arrivals).allSatisfy({ $1 >= $0 })
+            else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        return session
+    }
+}
+
+public struct GuidedPattern {
+    public let prompts: [Hit]
+    public var duration: Double { (prompts.last?.time ?? 0) + 0.8 }
+    public init(_ setup: Setup) {
+        let zones = [Instrument.snare, .hiHat, .rightKick].compactMap { instrument in
+            setup.zones.first { $0.instrument == instrument }
+        }
+        var steps: [Hit] = []
+        for zone in zones.isEmpty ? setup.zones : zones {
+            for _ in 0..<8 { steps.append(Hit(1.5 + Double(steps.count) * 0.7, zone.id, 0)) }
+        }
+        prompts = steps
+    }
+    public func index(at elapsed: Double) -> Int? {
+        prompts.firstIndex { $0.time + 0.29 >= elapsed }
+    }
+
+    /// Weak labels. Use the strongest independent 4 ms attack near a prompt,
+    /// never copy predictions into the reference. Leave silent prompts empty.
+    public func labels(mic: [Float], rate: Double) -> [Hit] {
+        let block = max(1, Int(0.004 * rate))
+        return prompts.compactMap { step in
+            let start = max(0, Int((step.time - 0.27) * rate))
+            let end = min(mic.count, Int((step.time + 0.27) * rate))
+            guard start + block < end else { return nil }
+            var peak: Float = 0
+            var score: Float = 0
+            var last: Float = 0
+            var best = start
+            for i in stride(from: start, to: end - block, by: block) {
+                var current: Float = 0
+                for j in i..<(i + block) { current = max(current, abs(mic[j])) }
+                if current - last > score {
+                    best = i
+                    peak = current
+                    score = current - last
+                }
+                last = current
+            }
+            guard score > 0.006 else { return nil }
+            return Hit(Double(best) / rate, step.zone, max(1, Calibration().velocity(peak)))
+        }
+    }
+}
+
+/// Short takes use an in-memory PCM timeline and an append-only luma file.
+/// Caller serializes access on a non-real-time queue.
+public final class SessionRecorder {
+    public let url: URL
+    public let pattern: GuidedPattern
+    public let start: Double
+    private var session: Session
+    private var mic: [Float] = [], speaker: [Float] = []
+    private let frames: FileHandle
+    public init(at url: URL, setup: Setup, rate: Double, start: Double, quantum: Int = 64) throws {
+        self.url = url
+        self.start = start
+        session = Session(setup: setup, rate: rate)
+        session.quantum = max(1, min(64, quantum))
+        session.frameArrivals = []
+        pattern = GuidedPattern(setup)
+        session.prompts = pattern.prompts
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let file = url.appendingPathComponent("camera.gray")
+        try Data().write(to: file)
+        frames = try FileHandle(forWritingTo: file)
+    }
+    public func append(_ frame: GrayFrame, arrival: Double? = nil) throws {
+        guard frame.time >= start else { return }
+        if session.width == 0 {
+            session.width = frame.width
+            session.height = frame.height
+        }
+        guard frame.width == session.width && frame.height == session.height else { return }
+        try frames.write(contentsOf: Data(frame.pixels))
+        session.frameTimes.append(frame.time - start)
+        session.frameArrivals?.append(max(frame.time, arrival ?? frame.time) - start)
+    }
+    public func append(
+        time: Double, pcm: UnsafeBufferPointer<Float>, reference: UnsafeBufferPointer<Float>? = nil
+    ) {
+        let offset = Int(((time - start) * session.rate).rounded())
+        guard offset < Int((pattern.duration + 3) * session.rate) else { return }
+        if offset > mic.count {
+            let silence = repeatElement(Float(0), count: offset - mic.count)
+            mic.append(contentsOf: silence)
+            speaker.append(contentsOf: silence)
+        }
+        let skip = min(pcm.count, max(0, mic.count - offset))
+        mic.append(contentsOf: pcm.dropFirst(skip))
+        if let reference, reference.count == pcm.count {
+            speaker.append(contentsOf: reference.dropFirst(skip))
+        } else {
+            speaker.append(contentsOf: repeatElement(0, count: pcm.count - skip))
+        }
+    }
+    public func append(_ hit: Hit) {
+        if hit.time >= start { session.output.append(Hit(hit.time - start, hit.zone, hit.velocity)) }
+    }
+    public func finish() throws -> Session {
+        try frames.close()
+        guard !session.frameTimes.isEmpty, !mic.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        session.labels = pattern.labels(mic: mic, rate: session.rate)
+        try mic.withUnsafeBytes { try Data($0).write(to: url.appendingPathComponent("mic.f32")) }
+        try speaker.withUnsafeBytes { try Data($0).write(to: url.appendingPathComponent("speaker.f32")) }
+        try session.save(at: url)
+        return session
+    }
+}
+
+public struct Replay {
+    public var session: Session
+    public var frames: Data
+    public var mic: [Float]
+    public var speaker: [Float] = []
+
+    public init(session: Session, frames: Data, mic: [Float]) throws {
+        let area = session.width * session.height
+        guard area > 0, frames.count % area == 0, frames.count / area == session.frameTimes.count else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        self.session = session
+        self.frames = frames
+        self.mic = mic
+    }
+    public init(url: URL) throws {
+        let metadata = try Session.read(url)
+        let data = try Data(contentsOf: url.appendingPathComponent("mic.f32"))
+        try self.init(
+            session: metadata,
+            frames: Data(contentsOf: url.appendingPathComponent("camera.gray"), options: .mappedIfSafe),
+            mic: data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) })
+        let reference = url.appendingPathComponent("speaker.f32")
+        if FileManager.default.fileExists(atPath: reference.path) {
+            speaker = try Data(contentsOf: reference).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        }
+    }
+    public func frame(_ i: Int) -> GrayFrame {
+        let w = session.width
+        let h = session.height
+        let start = w * h * i
+        return GrayFrame(
+            width: w, height: h, pixels: Array(frames[start..<(start + w * h)]), time: session.frameTimes[i])
+    }
+    public func save(at url: URL) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try session.save(at: url)
+        try frames.write(to: url.appendingPathComponent("camera.gray"))
+        try mic.withUnsafeBytes { try Data($0).write(to: url.appendingPathComponent("mic.f32")) }
+        if !speaker.isEmpty {
+            try speaker.withUnsafeBytes { try Data($0).write(to: url.appendingPathComponent("speaker.f32")) }
+        }
+    }
+}

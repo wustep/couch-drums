@@ -1,0 +1,297 @@
+import AVFoundation
+import DrumDSP
+
+#if os(macOS)
+import CoreAudio
+#endif
+
+public struct OnsetDetector {
+    private var state = CDDetector()
+    public var threshold: Float
+    public init(threshold: Float = 0.018) { self.threshold = threshold }
+    public mutating func process(
+        _ samples: UnsafeBufferPointer<Float>, time: Double,
+        rate: Double, reference: Float = 0
+    ) -> (time: Double, peak: Float)? {
+        guard let ptr = samples.baseAddress, samples.count > 0 else { return nil }
+        let onset = cd_detect(&state, ptr, Int32(samples.count), time, rate, threshold, reference)
+        return onset.peak > 0 ? (onset.time, onset.peak) : nil
+    }
+}
+
+public struct Played {
+    public let zone, velocity: Int
+    public let input, output: Double
+    public let mic: Bool
+    public let peak: Float
+    public var latency: Double { output - input }
+}
+
+public enum AudioFailure: LocalizedError {
+    case unavailable, invalidFile, permission
+    public var errorDescription: String? {
+        switch self {
+        case .unavailable: return "No usable audio route. Check your input and output devices."
+        case .invalidFile: return "Choose an audio file up to 10 seconds long."
+        case .permission: return "Allow microphone access in Privacy & Security, then try again."
+        }
+    }
+}
+
+#if os(macOS)
+// HAL buffer size is a device-wide setting. Restore it on stop if unchanged.
+private struct HardwareBuffer {
+    var device: AudioDeviceID
+    var original: UInt32
+    var requested: UInt32
+    static func property(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+    }
+    static func value(_ device: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> UInt32? {
+        var address = property(selector)
+        var result: UInt32 = 0
+        var bytes: UInt32 = 4
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &bytes, &result) == noErr else { return nil }
+        return result
+    }
+    static func request(_ quantum: UInt32, input: Bool) -> [Self] {
+        let properties =
+            input
+            ? [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice]
+            : [kAudioHardwarePropertyDefaultOutputDevice]
+        let ids =
+            properties
+            .compactMap { value(AudioObjectID(kAudioObjectSystemObject), $0) }
+        return Set(ids).compactMap { device in
+            var address = property(kAudioDevicePropertyBufferFrameSize)
+            guard let original = value(device, address.mSelector), original != quantum else { return nil }
+            for target: UInt32 in [quantum, 64, 128, 256]
+            where target >= quantum && (target == quantum || target < original) {
+                var frames = target
+                if AudioObjectSetPropertyData(device, &address, 0, nil, 4, &frames) == noErr {
+                    return Self(device: device, original: original, requested: target)
+                }
+            }
+            return nil
+        }
+    }
+    func restore() {
+        var address = Self.property(kAudioDevicePropertyBufferFrameSize)
+        var frames = original
+        if Self.value(device, address.mSelector) == requested {
+            AudioObjectSetPropertyData(device, &address, 0, nil, 4, &frames)
+        }
+    }
+}
+#endif
+
+/// One serial control thread owns all methods. Only the C callbacks touch PCM in real time.
+public final class DrumAudio {
+    private let dsp = cd_create()
+    private var engine: AVAudioEngine?
+    private var imported: [String: Int32] = [:]
+    private var routes: [CDRoute] = []
+    private var activeFocus: [Int] = []
+    private let empty = CDRoute(zone: -1, sample: 0, level: 0, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1)
+    public private(set) var rate = 48000.0
+    public private(set) var outputRate = 48000.0
+    public private(set) var hasInput = false
+    public var running: Bool {
+        #if os(macOS)
+        if hal != nil { return true }
+        #endif
+        return engine?.isRunning == true
+    }
+    public var backend: String {
+        #if os(macOS)
+        if hal != nil { return "AUHAL" }
+        #endif
+        return "AVAudioEngine"
+    }
+    public var inputFrames: Int { Int(cd_inputBuffer(dsp)) }
+    public var frames: Int { Int(cd_buffer(dsp)) }
+    #if os(macOS)
+    public var deviceQuanta: [UInt32] {
+        [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice]
+            .compactMap { HardwareBuffer.value(AudioObjectID(kAudioObjectSystemObject), $0) }
+            .compactMap { HardwareBuffer.value($0, kAudioDevicePropertyBufferFrameSize) }
+    }
+    #endif
+    public var dropped: Int { Int(cd_dropped(dsp)) }
+    public var echo: (delay: Double, gain: Float)? {
+        let delay = cd_echo(dsp)
+        return delay > 0 ? (delay, cd_echoGain(dsp)) : nil
+    }
+    #if os(macOS)
+    private var buffers: [HardwareBuffer] = []
+    private var hal: OpaquePointer?
+    #endif
+    public init() {}
+    deinit {
+        stop()
+        cd_destroy(dsp)
+    }
+
+    public static var preferredQuantum: UInt32 {
+        #if os(macOS)
+        return 32
+        #else
+        return 64
+        #endif
+    }
+
+    public func start(input: Bool, quantum: UInt32 = DrumAudio.preferredQuantum) throws {
+        stop()
+        do {
+            #if os(iOS)
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(
+                input ? .playAndRecord : .playback, mode: input ? .measurement : .default,
+                options: input ? [.defaultToSpeaker] : [])
+            try session.setPreferredSampleRate(48000)
+            try session.setPreferredIOBufferDuration(Double(quantum) / 48000)
+            try session.setActive(true)
+
+            #endif
+            #if os(macOS)
+            buffers = HardwareBuffer.request(quantum, input: input)
+            var status: Int32 = 0
+            hal = cd_halStart(dsp, input, &rate, &outputRate, &status)
+            if hal != nil {
+                hasInput = input
+                focus(activeFocus)
+                return
+            }
+            #endif
+            let graph = AVAudioEngine()
+            engine = graph
+            outputRate = graph.outputNode.inputFormat(forBus: 0).sampleRate
+            guard outputRate > 0,
+                let stereo = AVAudioFormat(standardFormatWithSampleRate: outputRate, channels: 2)
+            else { throw AudioFailure.unavailable }
+            if input {
+                let hardware = graph.inputNode
+                let format = hardware.outputFormat(forBus: 0)
+                rate = format.sampleRate
+                guard rate > 0, format.channelCount > 0, !format.isInterleaved,
+                    format.commonFormat == .pcmFormatFloat32
+                else { throw AudioFailure.unavailable }
+                let sink = cd_sink(dsp)
+                graph.attach(sink)
+                graph.connect(hardware, to: sink, format: format)
+            }
+            cd_prepare(dsp, rate, outputRate)
+            let source = cd_source(dsp, stereo)
+            graph.attach(source)
+            graph.connect(source, to: graph.mainMixerNode, format: stereo)
+            graph.prepare()
+            try graph.start()
+            hasInput = input
+            focus(activeFocus)
+        } catch {
+            stop()
+            throw error
+        }
+    }
+    public func stop() {
+        engine?.stop()
+        #if os(iOS)
+        if engine != nil {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        #endif
+        engine = nil
+        hasInput = false
+        #if os(macOS)
+        if let hal {
+            cd_halStop(hal)
+            self.hal = nil
+        }
+        buffers.forEach { $0.restore() }
+        buffers.removeAll()
+        #endif
+    }
+
+    /// Decode a short sample off the audio thread. AVAudioFile infers the container from its header.
+    public func load(_ setup: Setup) throws {
+        let missing = setup.samples.filter { imported[$0.key] == nil }
+        guard !missing.isEmpty else { return }
+        let restart = running
+        let input = hasInput
+        stop()
+        do {
+            for (key, bytes) in missing {
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                try bytes.write(to: url)
+                defer { try? FileManager.default.removeItem(at: url) }
+                let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+                let format = file.processingFormat
+                guard file.length > 1, Double(file.length) <= 10 * format.sampleRate,
+                    let storage = AVAudioPCMBuffer(
+                        pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length))
+                else { throw AudioFailure.invalidFile }
+                try file.read(into: storage)
+                guard let channels = storage.floatChannelData else { throw AudioFailure.invalidFile }
+                let index = cd_import(dsp, channels[0], Int32(storage.frameLength), format.sampleRate)
+                guard index >= 0 else { throw AudioFailure.invalidFile }
+                imported[key] = index
+            }
+        } catch {
+            if restart { try? start(input: input) }
+            throw error
+        }
+        if restart { try start(input: input) }
+    }
+    public func configure(_ setup: Setup, muted: Bool = false) {
+        cd_settings(
+            dsp, setup.threshold, setup.bleedDelay, setup.bleedGain, setup.lookAhead, setup.trigger == .fused)
+        cd_mute(dsp, muted)
+        let sound = setup.sound
+        let bank = Kit.allCases.firstIndex(of: sound.kit)! * Instrument.allCases.count
+        routes = setup.zones.enumerated().map { i, zone in
+            let mix = sound.mix(for: zone)
+            let c = zone.calibration
+            let sample = mix.sample.flatMap { imported[$0] } ?? Int32(bank + mix.instrument.index)
+            return CDRoute(
+                zone: Int32(i), sample: sample, level: mix.level, pan: mix.pan, tuning: mix.tuning,
+                soft: c.soft, hard: c.hard, curve: c.curve)
+        }
+        focus(setup.zones.indices.first { !setup.zones[$0].cameraOnly }.map { [$0] } ?? [])
+    }
+    public func focus(_ zones: [Int]) {
+        func route(_ i: Int) -> CDRoute {
+            guard zones.indices.contains(i), routes.indices.contains(zones[i]) else { return empty }
+            return routes[zones[i]]
+        }
+        activeFocus = zones
+        if running { cd_focus(dsp, route(0), route(1)) }
+    }
+    public func play(_ zone: Int, velocity: Int = 100, time: Double = ProcessInfo.processInfo.systemUptime) {
+        guard routes.indices.contains(zone) else { return }
+        cd_play(dsp, routes[zone], Int32(min(127, max(0, velocity))), time)
+    }
+    public func poll() -> Played? {
+        var e = CDEvent()
+        guard cd_poll(dsp, &e) else { return nil }
+        return Played(
+            zone: Int(e.zone), velocity: Int(e.velocity), input: e.time, output: e.output, mic: e.mic,
+            peak: e.peak)
+    }
+    public func probe(trigger: Bool = false) { cd_probe(dsp, trigger) }
+    public func record(_ enabled: Bool) { cd_record(dsp, enabled) }
+    public func drain(_ write: (Double, UnsafeBufferPointer<Float>, UnsafeBufferPointer<Float>) throws -> Void)
+        rethrows
+    {
+        var audio = CDAudio()
+        while cd_read(dsp, &audio) {
+            try withUnsafePointer(to: &audio) { ptr in
+                let n = Int(ptr.pointee.count)
+                try write(
+                    ptr.pointee.time, UnsafeBufferPointer(start: cd_samples(ptr), count: n),
+                    UnsafeBufferPointer(start: cd_speaker(ptr), count: n))
+            }
+        }
+    }
+}
