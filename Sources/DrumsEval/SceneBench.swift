@@ -144,8 +144,12 @@ private struct SceneRun {
         return hits
     }
 
+    private var primaryOnly: Bool {
+        ProcessInfo.processInfo.environment["COUCH_PRIMARY"] == "1"
+    }
+
     func run(comparison: Bool = false) throws {
-        for quantum in [64, 32] { try run(quantum: quantum, comparison: comparison) }
+        for quantum in (primaryOnly ? [64] : [64, 32]) { try run(quantum: quantum, comparison: comparison) }
     }
 
     private func run(quantum: Int, comparison: Bool) throws {
@@ -153,8 +157,8 @@ private struct SceneRun {
         detector.quantum = quantum
         let guideOnsets = try detector.run(training).onsets
         var raw: [Double]?
-        let waits = comparison && quantum == 64 && split != "synthetic" ? [0, 10, 20, 30] : [0]
-        for ms in [0, 30, 50, 80] {
+        let waits = !primaryOnly && comparison && quantum == 64 && split != "synthetic" ? [0, 10, 20, 30] : [0]
+        for ms in (primaryOnly ? [0] : [0, 30, 50, 80]) {
             for ahead in waits {
                 let wait = Double(ahead) / 1000
                 let delay = Double(ms) / 1000
@@ -195,6 +199,18 @@ private struct SceneRun {
                 modes += [("vision", routed), ("assisted", assisted(vision, setup: optIn))]
                 for (mode, events) in modes {
                     let score = Score(reference: reference, predicted: events.filter { reviewed($0.time) })
+                    if primaryOnly, mode == "vision", let directory = ProcessInfo.processInfo.environment["COUCH_TRACE"] {
+                        var lines = ["kind,time,reference,prediction,crossing"]
+                        for (ref, pred) in score.pairs {
+                            guard let pred, pred.zone != ref.zone else { continue }
+                            lines.append("zone,\(ref.time),\(ref.zone),\(pred.zone),\(pred.time)")
+                        }
+                        for hit in onset.extras {
+                            lines.append("extra,\(hit.time),,,\(hit.time)")
+                        }
+                        let url = URL(fileURLWithPath: directory).appendingPathComponent(name + ".csv")
+                        try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+                    }
                     let chord = score.chords()
                     let meta = [
                         split, name, mode, String(ms),
@@ -236,7 +252,7 @@ private struct SceneRun {
 }
 
 func sceneSweep(_ part: String, root: String) throws {
-    let comparison = ["fixed", "blind", "control"].contains(part)
+    let comparison = ["fixed", "blind", "control", "home", "indoor"].contains(part)
     print(
         "split,scene,mode,lag_ms,model,quantum,lookahead_ms,retrigger_ms,attack_ms,expected,detected,matched,correct,complete,chords,groups,triggers,onsets_matched,zoned_precision,zoned_recall,macro,minimum,f1,zoned_f1,zones,accepted,visual_profiles,audio_profiles"
             + (comparison ? ",playback_correct,playback_matched" : "")
@@ -259,11 +275,12 @@ func sceneSweep(_ part: String, root: String) throws {
             }
         }
     } else {
-        guard ["dev", "sealed", "fresh", "fixed", "blind"].contains(part) else { throw BenchError.invalid }
+        guard ["dev", "sealed", "fresh", "fixed", "blind", "home", "indoor"].contains(part) else { throw BenchError.invalid }
         let paths: [String]
         switch part {
         case "fixed": paths = ["eval/scenes.json", "eval/r8/scenes.json"]
         case "blind": paths = ["eval/r9/blind.json"]
+        case "home", "indoor": paths = ["eval/r10/\(part).json"]
         case "fresh": paths = ["eval/r8/scenes.json"]
         default: paths = ["eval/scenes.json"]
         }
@@ -272,7 +289,7 @@ func sceneSweep(_ part: String, root: String) throws {
         }
         let name = ProcessInfo.processInfo.environment["COUCH_SCENE"]
         let selected = records.filter {
-            (part == "fixed" || $0.split == part) && (name == nil || name == $0.name)
+            (part == "fixed" || part == "home" || $0.split == part) && (name == nil || name == $0.name)
         }
         guard !selected.isEmpty else { throw BenchError.invalid }
         for record in selected { try record.decode(root).run(comparison: comparison) }

@@ -1,0 +1,49 @@
+part,scene,kind,time,reference,prediction,crossing,nearest_ms,shift,outdoor,geometry_pass,judgment,note
+fixed,slab,zone,22.357428,soil,rock,22.357354166666667,0.0,0.0,1,1,route,Stick drops to soil above stone. Shaft passes over rock.
+fixed,tree,zone,16.516521,trunk,soil,16.516499999999997,0.0,0.0,1,1,route,Tip meets upright trunk above ground guide.
+fixed,tree,zone,25.176615,trunk,soil,25.17636458333333,0.0,0.0,1,1,route,Crosswise sweep into trunk with arm over soil.
+fixed,drain,zone,42.454937,grate,ground,42.4549375,0.0,0.0,1,1,route,Tip on grate near right edge within yellow outline.
+fixed,carton,zone,40.65374,carton,stand,40.65198958333333,0.0,0.0,0,1,route,Shaft tips the folded card inside the top region.
+fixed,log,zone,24.706459,log,soil,24.7064375,0.0,0.0,1,1,unclear,Log end and ground meet in heavy shadow. Tip obscured.
+fixed,shelf,zone,60.965271,paper,wood,60.9651875,0.0,0.0,0,1,material,Paper mark at upright file behind stack. End higher than paper guide.
+fixed,chair,zone,25.981552,seat,back,25.981010416666667,0.0,0.0,0,1,route,Clear downstroke into red seat below slats.
+fixed,timber,zone,28.397469,wood,dirt,28.397447916666664,0.0,0.0,1,1,route,Tip against lower trunk inside wood outline.
+fixed,wall,zone,56.349136,metal,drywall,56.34905208333333,0.0,0.0,0,1,material,Different metal upright on far left. Guide covers middle upright.
+fixed,leaves,zone,23.315603,leaf,wood,23.31538541666667,0.0,0.0,1,1,unclear,Leaf layer over wood. Cannot resolve what was hit.
+fixed,alcove,zone,57.363239,wood,drywall,57.36307291666667,0.0,0.0,0,1,route,Tip reaches shelf top with long shaft across wall.
+fixed,lounge,extra,27.181333333333335,,,27.181333333333335,61.1,0.0,0,0,retrigger,61 ms into the decay on the chair arm. No new swing.
+fixed,slab,extra,27.107645833333333,,,27.107645833333333,-136.3,0.0,1,1,noise,Small isolated transient before any visible approach.
+fixed,tree,extra,23.273333333333333,,,23.273333333333333,39.4,0.0,1,1,retrigger,Second narrow peak 39 ms later during the same trunk movement.
+fixed,carton,extra,25.916666666666668,,,25.916666666666668,49.4,0.0,0,1,retrigger,Secondary burst at 49 ms on same face. Possible rebound.
+fixed,storeroom,extra,20.505895833333334,,,20.505895833333334,408.8,0.0,0,1,omission,Separate sharp attack with tip at box and withdrawal.
+fixed,branch,extra,46.02229166666667,,,46.02229166666667,1136.2,0.0,1,1,omission,Descending stick then recoil on branch with isolated transient.
+fixed,log,extra,33.799104166666666,,,33.799104166666666,-83.0,0.0,1,1,noise,Small tick before dominant annotated attack. No distinct strike seen.
+fixed,chair,extra,39.026666666666664,,,39.026666666666664,131.6,0.0,0,1,retrigger,Series of diminishing impacts while stick crosses adjacent slats.
+fixed,wall,extra,39.80629166666667,,,39.80629166666667,-234.5,0.0,0,1,omission,Visible side contact and isolated decaying attack between marks.
+fixed,leaves,extra,27.932031249999998,,,27.932031249999998,-39.3,0.0,1,1,noise,Tiny pre-attack tick. Large attack coincides with reference.
+fixed,leaves,extra,38.98919791666667,,,38.98919791666667,2073.4,0.0,1,1,omission,Downstroke and strong onset at clip end. Rebound frames unavailable.
+fixed,boulder,extra,42.47475,,,42.47475,-474.6,0.0,1,1,unclear,Low contrast continuous rustle and occluded tip. No clean impulse.
+blind,take01,zone,27.536312,dirt,leaf,27.5363125,0.0,0.0,1,0,geometry,Tip crosses mixed patch near common edge of both boxes.
+blind,take01,zone,40.43401,dirt,leaf,40.43473958333333,0.0,0.0,1,0,material,Dirt stroke in the area marked leaf. Multiple bare patches.
+blind,take02,zone,23.426603,leaf,dirt,23.426666666666666,0.0,0.0,1,0,unclear,Occluded contact among mixed green leaves and exposed earth.
+blind,take02,zone,35.578186,leaf,dirt,35.5776875,0.0,0.0,1,0,geometry,Tip near edge of overlapping boxes at vegetation boundary.
+blind,take03,zone,53.369217,dirt,wood,53.36936458333333,0.0,0.0,1,1,route,Stick arrives below trunk in distinct lower soil box.
+blind,take04,zone,36.985771,dirt,rock,36.98576041666667,0.0,0.0,1,1,material,Low stroke left of rock. Soil outline covers only right patch.
+blind,take05,zone,39.458282,leaf,rock,39.46066666666667,0.0,0.0,1,1,unclear,Heavy shadow over leaf and stone. Tip lost against texture.
+blind,take08,zone,38.427448,rock,metal,38.42723958333334,0.0,0.0,1,1,geometry,Tip on pavement above cover. Rock box is right of cover only.
+blind,take10,zone,16.38051,plastic,metal,16.38025,0.0,0.0,0,0,geometry,Contact low on display rack beneath overlapping material boxes.
+blind,take11,zone,33.580418,metal,rock,33.58,0.0,0.0,1,1,geometry,Left upper side of barrel well outside lower metal box.
+blind,take13,zone,50.42149,wood,leaf,50.43266666666667,0.0,0.0,1,1,unclear,Log edge and foliage coincide. Two nearby bursts.
+blind,take15,zone,40.008739,wood,dirt,40.00866666666667,0.0,0.0,1,0,geometry,Root extends into left dirt box. Outlines overlap at contact.
+blind,take01,extra,30.4603125,,,30.4603125,-90.7,0.0,1,0,noise,Weak tick during approach well ahead of clear marked impulse.
+blind,take02,extra,23.623645833333335,,,23.623645833333335,197.0,0.0,1,0,noise,Small clicks and broadband rustle as stick lifts.
+blind,take02,extra,42.897062500000004,,,42.897062500000004,1157.5,0.0,1,0,omission,Distinct downswing to forest floor and isolated ringing attack.
+blind,take03,extra,37.47294791666667,,,37.47294791666667,-110.2,0.0,1,1,noise,Low energy pre-attack with no tip yet visible.
+blind,take04,extra,29.671333333333333,,,29.671333333333333,48.7,0.0,1,1,unclear,Larger peak 49 ms after mark during one blurred swing. Possible timing error.
+blind,take05,extra,40.23379166666667,,,40.23379166666667,392.0,0.0,1,1,omission,Separate attack and withdrawal on bright patch.
+blind,take06,extra,43.0528125,,,43.0528125,411.4,0.0,1,0,unclear,Movement in leaves with broad noise and a weak transient.
+blind,take10,extra,20.326666666666668,,,20.326666666666668,135.1,0.0,0,0,retrigger,Rack vibrates. Several small peaks with tip still in contact.
+blind,take10,extra,22.343333333333334,,,22.343333333333334,174.6,0.0,0,0,retrigger,Additional knock during contact with same lower pocket.
+blind,take13,extra,37.724666666666664,,,37.724666666666664,91.0,0.0,1,1,retrigger,Tail and rustling after marked hit. No separate downswing.
+blind,take13,extra,61.30072916666666,,,61.30072916666666,423.5,0.0,1,1,unclear,Strong attack but body hides contact at bottom edge.
+blind,take13,extra,62.709552083333335,,,62.709552083333335,1832.3,0.0,1,1,omission,Independent large impulse with stick swinging down after long gap.

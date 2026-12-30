@@ -22,7 +22,7 @@ let usage = """
     couch-drums-eval tapping WEBM LABELS.json
     couch-drums-eval guided-check NEW_DIRECTORY
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
-    couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control [DIRECTORY]
+    couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control|home|indoor [DIRECTORY]
     couch-drums-eval greatest-hits DIRECTORY   # original Greatest Hits mic WAV and footage
     couch-drums-eval surfaces   # separate synthetic impact experiment
     couch-drums-eval sensor-check   # local Bonjour pairing and 32 quiet test hits
