@@ -1,0 +1,9 @@
+# Round 9 data partition
+
+All 22 previously scored Greatest Hits takes form one fixed validation set. Concatenate [the 14 Round 7 records](../scenes.json) and [the eight Round 8 records](../r8/scenes.json) in file order, without changing their guide or play intervals or their rectangles. Historical split tags remain in the CSVs for auditing.
+
+[The blind manifest](blind.json) reserves 16 other recordings. The only source used for membership was the published text index. Exclude every stem in the previous media and screening hashes. For each unordered pair of materials with at least nine hit marks apiece, use the first eight per material as guide opportunities. Retain every hit on either material after the later eighth mark. Require both materials in play. Rank pairs by the smaller play count, then total play count, then stem and alphabetically ordered material names, all descending. Take the first 16 distinct stems. No substitutions. Guide geometry is filled in separately after the code freeze and before opening play.
+
+[The training list](training.txt) excludes every prior and reserved take. Among remaining recordings with two or more hit materials, order by the second largest material count capped at 12, total hits and stem, descending. Use the first 112. These are recording splits. Locations, sessions and performers can recur. Ignore marks with no material or action other than hit.
+
+Source and adaptation credit applies to both lists and all derived points, weights, measurements and labels. Andrew Owens, Phillip Isola, Josh McDermott, Antonio Torralba, Edward H. Adelson and William T. Freeman, [Visually Indicated Sounds](https://andrewowens.com/vis/), CVPR 2016. Greatest Hits is released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The local copies under build/ are excluded from Git.
