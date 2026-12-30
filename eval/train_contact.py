@@ -134,7 +134,16 @@ enum ContactNetworkWeights {
         let bytes = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters)!
         return bytes.withUnsafeBytes { raw in
             stride(from: 0, to: raw.count, by: 2).map {
+                #if arch(x86_64)
+                // The Intel Apple SDK lacks Swift.Float16. Export rejects non-finite weights.
+                let bits = raw.loadUnaligned(fromByteOffset: $0, as: UInt16.self)
+                let exponent = Int(bits >> 10 & 31)
+                let significand = Int(bits & 1023) + (exponent == 0 ? 0 : 1024)
+                return Float(sign: bits & 32768 == 0 ? .plus : .minus,
+                             exponent: max(1, exponent) - 25, significand: Float(significand))
+                #else
                 Float(Float16(bitPattern: raw.loadUnaligned(fromByteOffset: $0, as: UInt16.self)))
+                #endif
             }
         }
     }()
