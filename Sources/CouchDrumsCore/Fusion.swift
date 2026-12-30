@@ -15,6 +15,10 @@ public enum VisionModel: String, CaseIterable, Sendable {
     case flow
     /// Shared learned scoring on short per-zone motion histories.
     case temporal
+    /// Regularized per-pad decisions selected in blocked dev folds.
+    case boosted
+    /// Conservative regional proposal with visual tip repetition for late frames.
+    case conservative
 }
 
 /// Time-sample motion on the camera clock. Dropped frames repeat the last

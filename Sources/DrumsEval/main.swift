@@ -6,10 +6,13 @@ let usage = """
     couch-drums-eval fixture MOVIE [LABELS] [--compare] [--matrix] [--pose] [--quantum N] [--delay MS] [--lookahead MS] [--camera]
     couch-drums-eval synthetic [--challenge] [--save DIRECTORY] [--compare] [--matrix] [--camera]
     couch-drums-eval session DIRECTORY [--compare] [--matrix] [--delay MS] [--lookahead MS] [--camera]
-    --model regional|flow|temporal, --no-prediction, --sweep (CSV, all models and lags)
+    --model regional|flow|temporal|conservative|boosted, --no-prediction, --sweep (CSV, all models and lags)
     fixture also accepts --split full|dev|heldout|all
     fixture MOVIE --sweep --split heldout --blocks (paired 2 s block counts)
     couch-drums-eval training MOVIE FEATURES.json
+    couch-drums-eval vision-trace MOVIE OUT.json
+    couch-drums-eval ceiling MOVIE ROUTES.json
+    couch-drums-eval tapping WEBM LABELS.json
     couch-drums-eval guided-check NEW_DIRECTORY
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
     couch-drums-eval latency [32]   # uses the mic and plays quiet test clicks
@@ -166,18 +169,7 @@ func enst(_ path: String, _ txt: String) throws {
     print(
         hits.count, "events ·", Set(hits.map(\.time)).count, "distinct times ·",
         Set(hits.map(\.zone)).sorted().joined(separator: ", "))
-    var detector = OnsetDetector()
-    var trial = Trial()
-    pcm.withUnsafeBufferPointer { ptr in
-        for i in stride(from: 0, to: pcm.count, by: 64) {
-            let block = UnsafeBufferPointer(rebasing: ptr[i..<min(i + 64, pcm.count)])
-            let t = Double(DispatchTime.now().uptimeNanoseconds) * 1e-9
-            if let event = detector.process(block, time: Double(i) / 48000, rate: 48000) {
-                trial.hits.append(Hit(event.time, "", 0))
-            }
-            trial.audioCosts.append(Double(DispatchTime.now().uptimeNanoseconds) * 1e-9 - t)
-        }
-    }
+    let trial = detectPCM(pcm)
     report("ENST-Drums", trial, hits, audioOnly: true)
 }
 do {
@@ -191,6 +183,9 @@ do {
     }
     switch args.first {
     case "latency": try hardwareBenchmark()
+    case "vision-trace" where args.count == 3: try exportVision(args[1], to: URL(fileURLWithPath: args[2]))
+    case "ceiling" where args.count == 3: try ceiling(args[1], routes: URL(fileURLWithPath: args[2]))
+    case "tapping" where args.count == 3: try tapping(args[1], labels: URL(fileURLWithPath: args[2]))
     case "fixture", "training":
         guard args.count >= 2 else { throw BenchError.invalid }
         let training = args.first == "training"

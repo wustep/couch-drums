@@ -301,6 +301,7 @@ public final class MotionTracker {
     /// Export the same camera features used at inference. No audio, labels,
     /// coordinates, template names or zone identifiers enter a feature vector.
     public private(set) var descriptors = [[Double]]()
+    private var forest = ContactForest()
     private var history = VisualHistory()
     private var repetition = Repetition()
     public init(_ setup: Setup) {
@@ -320,6 +321,7 @@ public final class MotionTracker {
         guard let prev = previous, prev.width == w, prev.height == h else {
             tracks = Array(repeating: Track(), count: zones.count)
             lastHand = -1
+            forest = ContactForest()
             history = VisualHistory()
             repetition = Repetition()
             descriptors = []
@@ -359,7 +361,8 @@ public final class MotionTracker {
         descriptors.removeAll(keepingCapacity: true)
         for i in zones.indices {
             let zone = zones[i]
-            let motion = masks[i].measure(frame, prev, background, exposure, spatial: model == .temporal)
+            let motion = masks[i].measure(
+                frame, prev, background, exposure, spatial: model == .temporal || model == .boosted)
             let value = motion.energy
             let direction = motion.direction
             energy = max(energy, value)
@@ -370,7 +373,7 @@ public final class MotionTracker {
             let momentum = exp(-dt / 0.052)
             track.approach = track.approach * momentum + track.lift * (1 - momentum)
             track.lift = track.lift * momentum - direction * strength * (1 - momentum)
-            if model == .temporal {
+            if model == .temporal || model == .boosted {
                 var descriptor = [
                     zone.instrument.isKick ? 1.0 : 0.0, log1p(value), log1p(strength), direction,
                     track.lift, track.approach, log1p(track.recent), log1p(track.floor),
@@ -409,6 +412,7 @@ public final class MotionTracker {
         let tips = Stroke.contacts(strokes)
         let horizon = predict ? max(0, lag) : 0
         let confidence = model == .temporal ? history.classify(descriptors, time: frame.time, lead: horizon) : []
+        let boosted = model == .boosted ? forest.classify(descriptors, at: frame.time, lag: horizon) : []
         let strikes = cameraStrikes(
             candidates, tips: tips, frame: frame, dt: dt, probabilities: confidence.map(\.strike))
         let direct = tips.filter { !zones[$0].cameraOnly }
@@ -419,13 +423,18 @@ public final class MotionTracker {
             if let repeated, direct.count <= 1 {
                 focus = [repeated]
             } else if tips.isEmpty, let winner {
-                if model == .temporal {
+                if model == .boosted {
+                    let ranked = evidence.map(\.zone).sorted { boosted[$0] > boosted[$1] }
+                    focus =
+                        Array(ranked.prefix(1))
+                        + ranked.dropFirst().filter { boosted[$0] >= MotionWeights.threshold }.prefix(2)
+                } else if model == .temporal {
                     let probabilities = confidence.map(\.zone)
                     let ranked = evidence.map(\.zone).sorted { probabilities[$0] > probabilities[$1] }
                     if let first = ranked.first, probabilities[first] > 0.16 {
                         focus = [first] + ranked.dropFirst().filter { probabilities[$0] >= 0.48 }.prefix(2)
                     }
-                } else {
+                } else if model == .flow {
                     // Foot and hand need not compete for a single spot.
                     // Only add a second limb if both show a strong approach.
                     let foot = evidence.filter { zones[$0.zone].instrument.isKick }.max { $0.score < $1.score }
