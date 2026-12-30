@@ -19,6 +19,8 @@ let usage = """
     couch-drums-eval tapping WEBM LABELS.json
     couch-drums-eval guided-check NEW_DIRECTORY
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
+    couch-drums-eval surfaces   # separate synthetic impact experiment
+    couch-drums-eval sensor-check   # local Bonjour pairing and 32 quiet test hits
     couch-drums-eval latency [32] [--aggregate]   # uses the mic and plays quiet test clicks
     """
 let args = Array(CommandLine.arguments.dropFirst())
@@ -196,6 +198,8 @@ do {
         print(header)
     }
     switch args.first {
+    case "surfaces": try surfaceCheck()
+    case "sensor-check": try sensorCheck()
     case "latency": try hardwareBenchmark()
     case "vision-trace" where args.count == 3: try exportVision(args[1], to: URL(fileURLWithPath: args[2]))
     case "ceiling" where args.count == 3: try ceiling(args[1], routes: URL(fileURLWithPath: args[2]))

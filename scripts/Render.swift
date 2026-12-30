@@ -42,15 +42,17 @@ struct Render {
                 studio.preferences.buffer = 64
                 studio.setup.bleedDelay = 0.004
             } else {
-                // Measured 32-frame trial in eval/r4/audio.txt. No fabricated phone numbers.
+                // Measured 32-frame trial in eval/r5/audio.txt. No fabricated phone numbers.
                 studio.inputName = "MacBook Pro Microphone"
                 studio.outputName = "MacBook Pro Speakers"
                 studio.sessionInput = (26 + 1439) / 48000.0
                 studio.sessionOutput = (60 + 690) / 48000.0
-                studio.latency = (CommandLine.arguments.dropFirst().first.flatMap(Double.init) ?? 3.144583) / 1000
-                studio.acousticPeak = 0.047601
+                studio.latency = (CommandLine.arguments.dropFirst().first.flatMap(Double.init) ?? 2.932750) / 1000
+                studio.acousticPeak = 0.047607792
             }
-            for settings in [false, true] {
+            for view in (phone ? ["live", "landscape", "settings"] : ["live", "settings"]) {
+                let settings = view == "settings"
+                let wide = view == "landscape"
                 let canvas = Group {
                     if settings {
                         StudioSettings(studio: studio, compact: phone)
@@ -58,7 +60,10 @@ struct Render {
                         Console(studio: studio, compact: phone)
                     }
                 }
-                .frame(width: phone ? 393 : settings ? 770 : 1120, height: phone ? 789 : settings ? 708 : 790)
+                .frame(
+                    width: wide ? 844 : phone ? 393 : settings ? 770 : 1120,
+                    height: wide ? 390 : phone ? 789 : settings ? 708 : 790
+                )
                 .background(Color.console).environment(\.colorScheme, .dark).tint(.ember)
                 let renderer = ImageRenderer(content: canvas)
                 renderer.scale = 2
@@ -68,7 +73,7 @@ struct Render {
                 else { throw CocoaError(.fileWriteUnknown) }
                 let url = URL(
                     fileURLWithPath:
-                        "build/screenshots/r4-\(phone ? "ios" : "mac")-\(settings ? "settings" : "live").png")
+                        "build/screenshots/r5-\(phone ? "ios" : "mac")-\(view).png")
                 try png.write(to: url)
                 print(url.path)
             }

@@ -12,6 +12,19 @@ private final class Analyzer {
     private var lag: Double
     private var lookAhead: Double
     private var generation = 0
+    private var learning: Int?
+    private var examples: [(time: Double, vector: [Float])] = []
+    func collect(_ index: Int?) {
+        lock.lock()
+        defer { lock.unlock() }
+        learning = index
+        examples = []
+    }
+    func example(at time: Double) -> [Float]? {
+        lock.lock()
+        defer { lock.unlock() }
+        return examples.last(where: { $0.time <= time && time - $0.time < 0.15 })?.vector
+    }
     init(_ setup: Setup) {
         tracker = MotionTracker(setup)
         lag = setup.lag
@@ -23,6 +36,7 @@ private final class Analyzer {
         tracker = MotionTracker(setup)
         lag = setup.lag
         lookAhead = setup.lookAhead
+        examples = []
         generation += 1
         return generation
     }
@@ -31,6 +45,10 @@ private final class Analyzer {
         defer { lock.unlock() }
         let age = lag > 0 ? lag : max(0, arrival - frame.time)
         let result = tracker.process(frame, lag: max(0, age - lookAhead))
+        if let learning, let vector = tracker.visualExample(zone: learning) {
+            examples.append((arrival, vector))
+            examples.removeAll { arrival - $0.time > 0.4 }
+        }
         return (generation, result, tracker.zones)
     }
 }
@@ -57,7 +75,9 @@ final class Studio: ObservableObject {
                 anchored = setup.zones
                 generation = analyzer.reset(setup)
             }
-            if oldValue.lookAhead != setup.lookAhead { latency = nil }
+            if oldValue.lookAhead != setup.lookAhead || oldValue.useSurfaceAudio != setup.useSurfaceAudio {
+                latency = nil
+            }
             if !testingLatency { configure() }
             saveSoon()
         }
@@ -94,6 +114,10 @@ final class Studio: ObservableObject {
     @Published var privacy: AVMediaType?
     @Published var cameraFallback = false
     @Published var padIndex: Int?
+    @Published var learningZone: Int?
+    private var micExamples = [SurfaceSignature]()
+    private var motionExamples = [[Float]]()
+    private var lastTrainingHit = -Double.infinity
     @Published var inputs: [SoundDevice] = []
     @Published var outputs: [SoundDevice] = []
     @Published var inputName = "System input"
@@ -163,7 +187,13 @@ final class Studio: ObservableObject {
     private static let store = URL.applicationSupportDirectory.appending(path: "CouchDrums/library.json")
     private lazy var network = SensorLink(
         status: { [weak self] value in
-            DispatchQueue.main.async { self?.linkStatus = value }
+            DispatchQueue.main.async {
+                guard let self, self.sensor else { return }
+                self.linkStatus = value
+                #if os(iOS)
+                self.configure()
+                #endif
+            }
         },
         receive: { [weak self] packet in
             DispatchQueue.main.async { self?.playRemote(packet) }
@@ -203,7 +233,7 @@ final class Studio: ObservableObject {
     }
     var zone: Zone { setup.zones[max(0, min(selected, setup.zones.count - 1))] }
     var quanta: String { "\(audio.backend) · \(audio.frames) frames · \(Int(audio.outputRate)) Hz" }
-    var isCalibrating: Bool { calibrating || padIndex != nil }
+    var isCalibrating: Bool { calibrating || padIndex != nil || learningZone != nil }
     var busy: Bool { guiding || isCalibrating || testingEcho || testingLatency }
     var canRecord: Bool { live && videoReady && (audio.hasInput || preview) && !busy && !sensor && !editing }
     var roundTrip: RoundTrip? {
@@ -345,7 +375,7 @@ final class Studio: ObservableObject {
     }
     private func configure() {
         #if os(iOS)
-        let muted = sensor || isCalibrating
+        let muted = (sensor && linkStatus == "Paired") || isCalibrating
         #else
         let muted = isCalibrating
         #endif
@@ -353,6 +383,8 @@ final class Studio: ObservableObject {
         var active = setup
         if cameraFallback { active.trigger = .camera }
         audio.configure(active, muted: muted)
+        let assist = !busy && setup.useSurfaceAudio == true && setup.learnedSurfaces >= 2
+        audio.captureSurfaces(active.trigger == .fused && (learningZone != nil || assist))
         if isCalibrating {
             audio.focus([padIndex ?? selected])
         } else if let lastFocus {
@@ -402,12 +434,11 @@ final class Studio: ObservableObject {
         panel = .sound
     }
     private func playRemote(_ packet: SensorPacket) {
-        guard sensor else { return }
-        let zones = setup.zones
-        if let index = zones.firstIndex(where: { $0.id == packet.zone })
-            ?? zones.firstIndex(where: { $0.instrument == packet.instrument })
-        {
-            tap(index, velocity: packet.velocity)
+        guard sensor, audio.running, !isCalibrating, !testingEcho, !testingLatency else { return }
+        if !audio.playRemote(packet, setup: setup, time: hostTime()) {
+            linkStatus = "Check the Mac zone assignments"
+        } else if linkStatus != "Paired" {
+            linkStatus = "Paired"
         }
     }
     func toggleLive() {
@@ -415,6 +446,10 @@ final class Studio: ObservableObject {
             stopLive()
             return
         }
+        #if os(macOS)
+        // Do not arm a second microphone while receiving phone hits.
+        if sensor { pair() }
+        #endif
         live = true
         privacy = nil
         epoch = UUID()
@@ -481,6 +516,7 @@ final class Studio: ObservableObject {
             sensor = false
             linkStatus = ""
         }
+        endLearning()
         padIndex = nil
         cameraFallback = false
         metronome = false
@@ -528,6 +564,13 @@ final class Studio: ObservableObject {
         guard live, generation == revision else { return }
         watchdog.received(at: arrival)
         if !videoReady || aspect != Double(frame.width) / Double(frame.height) {
+            if videoReady {
+                // A session has a single frame shape. Finalize the old take
+                // before appending the first differently oriented buffer.
+                if guiding { finishTake() }
+                if isCalibrating { cancelCalibration() }
+                lastFocus = nil
+            }
             videoReady = true
             aspect = Double(frame.width) / Double(frame.height)
         }
@@ -575,7 +618,13 @@ final class Studio: ObservableObject {
                 if prompt != next { prompt = next }
             }
         }
+        if learningZone != nil || setup.useSurfaceAudio == true {
+            audio.processSurfaces(setup, now: hostTime(), learning: learningZone != nil) { time, sound in
+                self.learn(time, sound)
+            }
+        }
         while let event = audio.poll() {
+            if learningZone != nil { continue }
             guard setup.zones.indices.contains(event.zone) else { continue }
             let verified = !testingLatency || probeCalibration?.matches(event.input - audio.probeTime) == true
             if verified && event.mic && event.latency >= 0 && event.latency < 1 {
@@ -612,7 +661,7 @@ final class Studio: ObservableObject {
             recorder?.append(Hit(event.output, zone.id, event.velocity))
             midi?.send(note: setup.sound.mix(for: zone).instrument.note, velocity: event.velocity)
             #if os(iOS)
-            if sensor { network.transmit(zone: zone, velocity: event.velocity) }
+            if sensor && linkStatus == "Paired" { network.transmit(zone: zone, velocity: event.velocity) }
             #endif
         }
         if calibrating, let onset, hostTime() - onset > 0.33 {
@@ -653,6 +702,54 @@ final class Studio: ObservableObject {
         setup.zones = anchored
         generation = analyzer.reset(setup)
     }
+    func learnSurface() {
+        guard canRecord, setup.zones.indices.contains(selected), !zone.cameraOnly,
+            (16000...192000).contains(audio.rate)
+        else { return }
+        endLearning()
+        learningZone = selected
+        analyzer.collect(selected)
+        prompt = zone.name + " · Tap 1/6"
+        configure()
+        panel = nil
+    }
+    private func endLearning() {
+        learningZone = nil
+        analyzer.collect(nil)
+        micExamples = []
+        motionExamples = []
+        lastTrainingHit = -.infinity
+    }
+    private func learn(_ time: Double, _ signature: SurfaceSignature) {
+        guard let i = learningZone, setup.zones.indices.contains(i), time - lastTrainingHit > 0.20 else { return }
+        lastTrainingHit = time
+        micExamples.append(signature)
+        if let v = analyzer.example(at: time + setup.lookAhead), VisualProfile(examples: [v]) != nil {
+            motionExamples.append(v)
+        }
+        if micExamples.count < 6 {
+            prompt = setup.zones[i].name + " · Tap " + String(micExamples.count + 1) + "/6"
+            return
+        }
+        let visual = motionExamples.count == 6 ? VisualProfile(examples: motionExamples) : nil
+        var learned = setup.zones[i]
+        learned.acoustic = SurfaceSignature.learn(micExamples)
+        learned.visual = visual
+        endLearning()
+        prompt = ""
+        setup.zones[i] = learned
+        message =
+            visual == nil
+            ? "Saved the mic profile. Repeat with visible movement to learn motion."
+            : "Learned six taps on " + learned.name + ". Surface audio is optional in Playing."
+    }
+    func forgetSurface() {
+        var edited = setup
+        edited.zones[selected].visual = nil
+        edited.zones[selected].acoustic = nil
+        if edited.learnedSurfaces < 2 { edited.useSurfaceAudio = nil }
+        setup = edited
+    }
     func calibratePad() {
         guard canRecord, setup.zones.indices.contains(selected) else { return }
         padIndex = selected
@@ -667,6 +764,7 @@ final class Studio: ObservableObject {
             + String(calibration.peaks.count % 2 + 1) + "/2"
     }
     func cancelCalibration() {
+        endLearning()
         padIndex = nil
         calibrating = false
         onset = nil
@@ -686,6 +784,7 @@ final class Studio: ObservableObject {
     func testLatency() {
         guard canRecord, !testingLatency, !testingEcho else { return }
         testingLatency = true
+        audio.captureSurfaces(false)
         updateClick()
         let token = epoch
         latency = nil
@@ -730,13 +829,13 @@ final class Studio: ObservableObject {
         guard canRecord else { return }
         let token = epoch
         testingEcho = true
-        updateClick()
+        configure()
         acousticPeak = nil
         audio.probe()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             guard let self, self.epoch == token, self.testingEcho else { return }
             self.testingEcho = false
-            self.updateClick()
+            self.configure()
             if let echo = self.audio.echo {
                 self.acousticPeak = echo.delay
                 self.setup.bleedDelay = echo.delay
@@ -751,6 +850,7 @@ final class Studio: ObservableObject {
         guard canRecord else { return }
         panel = nil
         guiding = true
+        configure()
         if preferences.countIn {
             countingIn = true
             audio.countIn(4, continuous: metronome)
@@ -774,6 +874,7 @@ final class Studio: ObservableObject {
         } catch { endFailedRecording(error) }
     }
     private func endFailedRecording(_ error: Error) {
+        defer { configure() }
         if countingIn {
             audio.countIn(0)
             countingIn = false
@@ -786,6 +887,7 @@ final class Studio: ObservableObject {
         message = error.localizedDescription
     }
     func finishTake() {
+        defer { configure() }
         if countingIn {
             audio.countIn(0)
             countingIn = false
@@ -823,7 +925,7 @@ final class Studio: ObservableObject {
         pairingCode = String(Int.random(in: 100000...999999))
         network.host(code: pairingCode)
         #else
-        guard pairingCode.count == 6 else { return }
+        guard SensorLink.valid(pairingCode) else { return }
         network.connect(code: pairingCode)
         if !live { toggleLive() }
         #endif

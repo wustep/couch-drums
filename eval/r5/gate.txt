@@ -1,0 +1,15 @@
+fixture 0 ms minimum|note-F1
+fixture 30 ms macro|minimum|note-F1|zoned-F1
+fixture 50 ms macro|minimum|chords|note-F1|zoned-F1
+fixture 80 ms macro|minimum|chords|note-F1|zoned-F1
+synthetic-0 80 ms macro|zoned-F1
+synthetic-1 80 ms macro|zoned-F1
+synthetic-2 80 ms zoned-F1
+chords-0 30 ms macro|minimum|zoned-F1
+chords-0 50 ms macro|minimum|zoned-F1
+chords-0 80 ms macro|minimum|chords|note-F1|zoned-F1
+chords-1 50 ms macro|zoned-F1
+chords-1 80 ms macro|minimum|chords|note-F1|zoned-F1
+chords-2 50 ms macro|minimum|chords|zoned-F1
+chords-2 80 ms macro|minimum|chords|note-F1|zoned-F1
+RELEASE BLOCKED

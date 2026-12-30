@@ -5,6 +5,7 @@ import SwiftUI
 struct PadBank: View {
     @ObservedObject var studio: Studio
     let compact: Bool
+    var mini = false
     private let keys = Array("qweasdzxc").map(String.init)
     private var layout: [Int] {
         let order: [Instrument] = [
@@ -20,8 +21,9 @@ struct PadBank: View {
         GeometryReader { proxy in
             let gap: CGFloat = proxy.size.width > 600 ? 12 : 8
             let rows = max(1, min(3, (layout.count + 2) / 3))
-            let height = max(96, (proxy.size.height - gap * CGFloat(rows - 1)) / CGFloat(rows))
-            if layout.count <= 9 && proxy.size.height >= CGFloat(rows) * 96 + CGFloat(rows - 1) * gap {
+            let minimum: CGFloat = mini ? 46 : 96
+            let height = max(minimum, (proxy.size.height - gap * CGFloat(rows - 1)) / CGFloat(rows))
+            if layout.count <= 9 && proxy.size.height >= CGFloat(rows) * minimum + CGFloat(rows - 1) * gap {
                 grid(gap: gap, height: height)
             } else {
                 ScrollView { grid(gap: gap, height: height) }.scrollIndicators(.hidden)
@@ -89,17 +91,19 @@ private struct Pad: View {
                         startPoint: .top, endPoint: .bottom), lineWidth: 1)
                 shape.fill(ink.opacity(accent ? 0.08 + 0.18 * level : 0))
                 shape.strokeBorder(ink.opacity(accent ? 1 : latest ? 0.72 : 0), lineWidth: accent ? 2.5 : 1.5)
-                DrumFace(instrument: instrument)
-                    .padding(.horizontal, big ? 25 : 4)
-                    .padding(.top, big ? 6 : 10)
-                    .padding(.bottom, big ? 27 : 25)
-                    .scaleEffect(accent && !reduce ? 0.955 : 1)
+                if proxy.size.height > 66 {
+                    DrumFace(instrument: instrument)
+                        .padding(.horizontal, big ? 25 : 4)
+                        .padding(.top, big ? 6 : 10)
+                        .padding(.bottom, big ? 27 : 25)
+                        .scaleEffect(accent && !reduce ? 0.955 : 1)
+                }
                 VStack(spacing: 0) {
                     Spacer()
                     Text(zone.name).font(.system(size: big ? 15 : 13, weight: .semibold, design: .rounded))
                         .foregroundStyle(latest ? ink : .white.opacity(0.92))
                         .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 6)
-                        .padding(.bottom, big ? 13 : 14)
+                        .padding(.bottom, proxy.size.height > 66 ? (big ? 13 : 10) : (proxy.size.height - 15) / 2)
                 }
                 if latest || accent {
                     VStack {
@@ -305,7 +309,7 @@ struct LiveStage: View {
                     if let image = studio.previewImage {
                         Image(decorative: image, scale: 1).resizable()
                     } else if studio.videoReady {
-                        Preview(session: studio.camera.session)
+                        Preview(camera: studio.camera)
                     } else if studio.live {
                         ProgressView()
                     }
@@ -355,6 +359,7 @@ struct LiveStage: View {
             ctx.stroke(dot, with: .color(.black), lineWidth: 1.3)
         }
         let zones = studio.editing ? studio.setup.zones : studio.anchored
+        var labels = [(center: CGPoint, name: String, color: Color, active: Bool)]()
         for (index, zone) in zones.enumerated() {
             let selected = studio.editing && studio.selected == index
             let hit = studio.history.last { $0.zone == zone.id }
@@ -376,23 +381,50 @@ struct LiveStage: View {
                 polygon, with: .color(selected || light > 0.65 ? .white : tint),
                 style: StrokeStyle(lineWidth: weight, lineJoin: .round))
             if selected { zone.points.forEach { handle($0, .white) } }
-            let small = polygon.boundingRect.width < 73
-            let center = xy(zone.center)
-            let short = ["L", "R", "SN", "RT", "FT", "HH", "RD", "C1", "C2"][zone.instrument.index]
-            let name = small && !selected ? short : String(zone.name.prefix(18))
-            let text = light > 0.1 && hit != nil ? String(hit?.velocity ?? 0) : name
-            let title = Text(text).font(
-                .system(size: small ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit()
+            labels.append((xy(zone.center), String(zone.name.prefix(18)), tint, light > 0.1))
+        }
+        // A single vocabulary at every scale. Lay the labels over all the
+        // polygons, then nudge crowded names by the smallest clear offset.
+        let small = size.width < 470
+        var occupied = [CGRect]()
+        for item in labels {
+            let text = Text(item.name).font(
+                .system(size: small ? 10 : size.width < 760 ? 11 : 13, weight: .bold, design: .rounded)
             )
-            .foregroundColor(light > 0.1 ? .black : .white)
-            let label = ctx.resolve(title)
+            .foregroundColor(item.active ? .black : .white)
+            let label = ctx.resolve(text)
             let measured = label.measure(in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
-            let pad = small ? 4.0 : 7.0
-            let box = CGRect(
-                x: center.x - measured.width / 2 - pad, y: center.y - measured.height / 2 - 2.5,
-                width: measured.width + 2 * pad, height: measured.height + 5)
-            ctx.fill(
-                Path(roundedRect: box, cornerRadius: 6), with: .color(light > 0.1 ? tint : .black.opacity(0.8)))
+            let width = measured.width + (small ? 8 : 12)
+            let height = measured.height + (small ? 4 : 5)
+            func rect(_ x: CGFloat, _ y: CGFloat) -> CGRect {
+                CGRect(
+                    x: max(1, min(size.width - width - 1, item.center.x + x - width / 2)),
+                    y: max(1, min(size.height - height - 1, item.center.y + y - height / 2)),
+                    width: width, height: height)
+            }
+            var box = rect(0, 0)
+            let options: [(CGFloat, CGFloat)] = [
+                (0, 0), (0, 5), (0, -5), (5, 0), (-5, 0), (0, 10), (0, -10), (0, height + 1), (0, -height - 1),
+                (width, 0), (-width, 0),
+            ]
+            for (x, y) in options {
+                let candidate = rect(x, y)
+                if !occupied.contains(where: { $0.insetBy(dx: -1.5, dy: -1.5).intersects(candidate) }) {
+                    box = candidate
+                    break
+                }
+            }
+            occupied.append(box)
+            let center = CGPoint(x: box.midX, y: box.midY)
+            if !box.contains(item.center) {
+                var leader = Path()
+                leader.move(to: item.center)
+                leader.addLine(to: center)
+                ctx.stroke(leader, with: .color(.black.opacity(0.8)), lineWidth: 3)
+                ctx.stroke(leader, with: .color(item.color), lineWidth: 1)
+            }
+            let badge = Path(roundedRect: box, cornerRadius: small ? 4 : 6)
+            ctx.fill(badge, with: .color(item.active ? item.color : Color.black.opacity(0.83)))
             ctx.draw(label, at: center)
         }
         if studio.drawing {
@@ -464,10 +496,10 @@ private func previewLayer(_ session: AVCaptureSession) -> AVCaptureVideoPreviewL
 
 #if os(macOS)
 private struct Preview: NSViewRepresentable {
-    let session: AVCaptureSession
+    let camera: DrumCamera
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        view.layer = previewLayer(session)
+        view.layer = previewLayer(camera.session)
         view.wantsLayer = true
         return view
     }
@@ -475,18 +507,53 @@ private struct Preview: NSViewRepresentable {
 }
 #else
 private final class CameraView: UIView {
+    private var coordinator: AVCaptureDevice.RotationCoordinator?
+    private var observation: NSKeyValueObservation?
+    private weak var camera: DrumCamera?
+    private var currentID: String?
+    private var preview: AVCaptureVideoPreviewLayer?
+    func bind(_ camera: DrumCamera) {
+        guard let device = (camera.session.inputs.first as? AVCaptureDeviceInput)?.device,
+            device.uniqueID != currentID
+        else { return }
+        self.camera = camera
+        currentID = device.uniqueID
+        observation = nil
+        preview?.removeFromSuperlayer()
+        let feed = previewLayer(camera.session)
+        preview = feed
+        layer.addSublayer(feed)
+        let rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: feed)
+        coordinator = rotation
+        observation = rotation.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) {
+            [weak self] _, _ in
+            DispatchQueue.main.async { self?.align() }
+        }
+        setNeedsLayout()
+    }
+    private func align() {
+        guard let angle = coordinator?.videoRotationAngleForHorizonLevelPreview,
+            let c = preview?.connection, c.isVideoRotationAngleSupported(angle)
+        else { return }
+        if c.videoRotationAngle != angle { c.videoRotationAngle = angle }
+        camera?.rotate(to: angle)
+    }
     override func layoutSubviews() {
         super.layoutSubviews()
-        layer.sublayers?.first?.frame = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        preview?.frame = bounds
+        CATransaction.commit()
+        align()
     }
 }
 private struct Preview: UIViewRepresentable {
-    let session: AVCaptureSession
+    let camera: DrumCamera
     func makeUIView(context: Context) -> CameraView {
         let view = CameraView()
-        view.layer.addSublayer(previewLayer(session))
+        view.bind(camera)
         return view
     }
-    func updateUIView(_ view: CameraView, context: Context) {}
+    func updateUIView(_ view: CameraView, context: Context) { view.bind(camera) }
 }
 #endif

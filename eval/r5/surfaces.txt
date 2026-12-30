@@ -1,0 +1,6 @@
+Synthetic modal surfaces · 48 kHz · 6 training strikes per surface · 100 unseen strikes per surface
+Wood → [45, 2, 18, 0, 35] (wood, book, foam, metal, abstain)
+Book → [0, 62, 0, 0, 38] (wood, book, foam, metal, abstain)
+Foam → [0, 0, 100, 0, 0] (wood, book, foam, metal, abstain)
+Metal → [0, 0, 0, 73, 27] (wood, book, foam, metal, abstain)
+Correct 280 / 400 · abstained 100 · macro 0.7 · single impacts only

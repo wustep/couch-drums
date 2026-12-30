@@ -1,0 +1,65 @@
+Trial 1
+Client Looking for Mac
+Host Waiting for iPhone
+Listener ready
+Browser ready
+Registration add(Couch\032Drums\032FCBD8003._couchdrum._udp.local.)
+Services 1
+Connection preparing
+Connection ready
+Same-process service · using discovered port on loopback
+Connection cancelled
+Connection preparing
+Connection ready
+Connection preparing
+Connection ready
+Host Paired
+Client Paired
+Bonjour paired in 963.05 ms
+Paired UDP to Mac control queue median 0.097917 ms  p95 0.112292 ms  n=32
+Transmit to scheduled Mac output median 2.044917 ms  p95 2.234042 ms  n=32
+AUHAL 32 frames · matched 32 of 32 · drops 0
+
+Trial 2
+Client Looking for Mac
+Host Waiting for iPhone
+Listener ready
+Browser ready
+Registration add(Couch\032Drums\032711C4B47._couchdrum._udp.local.)
+Services 1
+Connection preparing
+Connection ready
+Same-process service · using discovered port on loopback
+Connection cancelled
+Connection preparing
+Connection ready
+Connection preparing
+Connection ready
+Host Paired
+Client Paired
+Bonjour paired in 946.44 ms
+Paired UDP to Mac control queue median 0.113000 ms  p95 0.158417 ms  n=32
+Transmit to scheduled Mac output median 2.217459 ms  p95 2.296792 ms  n=32
+AUHAL 32 frames · matched 32 of 32 · drops 0
+
+Trial 3
+Client Looking for Mac
+Host Waiting for iPhone
+Listener ready
+Browser ready
+Registration add(Couch\032Drums\032146DF309._couchdrum._udp.local.)
+Services 1
+Connection preparing
+Connection ready
+Same-process service · using discovered port on loopback
+Connection cancelled
+Connection preparing
+Connection ready
+Connection preparing
+Connection ready
+Host Paired
+Client Paired
+Bonjour paired in 919.66 ms
+Paired UDP to Mac control queue median 0.106500 ms  p95 0.128750 ms  n=32
+Transmit to scheduled Mac output median 2.120125 ms  p95 2.434459 ms  n=32
+AUHAL 32 frames · matched 32 of 32 · drops 0

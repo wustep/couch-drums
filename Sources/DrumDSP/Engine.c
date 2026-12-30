@@ -9,9 +9,9 @@ _Static_assert(ATOMIC_INT_LOCK_FREE == 2 && ATOMIC_LLONG_LOCK_FREE == 2, "Requir
 enum { layers = 3, alternates = 3, sounds = 27, voices = 40, capacity = 256, history = 1024 };
 typedef struct { float *pcm; int count; double rate; } Sample;
 typedef struct { Sample sample; double position, step; float l, r; } Voice;
-// The camera supplies one complete chord. Audio can set timing and
-// velocity but has no alternate routes to choose from.
-typedef struct { CDChord chord; int velocity; double time; } Command;
+// Normal mode uses a complete visual chord. Only explicit live acoustic
+// calibration diverts an onset to a separate control-thread queue.
+typedef struct { CDChord chord; int velocity; double time, block; float peak; } Command;
 typedef struct { CDOnset onset; double block, accepted; } Attack;
 typedef struct { _Atomic unsigned head, tail; } Cursor;
 
@@ -43,7 +43,9 @@ struct CDKit {
     // Millisecond tag, peak first difference and peak level, both Q15.
     float lastL, lastR;
     _Atomic uint64_t bins[history];
-    Cursor attacksPos, commandsPos, eventsPos, audioPos;
+    Cursor attacksPos, commandsPos, eventsPos, audioPos, impactsPos;
+    _Atomic unsigned surfaceMode;
+    CDImpact pending, impacts[capacity];
     double scale;
     Attack attacks[capacity];
     Command commands[capacity], focus;
@@ -133,6 +135,9 @@ void cd_prepare(CDKit *s, double inputRate, double outputRate) {
     memset(s->active,0,sizeof(s->active));
     s->attacksPos.tail=s->attacksPos.head;
     s->audioPos.tail=s->audioPos.head;
+    s->impactsPos.tail=s->impactsPos.head;
+    s->pending.count=0;
+    s->surfaceMode=0;
     s->eventsPos.tail=s->eventsPos.head;
     s->probeTime=0; s->probe=false; s->probeIndex=480;
     for (int i=0;i<history;i++) s->bins[i]=0;
@@ -174,6 +179,21 @@ bool cd_poll(CDKit *s, CDEvent *event) {
     CDEvent *p=PEEK(events);
     if (!p) return false;
     *event=*p; POP(events); return true;
+}
+unsigned cd_surfaceMode(CDKit *s, bool enabled) {
+    // Each settings change invalidates pending windows on both queues.
+    unsigned next=((s->surfaceMode+2u)&~1u) | (unsigned)enabled;
+    s->surfaceMode=next;
+    return next;
+}
+bool cd_readImpact(CDKit *s, CDImpact *impact) {
+    CDImpact *p=PEEK(impacts);
+    if (!p) return false;
+    *impact=*p; POP(impacts); return true;
+}
+const float *cd_impactSamples(const CDImpact *impact) { return impact->pcm; }
+bool cd_routeImpact(CDKit *s, CDRoute route, double time, double block, float peak) {
+    return enqueue(s,(Command){.chord.a=route,.time=time,.block=block,.peak=peak});
 }
 void cd_record(CDKit *s, bool enable) { s->record=enable; }
 bool cd_read(CDKit *s, CDAudio *audio) {
@@ -270,7 +290,30 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
         float slope;
         float peak=reference(s,t,&slope);
         CDOnset onset=cd_detect(&s->detector,x+i,n,t,s->inputRate,s->threshold,peak,slope);
-        if (onset.peak>0) PUSH(attacks,((Attack){onset,time,mach_absolute_time()*s->scale}));
+        unsigned mode=s->surfaceMode;
+        if (!(mode & 1u)) {
+            if (onset.peak>0) PUSH(attacks,((Attack){onset,time,mach_absolute_time()*s->scale}));
+            continue;
+        }
+        // A fixed five milliseconds, only while learning or opted in. The
+        // shortest user retrigger guard (12 ms) is longer than one window.
+        CDImpact *p=&s->pending;
+        int start=0;
+        if (onset.peak>0) {
+            p->generation=mode; p->time=onset.time; p->block=time; p->peak=onset.peak; p->count=0;
+            start=(int)llround((onset.time-t)*s->inputRate);
+        } else if (p->generation!=mode || !p->count) continue;
+        if (start<0 || start>=n || fabs(t+start/s->inputRate-p->time-p->count/s->inputRate)>.001) {
+            p->count=0; continue;
+        }
+        int goal=(int)fmin(960,round(.005*s->inputRate));
+        int take=goal-p->count;
+        if (take>n-start) take=n-start;
+        if (take>0) {
+            memcpy(p->pcm+p->count,x+i+start,take*sizeof(float));
+            p->count+=take;
+        }
+        if (p->count==goal) {PUSH(impacts,*p); p->count=0;}
     }
 }
 static void fire(CDKit *s, CDRoute r, int velocity, float peak, double time, double output, const Attack *attack) {
@@ -303,7 +346,10 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
     for (int i=0;i<capacity;i++) {
         Command *p=PEEK(commands);
         if(!p) break;
-        if(p->velocity) fire(s,p->chord.a,p->velocity,0,p->time,time,NULL);
+        if (p->peak>0) {
+            Attack a={{p->time,p->peak},p->block,mach_absolute_time()*s->scale};
+            fire(s,p->chord.a,0,p->peak,p->time,time,&a);
+        } else if(p->velocity) fire(s,p->chord.a,p->velocity,0,p->time,time,NULL);
         else s->focus=*p;
         POP(commands);
     }

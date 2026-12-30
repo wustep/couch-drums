@@ -336,9 +336,11 @@ public final class DrumAudio {
         cd_input(dsp, pcm.baseAddress!, Int32(pcm.count), time)
         cd_output(dsp, &left, &right, Int32(pcm.count), time + 0.0035)
     }
-    public func play(_ zone: Int, velocity: Int = 100, time: Double = ProcessInfo.processInfo.systemUptime) {
-        guard routes.indices.contains(zone) else { return }
-        cd_play(dsp, routes[zone], Int32(min(127, max(0, velocity))), time)
+    @discardableResult public func play(
+        _ zone: Int, velocity: Int = 100, time: Double = ProcessInfo.processInfo.systemUptime
+    ) -> Bool {
+        guard routes.indices.contains(zone) else { return false }
+        return cd_play(dsp, routes[zone], Int32(min(127, max(0, velocity))), time)
     }
     public func poll() -> Played? {
         var e = CDEvent()
@@ -347,6 +349,46 @@ public final class DrumAudio {
             zone: Int(e.zone), velocity: Int(e.velocity), input: e.time, output: e.output,
             inputBlock: e.inputBlock, accepted: e.accepted, scheduled: e.scheduled, mic: e.mic,
             peak: e.peak)
+    }
+    private var surfaceGeneration: UInt32 = 0
+    private var pendingSurfaces = [CDImpact]()
+    public func captureSurfaces(_ enabled: Bool) {
+        surfaceGeneration = cd_surfaceMode(dsp, enabled && (16000...192000).contains(rate))
+        pendingSurfaces.removeAll()
+    }
+    /// Off the audio callback, on the same serial control queue as focus.
+    /// Never substitute timbre for a predicted chord or a camera-only pad.
+    public func processSurfaces(
+        _ setup: Setup, now: Double, learning: Bool,
+        observe: (Double, SurfaceSignature) -> Void
+    ) {
+        var item = CDImpact()
+        while cd_readImpact(dsp, &item) {
+            if item.generation == surfaceGeneration { pendingSurfaces.append(item) }
+        }
+        while let first = pendingSurfaces.first, first.time + setup.lookAhead <= now {
+            var captured = pendingSurfaces.removeFirst()
+            let signature = withUnsafePointer(to: &captured) { ptr in
+                SurfaceSignature(
+                    samples: Array(
+                        UnsafeBufferPointer(start: cd_impactSamples(ptr), count: Int(ptr.pointee.count))),
+                    rate: rate)
+            }
+            if learning {
+                if let signature { observe(captured.time, signature) }
+                continue
+            }
+            var indices = activeFocus.zones
+            if indices.count <= 1, setup.useSurfaceAudio == true,
+                let picked = signature?.classify(setup.zones)
+            {
+                indices = [picked]
+            }
+            let peak = cd_splitPeak(captured.peak, Int32(indices.count))
+            for i in indices where routes.indices.contains(i) {
+                cd_routeImpact(dsp, routes[i], captured.time, captured.block, peak)
+            }
+        }
     }
     public var probeTime: Double { cd_probeTime(dsp) }
     public func probe(trigger: Bool = false) { cd_probe(dsp, trigger) }

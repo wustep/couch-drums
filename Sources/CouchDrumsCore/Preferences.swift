@@ -84,6 +84,7 @@ extension Setup {
         lag = 0
         retrigger = nil
         rejectSpeaker = nil
+        useSurfaceAudio = nil
         bleedDelay = base.bleedDelay
         bleedGain = base.bleedGain
         anchor = true
@@ -91,6 +92,7 @@ extension Setup {
             zones[i].calibration = Calibration()
             zones[i].cameraOnly = false
             zones[i].visual = nil
+            zones[i].acoustic = nil
         }
     }
 }
@@ -116,21 +118,16 @@ extension Point {
     public func reflected(_ mirror: Bool) -> Point { mirror ? Point(1 - x, y) : self }
 }
 
-/// Fit the active surfaces on a narrow display without stretching the feed.
-/// Editing always exposes the entire sensor so new zones can be drawn anywhere.
+/// Aspect fit preserves the player as well as the pads. Input, edits and
+/// display use the same entire sensor rectangle at all window sizes.
 public struct CameraViewport: Equatable {
     public let width, height, visibleWidth, offset: Double
     public init(width w: Double, height h: Double, aspect: Double, zones: [Zone], mirrored: Bool, editing: Bool) {
         let ratio = aspect.isFinite && aspect > 0 ? aspect : 1
-        let points = zones.flatMap { $0.points.map { $0.reflected(mirrored).x } }
-        let low = max(0, (points.min() ?? 0) - 0.026)
-        let high = min(1, (points.max() ?? 1) + 0.026)
-        let fraction = editing ? 1 : max(0.35, high - low)
-        width = max(0, min(w / fraction, h * ratio))
+        width = max(0, min(w, h * ratio))
         height = width / ratio
-        visibleWidth = max(0, min(w, width))
-        let limit = (width - visibleWidth) / 2
-        offset = min(limit, max(-limit, (0.5 - (low + high) / 2) * width))
+        visibleWidth = width
+        offset = 0
     }
 }
 

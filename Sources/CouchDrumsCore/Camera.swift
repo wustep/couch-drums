@@ -105,6 +105,18 @@ public final class DrumCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         }
         return range.maxFrameRate
     }
+    #if os(iOS)
+    /// Apply the preview's rotation to the analysis buffers as well. Keep
+    /// connection mutations serialized with capture and device switches.
+    public func rotate(to angle: CGFloat) {
+        queue.async {
+            guard let c = self.output.connection(with: .video), c.isVideoRotationAngleSupported(angle),
+                c.videoRotationAngle != angle
+            else { return }
+            c.videoRotationAngle = angle
+        }
+    }
+    #endif
     public func stop() { queue.async { self.session.stopRunning() } }
     public func captureOutput(
         _ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,

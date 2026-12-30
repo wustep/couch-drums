@@ -25,7 +25,7 @@ public struct SensorPacket: Codable, Equatable {
     }
     public static func accept(_ data: Data, code: String) -> SensorPacket? {
         guard data.count <= 1200, let p = try? JSONDecoder().decode(Self.self, from: data),
-            p.version == 1, p.code == code, code.count == 6,
+            p.version == 1, p.code == code, SensorLink.valid(code),
             p.kind != .hit || ((1...127).contains(p.velocity) && !p.zone.isEmpty)
         else { return nil }
         return p
@@ -36,24 +36,44 @@ public struct SensorPacket: Codable, Equatable {
 /// cross-pairing in the same room. It is not encryption. Use on a trusted LAN.
 public final class SensorLink {
     public static let service = "_couchdrum._udp"
+    public static func valid(_ code: String) -> Bool {
+        code.utf8.count == 6 && code.utf8.allSatisfy { (48...57).contains($0) }
+    }
+    // Unique for this process. Bonjour can resolve a same-process service
+    // to the scoped Wi-Fi address even though its socket is on localhost.
+    // Never rewrite a connection to a different device.
+    private static let instance = "Couch Drums " + String(UUID().uuidString.prefix(8))
+    private var client = false
     private var browser: NWBrowser?
     private var listener: NWListener?
     private var peer: NWConnection?
+    // A scoped Bonjour endpoint can resolve to this same Mac. In that
+    // case the unicast route is local even when the service is on Wi-Fi.
+    private var localRedirect: [ObjectIdentifier: NWEndpoint] = [:]
+    private func serviceEndpoint(_ c: NWConnection) -> NWEndpoint {
+        localRedirect[ObjectIdentifier(c)] ?? c.endpoint
+    }
     private var candidates: [NWConnection] = []
     private var code = ""
     private var sequence: UInt32 = 0, last: UInt32 = 0
     private var pulse: DispatchSourceTimer?
     private var heard = 0.0
     private let queue = DispatchQueue(label: "CouchDrums.sensor", qos: .userInteractive)
+    private let trace: (String) -> Void
     private let status: (String) -> Void
     private let receive: (SensorPacket) -> Void
 
-    public init(status: @escaping (String) -> Void, receive: @escaping (SensorPacket) -> Void) {
+    public init(
+        trace: @escaping (String) -> Void = { _ in }, status: @escaping (String) -> Void,
+        receive: @escaping (SensorPacket) -> Void
+    ) {
+        self.trace = trace
         self.status = status
         self.receive = receive
     }
     public func stop() { queue.async { self.reset() } }
     private func reset() {
+        client = false
         pulse?.cancel()
         pulse = nil
         listener?.cancel()
@@ -62,17 +82,22 @@ public final class SensorLink {
         browser = nil
         candidates.forEach { $0.cancel() }
         candidates.removeAll()
+        localRedirect.removeAll()
         peer = nil
         sequence = 0
         last = 0
     }
     private func send(_ packet: SensorPacket, over connection: NWConnection) {
         guard let bytes = try? JSONEncoder().encode(packet) else { return }
-        connection.send(content: bytes, completion: .idempotent)
+        connection.send(
+            content: bytes,
+            completion: .contentProcessed { [weak self] err in
+                if let err { self?.trace("Send error \(err)") }
+            })
     }
     public func transmit(zone: Zone, velocity: Int) {
         queue.async {
-            guard let peer = self.peer else { return }
+            guard self.client, let peer = self.peer else { return }
             self.sequence &+= 1
             let packet = SensorPacket(
                 .hit, code: self.code, sequence: self.sequence, zone: zone.id,
@@ -80,41 +105,86 @@ public final class SensorLink {
             self.send(packet, over: peer)
         }
     }
-    public func host(code: String) {
+    /// A loopback-only listener avoids publishing anything during XCTest.
+    public func host(code: String, loopback: Bool = false, ready: ((UInt16) -> Void)? = nil) {
         queue.async { [self] in
             self.reset()
+            guard Self.valid(code) else {
+                self.status("Enter six digits")
+                return
+            }
             self.code = code
             do {
-                let listener = try NWListener(using: .udp)
+                let params = NWParameters.udp
+                if loopback { params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any) }
+                let listener = try NWListener(using: params)
                 self.listener = listener
-                listener.service = .init(name: "Couch Drums", type: Self.service)
-                listener.stateUpdateHandler = { [weak self] state in
-                    if case .failed(let err) = state { self?.status(err.localizedDescription) }
+                if !loopback { listener.service = .init(name: Self.instance, type: Self.service) }
+                listener.serviceRegistrationUpdateHandler = { [weak self] change in
+                    self?.trace("Registration \(change)")
                 }
-                listener.newConnectionHandler = { [weak self] connection in self?.attach(connection) }
+                listener.stateUpdateHandler = { [weak self, weak listener] state in
+                    guard let self, let listener, self.listener === listener else { return }
+                    self.trace("Listener \(state)")
+                    switch state {
+                    case .ready:
+                        if let port = listener.port {
+                            ready?(port.rawValue)
+                        }
+                    case .failed(let err), .waiting(let err): self.status(err.localizedDescription)
+                    default: break
+                    }
+                }
+                listener.newConnectionHandler = { [weak self, weak listener] connection in
+                    guard let self, let listener, self.listener === listener else {
+                        connection.cancel()
+                        return
+                    }
+                    self.attach(connection)
+                }
                 listener.start(queue: self.queue)
                 self.watch()
                 self.status("Waiting for iPhone")
             } catch { self.status(error.localizedDescription) }
         }
     }
-    public func connect(code: String) {
+    public func connect(code: String, localhostPort: UInt16? = nil) {
         queue.async { [self] in
             self.reset()
+            guard Self.valid(code) else {
+                self.status("Enter six digits")
+                return
+            }
+            self.client = true
             self.code = code
+            self.watch()
+            self.status("Looking for Mac")
+            if let localhostPort, let port = NWEndpoint.Port(rawValue: localhostPort) {
+                self.attach(NWConnection(host: "127.0.0.1", port: port, using: .udp))
+                return
+            }
             let browser = NWBrowser(for: .bonjour(type: Self.service, domain: nil), using: .udp)
             self.browser = browser
-            browser.stateUpdateHandler = { [weak self] state in
-                if case .failed(let err) = state { self?.status(err.localizedDescription) }
+            browser.stateUpdateHandler = { [weak self, weak browser] state in
+                guard let self, let browser, self.browser === browser else { return }
+                self.trace("Browser \(state)")
+                switch state {
+                case .failed(let err), .waiting(let err): self.status(err.localizedDescription)
+                default: break
+                }
             }
-            browser.browseResultsChangedHandler = { [weak self] results, _ in
-                guard let self else { return }
-                for result in results where !self.candidates.contains(where: { $0.endpoint == result.endpoint }) {
+            browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
+                guard let self, let browser, self.browser === browser else { return }
+                self.trace("Services \(results.count)")
+                for c in self.candidates
+                where !results.contains(where: { $0.endpoint == self.serviceEndpoint(c) }) {
+                    c.cancel()
+                }
+                for result in results
+                where !self.candidates.contains(where: { self.serviceEndpoint($0) == result.endpoint }) {
                     self.attach(NWConnection(to: result.endpoint, using: .udp))
                 }
             }
-            self.watch()
-            self.status("Looking for Mac")
             browser.start(queue: self.queue)
         }
     }
@@ -129,13 +199,24 @@ public final class SensorLink {
                 self.last = 0
                 self.status("Reconnecting")
             }
-            if self.browser != nil {
-                for c in self.candidates where c.state == .ready {
-                    self.send(SensorPacket(.hello, code: self.code), over: c)
+            if self.client {
+                for c in self.candidates where c.state == .ready && (self.peer == nil || self.peer === c) {
+                    if !self.resolveLocalService(c) { self.send(SensorPacket(.hello, code: self.code), over: c) }
                 }
             }
         }
         timer.resume()
+    }
+    private func resolveLocalService(_ c: NWConnection) -> Bool {
+        guard client, case .service(let name, _, _, _) = c.endpoint,
+            name == Self.instance, case .hostPort(_, let port) = c.currentPath?.remoteEndpoint
+        else { return false }
+        trace("Same-process service · using discovered port on loopback")
+        let next = NWConnection(host: "127.0.0.1", port: port, using: .udp)
+        localRedirect[ObjectIdentifier(next)] = c.endpoint
+        c.cancel()
+        attach(next)
+        return true
     }
     private func attach(_ c: NWConnection) {
         guard candidates.count < 16 else {
@@ -144,10 +225,21 @@ public final class SensorLink {
         }
         candidates.append(c)
         c.stateUpdateHandler = { [weak self, weak c] state in
-            guard let self, let c else { return }
+            guard let self, let c, self.candidates.contains(where: { $0 === c }) else { return }
+            self.trace("Connection \(state)")
             switch state {
-            case .ready: self.read(c)
-            case .failed, .cancelled: self.candidates.removeAll { $0 === c }
+            case .ready:
+                if self.resolveLocalService(c) { return }
+                self.read(c)
+                if self.client { self.send(SensorPacket(.hello, code: self.code), over: c) }
+            case .failed, .cancelled:
+                self.localRedirect.removeValue(forKey: ObjectIdentifier(c))
+                self.candidates.removeAll { $0 === c }
+                if self.peer === c {
+                    self.peer = nil
+                    self.last = 0
+                    self.status("Reconnecting")
+                }
             default: break
             }
         }
@@ -164,14 +256,15 @@ public final class SensorLink {
             guard let data, let p = SensorPacket.accept(data, code: self.code),
                 self.peer == nil || self.peer === c
             else { return }
-            if (p.kind == .hello && self.listener != nil) || (p.kind == .ready && self.browser != nil) {
+            if (p.kind == .hello && self.listener != nil) || (p.kind == .ready && self.client) {
                 if self.peer == nil {
-                    self.status("Paired")
                     self.peer = c
+                    self.status("Paired")
                 }
                 self.heard = ProcessInfo.processInfo.systemUptime
                 if p.kind == .hello { self.send(SensorPacket(.ready, code: self.code), over: c) }
             } else if p.kind == .hit && self.listener != nil && self.peer === c && p.sequence > self.last {
+                self.heard = ProcessInfo.processInfo.systemUptime
                 self.last = p.sequence
                 self.receive(p)
             }
@@ -209,5 +302,17 @@ public final class MIDISource {
             _ = MIDIEventListAdd(ptr, MemoryLayout<MIDIEventList>.size, first, 0, 1, &word)
             MIDIReceivedEventList(source, ptr)
         }
+    }
+}
+
+extension DrumAudio {
+    /// Enqueue on the same serial control thread as pad taps. IDs survive
+    /// setup transfer. Different setups can still share instrument names.
+    @discardableResult public func playRemote(_ packet: SensorPacket, setup: Setup, time: Double) -> Bool {
+        guard packet.kind == .hit, (1...127).contains(packet.velocity),
+            let i = setup.zones.firstIndex(where: { $0.id == packet.zone })
+                ?? setup.zones.firstIndex(where: { $0.instrument == packet.instrument })
+        else { return false }
+        return play(i, velocity: packet.velocity, time: time)
     }
 }

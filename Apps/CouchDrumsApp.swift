@@ -66,48 +66,13 @@ struct Console: View {
         #endif
     }()
     var body: some View {
-        VStack(spacing: compact ? 13 : 16) {
-            header
-            if compact {
-                HStack(spacing: 10) {
-                    setupButton.frame(maxWidth: 94)
-                    sounds
-                }
-            }
-            ZStack {
-                if (studio.live && studio.videoReady) || studio.editing {
-                    VStack(spacing: compact ? 8 : 10) {
-                        if !studio.editing { cameraBar }
-                        LiveStage(studio: studio)
-                        if compact && !studio.editing && studio.aspect > 1.6 && studio.setup.zones.count <= 9 {
-                            quickPads
-                        }
-                    }.transition(.opacity)
-                } else {
-                    PadBank(studio: studio, compact: compact)
-                }
-                if !studio.prompt.isEmpty {
-                    VStack {
-                        Text(studio.prompt).font(.headline.monospacedDigit()).foregroundStyle(.white)
-                            .padding(.horizontal, 16).padding(.vertical, 10).background(
-                                .black.opacity(0.83), in: Capsule())
-                        Spacer()
-                    }.padding(.top, 14).allowsHitTesting(false)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(reduce ? nil : .easeOut(duration: 0.14), value: studio.videoReady)
-            if studio.editing {
-                editBar
-            } else if let step = studio.tutorial, studio.canRecord {
-                coach(step)
+        GeometryReader { geometry in
+            if compact && geometry.size.width > geometry.size.height {
+                landscape(width: geometry.size.width)
             } else {
-                meter
+                vertical
             }
-            transport
         }
-        .padding(.horizontal, compact ? 14 : 24)
-        .padding(.vertical, compact ? 8 : 19)
         .background(Color.console.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .tint(.ember)
@@ -137,6 +102,107 @@ struct Console: View {
             Text(studio.message ?? "")
         }
     }
+    private var video: Bool { (studio.live && studio.videoReady) || studio.editing }
+    private var vertical: some View {
+        VStack(spacing: compact ? 9 : 16) {
+            header
+            if compact {
+                HStack(spacing: 10) {
+                    setupButton.frame(maxWidth: 94)
+                    sounds
+                }
+            }
+            if video && !studio.editing { cameraBar }
+            ZStack {
+                if video {
+                    if compact && !studio.editing && studio.aspect > 1.28 {
+                        GeometryReader { g in
+                            VStack(spacing: 12) {
+                                LiveStage(studio: studio)
+                                    .frame(height: min(g.size.width / studio.aspect, g.size.height * 0.66))
+                                PadBank(studio: studio, compact: true, mini: true)
+                            }
+                        }
+                    } else {
+                        LiveStage(studio: studio)
+                    }
+                } else {
+                    PadBank(studio: studio, compact: compact)
+                }
+                prompt
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(reduce ? nil : .easeOut(duration: 0.14), value: studio.videoReady)
+            footer
+            transport
+        }
+        .padding(.horizontal, compact ? 14 : 24)
+        .padding(.vertical, compact ? 8 : 19)
+    }
+    @ViewBuilder private var footer: some View {
+        if studio.editing {
+            editBar
+        } else if let step = studio.tutorial, studio.canRecord {
+            coach(step)
+        } else {
+            meter
+        }
+    }
+    @ViewBuilder private var prompt: some View {
+        if !studio.prompt.isEmpty {
+            VStack {
+                Text(studio.prompt).font(.headline.monospacedDigit()).foregroundStyle(.white)
+                    .padding(.horizontal, 16).padding(.vertical, 10).background(
+                        .black.opacity(0.83), in: Capsule())
+                Spacer()
+            }.padding(.top, 14).allowsHitTesting(false)
+        }
+    }
+    private func landscape(width: CGFloat) -> some View {
+        HStack(spacing: 16) {
+            VStack(spacing: 5) {
+                if video && !studio.editing { cameraBar }
+                ZStack {
+                    if video {
+                        LiveStage(studio: studio)
+                    } else {
+                        PadBank(studio: studio, compact: true, mini: true)
+                    }
+                    prompt
+                }
+                if studio.editing { editBar } else if let step = studio.tutorial, studio.canRecord { coach(step) }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 9) {
+                HStack(spacing: 6) {
+                    setupButton
+                    Spacer(minLength: 0)
+                    Button {
+                        studio.panel = .sound
+                    } label: {
+                        Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44).background(
+                            Color.shell, in: Circle())
+                    }.disabled(studio.busy).accessibilityLabel("Mix")
+                    Button {
+                        studio.panel = .settings
+                    } label: {
+                        Image(systemName: "gearshape").frame(width: 44, height: 44).background(
+                            Color.shell, in: Circle())
+                    }.accessibilityLabel("Studio settings")
+                }.buttonStyle(PressStyle()).font(.system(size: 17, weight: .medium))
+                sounds
+                Spacer(minLength: 0)
+                if studio.sensor {
+                    Label(studio.linkStatus, systemImage: "iphone.radiowaves.left.and.right").font(.caption)
+                        .foregroundStyle(.mint)
+                }
+                meter
+                Spacer(minLength: 0)
+                HStack(spacing: 6) { transportActions }
+                liveButton(wide: true)
+            }.frame(width: min(264, max(220, width * 0.305)))
+        }.padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
     @ViewBuilder private var alertButtons: some View {
         if studio.privacy != nil { Button("Open Settings") { studio.privacySettings() } }
         Button("OK", role: .cancel) {
@@ -196,35 +262,6 @@ struct Console: View {
         }.font(.system(size: 16, weight: .medium)).padding(.horizontal, 8)
     }
 
-    private var quickPads: some View {
-        let order: [Instrument] = [
-            .crash1, .ride, .crash2, .hiHat, .rackTom, .floorTom, .leftKick, .snare, .rightKick,
-        ]
-        let keys = studio.setup.zones.indices.sorted {
-            (order.firstIndex(of: studio.setup.zones[$0].instrument) ?? 0)
-                < (order.firstIndex(of: studio.setup.zones[$1].instrument) ?? 0)
-        }
-        return VStack(spacing: 5) {
-            ForEach(0..<min(3, (keys.count + 2) / 3), id: \.self) { row in
-                HStack(spacing: 6) {
-                    ForEach(Array(keys.dropFirst(row * 3).prefix(3)), id: \.self) { i in
-                        let zone = studio.setup.zones[i]
-                        let tint = studio.setup.sound.mix(for: zone).instrument.tint
-                        let active = studio.history.last?.zone == zone.id
-                        Button {
-                            studio.tap(i)
-                        } label: {
-                            Text(zone.name).font(.system(size: 13, weight: .semibold, design: .rounded))
-                                .foregroundStyle(active ? .black : tint).lineLimit(1).minimumScaleFactor(0.7)
-                                .frame(maxWidth: .infinity, minHeight: 40)
-                                .background(
-                                    active ? tint : tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 11))
-                        }.buttonStyle(PressStyle()).accessibilityLabel(zone.name)
-                    }
-                }
-            }
-        }
-    }
     private var alert: Binding<Bool> {
         Binding(get: { studio.message != nil }, set: { if !$0 { studio.message = nil } })
     }
@@ -251,7 +288,9 @@ struct Console: View {
             }
             if studio.sensor {
                 Image(systemName: "iphone.radiowaves.left.and.right")
-                    .foregroundStyle(Color.ember).help(studio.linkStatus).accessibilityLabel(studio.linkStatus)
+                    .foregroundStyle(studio.linkStatus == "Paired" ? Color.mint : Color.ember).help(
+                        studio.linkStatus
+                    ).accessibilityLabel(studio.linkStatus)
             }
             Button {
                 studio.panel = .sound
@@ -424,39 +463,45 @@ struct Console: View {
     }
     private var transport: some View {
         HStack(spacing: compact ? 8 : 10) {
-            Button {
-                if studio.isCalibrating { studio.cancelCalibration() } else { studio.toggleLive() }
-            } label: {
-                Label(
-                    studio.isCalibrating ? "Cancel" : studio.live ? "Stop" : "Go live",
-                    systemImage: studio.live ? "stop.fill" : "video.fill"
-                )
-                .font(.system(size: 16, weight: .semibold)).foregroundStyle(.black.opacity(0.86))
-                .frame(minWidth: compact ? 104 : 150, minHeight: 48)
-                .background(Color.ember.gradient, in: Capsule()).overlay(
-                    Capsule().strokeBorder(.white.opacity(0.14)))
-            }.buttonStyle(PressStyle()).keyboardShortcut(.space, modifiers: [])
+            liveButton(wide: false)
             Spacer(minLength: 0)
-            transportButton("\(studio.preferences.bpm) BPM", "metronome", studio.metronome) {
-                studio.setMetronome(!studio.metronome)
-            }.disabled(studio.busy)
-            transportButton(
-                studio.editing ? "Done" : "Zones", studio.editing ? "checkmark" : "skew", studio.editing
-            ) {
-                if !studio.editing { studio.reanchor() }
-                studio.editing.toggle()
-                studio.drawing = false
-                studio.vertices = []
-            }.disabled(studio.busy)
-            transportButton("Re-anchor", "scope", false) { studio.reanchor() }.disabled(
-                !studio.videoReady || studio.busy)
-            transportButton(
-                studio.guiding ? "Finish" : "Guide", studio.guiding ? "stop.circle" : "record.circle",
-                studio.guiding
-            ) {
-                if studio.guiding { studio.finishTake() } else { studio.beginTake() }
-            }.disabled(!studio.guiding && !studio.canRecord)
+            transportActions
         }
+    }
+    private func liveButton(wide: Bool) -> some View {
+        Button {
+            if studio.isCalibrating { studio.cancelCalibration() } else { studio.toggleLive() }
+        } label: {
+            Label(
+                studio.isCalibrating ? "Cancel" : studio.live ? "Stop" : "Go live",
+                systemImage: studio.live ? "stop.fill" : "video.fill"
+            )
+            .font(.system(size: 16, weight: .semibold)).foregroundStyle(.black.opacity(0.86))
+            .frame(minWidth: compact ? 104 : 150, maxWidth: wide ? .infinity : nil, minHeight: 48)
+            .background(Color.ember.gradient, in: Capsule()).overlay(
+                Capsule().strokeBorder(.white.opacity(0.14)))
+        }.buttonStyle(PressStyle()).keyboardShortcut(.space, modifiers: [])
+    }
+    @ViewBuilder private var transportActions: some View {
+        transportButton("\(studio.preferences.bpm) BPM", "metronome", studio.metronome) {
+            studio.setMetronome(!studio.metronome)
+        }.disabled(studio.busy)
+        transportButton(
+            studio.editing ? "Done" : "Zones", studio.editing ? "checkmark" : "skew", studio.editing
+        ) {
+            if !studio.editing { studio.reanchor() }
+            studio.editing.toggle()
+            studio.drawing = false
+            studio.vertices = []
+        }.disabled(studio.busy)
+        transportButton("Re-anchor", "scope", false) { studio.reanchor() }.disabled(
+            !studio.videoReady || studio.busy)
+        transportButton(
+            studio.guiding ? "Finish" : "Guide", studio.guiding ? "stop.circle" : "record.circle",
+            studio.guiding
+        ) {
+            if studio.guiding { studio.finishTake() } else { studio.beginTake() }
+        }.disabled(!studio.guiding && !studio.canRecord)
     }
     private func transportButton(
         _ text: String, _ icon: String, _ active: Bool,

@@ -75,6 +75,9 @@ struct SettingsSheet: View {
                 } else {
                     var imported = try Setup.read(data)
                     imported.id = UUID()
+                    // A different microphone and surface need fresh local examples.
+                    imported.useSurfaceAudio = nil
+                    for i in imported.zones.indices { imported.zones[i].acoustic = nil }
                     studio.choose(imported)
                 }
             } catch { studio.message = error.localizedDescription }
@@ -641,6 +644,25 @@ struct StudioSettings: View {
             rule
             action("Level, pitch & samples", "slider.horizontal.3") { studio.panel = .sound }
         }.disabled(studio.busy)
+        group("Learn a surface") {
+            action("Six taps · " + studio.zone.name, "waveform.and.mic") { studio.learnSurface() }
+                .disabled(!studio.canRecord || studio.zone.cameraOnly)
+            if studio.zone.acoustic != nil || studio.zone.visual != nil {
+                rule
+                action("Forget this surface", "trash") { studio.forgetSurface() }
+            }
+            rule
+            toggle(
+                "Use surface audio",
+                Binding(
+                    get: { studio.setup.useSurfaceAudio == true && studio.setup.learnedSurfaces >= 2 },
+                    set: { studio.setup.useSurfaceAudio = $0 })
+            )
+            .disabled(studio.setup.learnedSurfaces < 2)
+        }.disabled(studio.busy)
+        Text(
+            "Choose a zone above, then tap it six times in view. Motion is saved with this setup. Learn two surfaces to enable mic matching for single hits. Adds 5 ms plus processing."
+        ).font(.caption).foregroundStyle(dim)
     }
     @ViewBuilder private var practice: some View {
         group("Metronome") {
@@ -678,18 +700,43 @@ struct StudioSettings: View {
     @ViewBuilder private var connect: some View {
         group("Mac Sensor Mode") {
             #if os(macOS)
-            if studio.sensor { Text(studio.pairingCode).font(.largeTitle.monospacedDigit()) }
+            if studio.sensor {
+                Text(studio.pairingCode).font(.largeTitle.monospacedDigit()).textSelection(.enabled)
+                Text("On iPhone, open Settings → Connect and enter this code.").font(.caption).foregroundStyle(
+                    dim)
+            }
             action(studio.sensor ? "Stop receiving" : "Pair an iPhone", "iphone") { studio.pair() }
             #else
-            TextField("Six-digit code from Mac", text: $studio.pairingCode).keyboardType(.numberPad).disabled(
+            TextField(
+                "Six-digit code from Mac",
+                text: Binding(
+                    get: { studio.pairingCode },
+                    set: { studio.pairingCode = String($0.filter { "0123456789".contains($0) }.prefix(6)) })
+            ).keyboardType(.numberPad).textContentType(.oneTimeCode).disabled(
                 studio.sensor
             ).padding(.vertical, 10)
             action(studio.sensor ? "Play on iPhone" : "Connect to Mac", "macbook") { studio.pair() }
-                .disabled(!studio.sensor && studio.pairingCode.count != 6)
+                .disabled(!studio.sensor && !SensorLink.valid(studio.pairingCode))
             #endif
-            if studio.sensor { Text(studio.linkStatus).foregroundStyle(dim) }
+            if studio.sensor {
+                let paired = studio.linkStatus == "Paired"
+                Label(
+                    studio.linkStatus,
+                    systemImage: paired ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right"
+                )
+                .foregroundStyle(paired ? Color.mint : dim)
+                #if os(iOS)
+                if !paired {
+                    Text("Check the code and Local Network access. Sound stays on iPhone until paired.").font(
+                        .caption
+                    ).foregroundStyle(dim)
+                }
+                #endif
+            }
         }.disabled(studio.busy)
-        Text("Choose the same setup on both devices. Only hits travel over your local network.").font(.caption)
+        Text(
+            "Use the same setup on a trusted Wi-Fi network. Allow Local Network on both devices. Only hit data and pairing messages travel."
+        ).font(.caption)
             .foregroundStyle(dim)
         group("CoreMIDI") {
             toggle("Virtual MIDI source", Binding(get: { studio.midiOn }, set: { _ in studio.toggleMIDI() }))

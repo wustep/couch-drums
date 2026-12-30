@@ -31,3 +31,18 @@ class ValidationTests(unittest.TestCase):
         self.assertGreater(p[1], p[0])
         self.assertEqual(choose(p[None], 0).sum(), 3)
         self.assertEqual(choose(p[None], 1).sum(), 1)
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_perfect_run_can_pass_and_missing_or_dead_pads_cannot(self):
+        from release import ZONES, verify_metrics
+        support = [39, 58, 40, 16, 10, 41, 5, 1, 0]
+        row = dict(scene='fixture', expected=210, detected=210, matched=210,
+                   correct=210, complete=24, chords=24)
+        row.update({name: f'{n}/{n}' for name, n in zip(ZONES, support)})
+        self.assertTrue(verify_metrics(row))
+        self.assertFalse(verify_metrics(dict(row, crash1='0/1', correct=209)))
+        self.assertFalse(verify_metrics(dict(row, snare='0/40', correct=170)))
+        self.assertFalse(verify_metrics(dict(row, snare='0/0')))
+        self.assertFalse(verify_metrics(dict(row, complete=0)))
+        self.assertFalse(verify_metrics(dict(row, detected=300)))
