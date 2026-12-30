@@ -91,7 +91,9 @@ struct SceneMotion {
             fallback.allSatisfy({ zones[$0].visual?.isScene == true })
         else { return Focus(fallback) }
         let locality = temporalResolution
-        let prior = Float(0.22 / (1 + lag / 0.03))
+        // At low frame rates there is little instantaneous flow. Give the
+        // contact estimate more weight, diminishing it with camera age.
+        let prior = (0.56 - 0.34 * locality) / Float(1 + lag / 0.03)
         var proposals = [(index: Int, rank: Float, local: Float, global: Float)]()
         for source in sources {
             let i = source.index

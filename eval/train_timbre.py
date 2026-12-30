@@ -64,8 +64,9 @@ def example(stem, detector):
     return np.vstack([diff[q[valid[q]]]*sign for q, sign in zip(queries, (1, -1))])
 
 
-def train():
-    stems, _ = membership()
+def train(stems=None):
+    if stems is None:
+        stems, _ = membership()
     with TemporaryDirectory() as temp:
         path = Path(temp)/"detect"
         subprocess.run(["clang", "-O3", "-ISources/DrumDSP/include", "-x", "c", "-",
@@ -88,4 +89,9 @@ def train():
 
 
 if __name__ == "__main__":
-    train()
+    import sys
+    if sys.argv[1:] == ["--r10"]:
+        from r10_data import training
+        train(training())
+    else:
+        train()

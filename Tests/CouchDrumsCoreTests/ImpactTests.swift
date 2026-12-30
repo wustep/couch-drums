@@ -4,19 +4,32 @@ import XCTest
 
 final class ImpactTests: XCTestCase {
     func testAccelerateAgreesWithTrainingConvolution() {
-        XCTAssertEqual(ImpactWeights.kernel.count, 7 * 7 * 4 * 16)
-        XCTAssertEqual(ImpactWeights.bias.count, 16)
-        XCTAssertEqual(ImpactWeights.output.count, 16)
-        var cells = [SIMD4<Float>](repeating: .zero, count: 240)
-        cells[91] = SIMD4(1, 2, 3, 4)
-        cells[0] = SIMD4(4, 0, 2, 1)
+        XCTAssertEqual(ContactNetworkWeights.values.count, 43968)
+        var cells = [SIMD8<Float>](repeating: .zero, count: 960)
+        for i in 0..<(cells.count * 8) {
+            cells[i / 8][i % 8] = Float((i * 37 + 11) % 103) / 53
+        }
         let p = ImpactLocator.infer(cells)
-        // NumPy sliding_window_view, including the zero-padded top left.
+        // PyTorch reference after batch-norm folding and binary16 round-trip.
         XCTAssertEqual(p.reduce(0, +), 1, accuracy: 0.00001)
-        XCTAssertEqual(p[0], 0.01047655, accuracy: 0.000001)
-        XCTAssertEqual(p[2], 0.02561521, accuracy: 0.000001)
-        XCTAssertEqual(p[91], 0.00244673, accuracy: 0.000001)
-        XCTAssertEqual(p[110], 0.00855044, accuracy: 0.000001)
+        XCTAssertEqual(p.firstIndex(of: p.max()!), 142)
+        XCTAssertEqual(p[142], 0.00851655, accuracy: 0.000001)
+        XCTAssertEqual(p[0], 0.000085615, accuracy: 0.0000001)
+        XCTAssertEqual(p[3], 0.000241318, accuracy: 0.0000001)
+    }
+
+    func testSignedChannelsShareContrastScale() {
+        var a = [UInt8](repeating: 100, count: 320 * 180)
+        let b = a
+        a[0] = 115
+        a[7 * 320 + 7] = 85
+        a[8 * 320 + 8] = 124
+        let v = ImpactLocator.features(width: 320, height: 180, a, b, b, b)
+        XCTAssertEqual(v[0][0], sqrt(240), accuracy: 0.0001)
+        XCTAssertEqual(v[0][4], sqrt(240), accuracy: 0.0001)
+        XCTAssertEqual(v[41][0], sqrt(480), accuracy: 0.0001)
+        XCTAssertEqual(v[41][2], 0)
+        XCTAssertEqual(v[41][4], 0)
     }
 
     func testContactRequiresMotionAndContinuousHistory() {
@@ -29,7 +42,7 @@ final class ImpactTests: XCTestCase {
         for n in 1...7 { locator.advance(frame(n), previous: frame(n - 1)) }
         XCTAssertTrue(locator.density.isEmpty)
         locator.advance(frame(8, change: true), previous: frame(7))
-        XCTAssertEqual(locator.density.count, 240)
+        XCTAssertEqual(locator.density.count, 960)
         locator.advance(frame(26, change: true), previous: frame(25))
         XCTAssertTrue(locator.density.isEmpty)
     }

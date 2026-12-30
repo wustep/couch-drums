@@ -100,7 +100,8 @@ public struct VisualProfile: Codable, Equatable, Sendable {
     }
     public var isScene: Bool { template.count == SceneMotion.width }
     var valid: Bool {
-        (isScene || template.count == Self.width || template.count == 720 || template.count == 6720)
+        (isScene || template.count == Self.width || template.count == 720 || template.count == 6720
+            || template.count == 7920)
             && abs(dot(template, template) - 1) < 0.001
             && (typicalLevel.map { $0.isFinite && $0 > 0 } ?? true)
             && (consistency.map { (0...1.001).contains($0) } ?? true)

@@ -170,7 +170,7 @@ public struct SurfaceSignature: Codable, Equatable, Sendable {
         return nearest(bands, limit: Float(bands.count) * 0.7, spectral: true)
     }
 
-    // Shared pairwise logistic ranker fitted by eval/train_timbre.py.
+    // Shared pairwise logistic ranker fitted by eval/train_timbre.py --r10.
     // Compare raw and variance-normalized distances. Pool half the
     // per-coordinate variance across bins to stabilize six-sample estimates.
     private func affinity(_ guide: Self) -> Float? {
@@ -189,8 +189,8 @@ public struct SurfaceSignature: Codable, Equatable, Sendable {
                               log1p(normalized / Float(x.count)), log1p(total))
             return (terms * weights).sum()
         }
-        return score(values, guide.values, variance, SIMD4(0.62562761, -1.44983334, -0.35234452, -0.75211667))
-            + score(bands, spectrum, bandVariance, SIMD4(-0.06976048, -0.59660996, -0.87521723, 0.04569651))
+        return score(values, guide.values, variance, SIMD4(-0.04321878, -1.08217473, -0.34862873, -0.86029087))
+            + score(bands, spectrum, bandVariance, SIMD4(0.14882612, -0.36634252, -1.31193500, -0.27284748))
     }
 
     /// Only compare zones with both guides. Keep the visual winner if the
