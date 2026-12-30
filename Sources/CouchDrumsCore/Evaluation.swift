@@ -72,6 +72,7 @@ public struct Score {
 
 public struct Trial {
     public var onsets: [Double] = []
+    public var proposals: [Focus] = []
     public var hits: [Hit] = []
     public var videoCosts: [Double] = []
     public var audioCosts: [Double] = []
@@ -170,6 +171,7 @@ public struct Evaluation {
         trial.onsets = onsets.map(\.time)
         for onset in onsets {
             try advance(until: onset.time + setup.lookAhead)
+            trial.proposals.append(focus)
             let routes = focus.zones
             let peak = cd_splitPeak(onset.peak, Int32(routes.count))
             for i in routes {

@@ -53,6 +53,9 @@ final class SurfaceTests: XCTestCase {
         ) {
             engine.captureSurfaces(capture)
             engine.focus(focus)
+            // This different route arrives inside the captured attack.
+            // The opt-in path may only use the camera at the crossing.
+            engine.focus(Focus([3], directContact: true), at: t + 0.002)
             var played = [Played]()
             var heard = [SurfaceSignature]()
             let pcm = [Float](repeating: 0, count: 19) + raw + [Float](repeating: 0, count: 1024)

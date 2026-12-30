@@ -66,9 +66,7 @@ final class Studio: ObservableObject {
     @Published var cameraFallback = false
     @Published var padIndex: Int?
     @Published var learningZone: Int?
-    private var micExamples = [SurfaceSignature]()
-    private var motionExamples = [[Float]]()
-    private var lastTrainingHit = -Double.infinity
+    private var surfaceGuide = SurfaceGuide()
     @Published var inputs: [SoundDevice] = []
     @Published var outputs: [SoundDevice] = []
     @Published var inputName = "System input"
@@ -534,7 +532,7 @@ final class Studio: ObservableObject {
         if !editing && anchored != zones { anchored = zones }
         if !editing && !isCalibrating && !testingLatency && !testingEcho && lastFocus != motion.scene {
             lastFocus = motion.scene
-            audio.focus(motion.scene)
+            audio.focus(motion.scene, at: arrival)
         }
         if !editing && !isCalibrating && !testingLatency && !testingEcho {
             for strike in motion.strikes
@@ -669,30 +667,22 @@ final class Studio: ObservableObject {
     private func endLearning() {
         learningZone = nil
         analyzer.collect(nil)
-        micExamples = []
-        motionExamples = []
-        lastTrainingHit = -.infinity
+        surfaceGuide = SurfaceGuide()
     }
     private func learn(_ time: Double, _ signature: SurfaceSignature) {
-        guard let i = learningZone, setup.zones.indices.contains(i), time - lastTrainingHit > 0.20 else { return }
-        lastTrainingHit = time
-        micExamples.append(signature)
-        if let v = analyzer.example(at: time + setup.lookAhead), VisualProfile(examples: [v]) != nil {
-            motionExamples.append(v)
-        }
-        if micExamples.count < 6 {
-            prompt = setup.zones[i].name + " · Tap " + String(micExamples.count + 1) + "/6"
+        guard let i = learningZone, setup.zones.indices.contains(i) else { return }
+        surfaceGuide.observe(time: time, signature: signature, vector: analyzer.example(at: time + setup.lookAhead))
+        if !surfaceGuide.complete {
+            prompt = setup.zones[i].name + " · Tap " + String(surfaceGuide.count + 1) + "/6"
             return
         }
-        let visual = motionExamples.count == 6 ? VisualProfile(examples: motionExamples) : nil
         var learned = setup.zones[i]
-        learned.acoustic = SurfaceSignature.learn(micExamples)
-        learned.visual = visual
+        surfaceGuide.apply(to: &learned)
         endLearning()
         prompt = ""
         setup.zones[i] = learned
         message =
-            visual == nil
+            learned.visual == nil
             ? "Saved the mic profile. Repeat with visible movement to learn motion."
             : "Learned six taps on " + learned.name + ". Surface audio is optional in Playing."
     }

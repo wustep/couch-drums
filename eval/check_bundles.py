@@ -20,11 +20,11 @@ def check():
     if output("plutil", "-extract", "DTSDKName", "raw", phone/"Info.plist") != "iphonesimulator27.2":
         raise ValueError("Unexpected simulator SDK")
     print("Mac signature verified · ad hoc · arm64 · iOS Simulator 27.2")
-    source = Path("Sources/CouchDrumsCore/ForecastWeights.swift").read_bytes()
-    payload = source.split(b'"""')[1].strip()
-    if len(payload) < 100_000:
-        raise ValueError("Missing forecast coefficients")
-    print("Generated Swift SHA-256", hashlib.sha256(source).hexdigest())
+    core = Path("Sources/CouchDrumsCore")
+    print("SceneMotion.swift SHA-256", hashlib.sha256((core/"SceneMotion.swift").read_bytes()).hexdigest())
+    # Symbols prove inclusion only. SceneTests and TrackingTests exercise the
+    # default selection and live/replay agreement separately.
+    symbols = [b"SceneMotion", b"SurfaceGuide", b"LiveAnalyzer", b"CouchDrums.UDP.v2"]
     for exe in (mac/"Contents/MacOS/CouchDrums", phone/"CouchDrumsIOS", runner):
         archs = output("lipo", "-archs", exe).split()
         if "arm64" not in archs:
@@ -36,9 +36,9 @@ def check():
                     section = Path(folder)/arch
                     subprocess.run(["lipo", exe, "-thin", arch, "-output", section], check=True)
                 data = section.read_bytes()
-                if payload not in data or b"LiveAnalyzer" not in data or b"CouchDrums.UDP.v2" not in data:
-                    raise ValueError(f"Missing coefficients, analyzer or sensor v2 in {exe} ({arch})")
-                print(exe.name, arch, "· complete forecast payload, LiveAnalyzer and sensor v2 present")
+                if not all(symbol in data for symbol in symbols):
+                    raise ValueError(f"Missing scene calibration, analyzer or sensor v2 in {exe} ({arch})")
+                print(exe.name, arch, "· SceneMotion, SurfaceGuide, LiveAnalyzer and sensor v2 present")
 
 
 if __name__ == "__main__":

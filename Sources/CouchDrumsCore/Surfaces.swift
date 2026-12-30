@@ -4,6 +4,9 @@ import Foundation
 /// describe the local mic and surface together. No waveform is persisted.
 public struct SurfaceSignature: Codable, Equatable, Sendable {
     let values: [Float]
+    // Optional so profiles learned before spectral matching still decode.
+    private let bands: [Float]?
+    private static let edges = [0, 1, 2, 3, 4, 6, 8, 11, 15, 20, 26, 34, 46, 64, 84]
     static let lags = [1, 2, 3, 5, 8, 12, 18, 24, 32, 48, 64, 80]
     static let count = lags.count + 1
     public init?(samples: [Float], rate: Double) {
@@ -21,35 +24,76 @@ public struct SurfaceSignature: Codable, Equatable, Sendable {
         }
         a.append(x.suffix(n / 2).reduce(Float(0)) { $0 + $1 * $1 } / power)
         values = a
+        // Sum Goertzel powers in widening frequency bands. A 5 ms attack
+        // gives 200 Hz bins. Subtracting mean log energy cancels input gain.
+        // This runs on the control queue only, never in the audio callback.
+        var spectrum = [Float]()
+        if n >= 2 * Self.edges.last! {
+            for (lo, hi) in zip(Self.edges, Self.edges.dropFirst()) {
+                var energy = 0.0
+                for k in lo..<hi {
+                    let c = 2 * cos(2 * Double.pi * Double(k) / Double(n))
+                    var a = 0.0
+                    var b = 0.0
+                    for sample in x {
+                        let next = Double(sample) + c * a - b
+                        b = a
+                        a = next
+                    }
+                    energy += max(0, a * a + b * b - c * a * b)
+                }
+                spectrum.append(Float(0.5 * log(max(energy, Double(power) * 1e-8))))
+            }
+        }
+        let mean = spectrum.reduce(0, +) / Float(max(1, spectrum.count))
+        bands = spectrum.isEmpty ? nil : spectrum.map { $0 - mean }
     }
-    private init(_ mean: [Float]) { values = mean }
-    var valid: Bool { values.count == Self.count && values.allSatisfy { (-1...1).contains($0) } }
+    private init(_ mean: [Float], bands: [Float]?) {
+        values = mean
+        self.bands = bands
+    }
+    var valid: Bool {
+        guard values.count == Self.count, values.allSatisfy({ (-1...1).contains($0) }) else { return false }
+        guard let bands else { return true }
+        return bands.count == Self.edges.count - 1 && bands.allSatisfy { abs($0) < 20 }
+    }
     public static func learn(_ strikes: [Self]) -> Self? {
         guard strikes.count == 6, strikes.allSatisfy(\.valid) else { return nil }
-        return Self((0..<count).map { i in strikes.reduce(Float(0)) { $0 + $1.values[i] } / 6 })
+        func centroid(_ samples: [[Float]]) -> [Float]? {
+            guard samples.count == 6 else { return nil }
+            return samples[0].indices.map { i in samples.reduce(Float(0)) { $0 + $1[i] } / 6 }
+        }
+        return Self(centroid(strikes.map(\.values))!, bands: centroid(strikes.compactMap(\.bands)))
     }
     /// Abstain on ambiguous pairs, unseen materials or incomplete training.
     public func classify(_ zones: [Zone]) -> Int? {
         guard valid else { return nil }
-        var best: Float = .infinity
-        var second: Float = .infinity
-        var selected: Int?
-        for (i, z) in zones.enumerated() where !z.cameraOnly {
-            guard let profile = z.acoustic, profile.valid else { continue }
-            var distance: Float = 0
-            for j in values.indices {
-                let d = values[j] - profile.values[j]
-                distance += d * d
+        let trained = zones.indices.filter { !zones[$0].cameraOnly && zones[$0].acoustic?.valid == true }
+        guard trained.count >= 2 else { return nil }
+        func nearest(_ features: [Float], limit: Float, key: (Self) -> [Float]?) -> Int? {
+            var best = Float.infinity
+            var second = Float.infinity
+            var selected: Int?
+            for i in trained {
+                guard let profile = key(zones[i].acoustic!) else { return nil }
+                var distance: Float = 0
+                for j in features.indices {
+                    let d = features[j] - profile[j]
+                    distance += d * d
+                }
+                if distance < best {
+                    second = best
+                    best = distance
+                    selected = i
+                } else if distance < second {
+                    second = distance
+                }
             }
-            if distance < best {
-                second = best
-                best = distance
-                selected = i
-            } else if distance < second {
-                second = distance
-            }
+            return best < limit && best < second * 0.67 ? selected : nil
         }
-        return second.isFinite && best < 0.45 && best < second * 0.67 ? selected : nil
+        if let timbre = nearest(values, limit: 0.45, key: { $0.values }) { return timbre }
+        guard let bands else { return nil }
+        return nearest(bands, limit: Float(bands.count) * 0.7, key: { $0.bands })
     }
 }
 
@@ -98,6 +142,10 @@ public enum ModalImpacts {
 extension Setup {
     /// Used by the opt-in live path and the separate real-microphone benchmark.
     /// An uncertain impact leaves the camera decision, including silence, intact.
+    public func surfaceRoutes(focus: Focus, signature: SurfaceSignature?) -> [Int] {
+        if focus.directContact { return focus.zones }
+        return surfaceRoutes(visual: focus.zones, signature: signature)
+    }
     public func surfaceRoutes(visual: [Int], signature: SurfaceSignature?) -> [Int] {
         guard useSurfaceAudio == true, visual.count <= 1, let picked = signature?.classify(zones)
         else { return visual }

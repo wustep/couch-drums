@@ -32,7 +32,7 @@ final class ProductionTests: XCTestCase {
 
     func testOldSetupsAndResetPreserveUserContent() throws {
         var setup = try Setup.read(Setup.desk.json())
-        XCTAssertEqual(setup.guardSeconds, 0.032)
+        XCTAssertEqual(setup.guardSeconds, 0.055)
         XCTAssertTrue(setup.bleedRejection)
         setup.guardSeconds = 0.128
         setup.bleedRejection = false

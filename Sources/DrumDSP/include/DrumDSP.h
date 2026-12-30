@@ -7,7 +7,7 @@
 #pragma clang assume_nonnull begin
 
 typedef struct {
-    float envelope, treble, previous, priorLevel, priorTreble, olderLevel, olderTreble;
+    float envelope, treble, previous, priorLevel, priorTreble, olderLevel, olderTreble, tailPeak;
     double until, lastEnd, refractory;
 } CDDetector;
 typedef struct { double time; float peak; } CDOnset;

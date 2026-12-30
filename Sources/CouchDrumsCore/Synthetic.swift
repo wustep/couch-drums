@@ -3,7 +3,7 @@ import Foundation
 
 /// Deterministic evaluation material. No recorded kit or fixture samples.
 public enum Synthetic {
-    public static func scene(_ variant: Int, challenge: Bool = false) throws -> Replay {
+    public static func scene(_ variant: Int, challenge: Bool = false, guide: Bool = false) throws -> Replay {
         let w = 320
         let h = 180
         let fps = 60.0
@@ -21,7 +21,15 @@ public enum Synthetic {
         meta.source = (challenge ? "chords-" : "synthetic-") + String(variant)
         var t = 0.45
         var contacts = [(time: Double, zone: Int, velocity: Int)]()
-        if challenge {
+        if guide {
+            // Separate prompted performance. Never reuse an evaluated tap.
+            for i in setup.zones.indices {
+                for tap in 0..<6 {
+                    contacts.append((t, i, 52 + 11*tap))
+                    t += 0.36
+                }
+            }
+        } else if challenge {
             // A separate test for changes of tempo and non-repeating sticking.
             // Keep the original regression scenes and their waveforms intact.
             var rhythm = UInt32(39 + variant)
@@ -47,7 +55,7 @@ public enum Synthetic {
         let duration = t + 0.35
         var mic = [Float](repeating: 0, count: Int(duration * rate))
         var speaker = mic
-        var seed = UInt32(253 + variant)
+        var seed = UInt32((guide ? 7381 : 253) + variant)
         func noise() -> Float {
             seed = seed &* 1_664_525 &+ 1_013_904_223
             return Float(seed) / Float(UInt32.max) * 2 - 1
@@ -102,7 +110,7 @@ public enum Synthetic {
                 }
                 for (j, strike) in contacts.enumerated() {
                     let dt = now - strike.time
-                    let half = j < (challenge ? 32 : 24) ? 0.10 : 0.037
+                    let half = guide ? 0.085 : (j < (challenge ? 32 : 24) ? 0.10 : 0.037)
                     guard abs(dt) < half else { continue }
                     let target = setup.zones[strike.zone].center
                     let x = target.x + sin(Double(j) * 9) * 0.035

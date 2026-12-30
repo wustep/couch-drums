@@ -6,10 +6,11 @@ let usage = """
     couch-drums-eval fixture MOVIE [LABELS] [--compare] [--matrix] [--pose] [--quantum N] [--delay MS] [--lookahead MS] [--camera]
     couch-drums-eval synthetic [--challenge] [--save DIRECTORY] [--compare] [--matrix] [--camera]
     couch-drums-eval session DIRECTORY [--compare] [--matrix] [--delay MS] [--lookahead MS] [--camera]
-    --model automatic|forecast|round5|round4|limbs|regional|flow|temporal|conservative|boosted, --no-prediction, --sweep (CSV, all models and lags)
+    --model automatic|round6|forecast|round5|round4|limbs|regional|flow|temporal|conservative|boosted, --no-prediction, --sweep (CSV, all models and lags)
     fixture also accepts --split full|dev|validation|all
     fixture MOVIE --sweep --split validation --blocks (paired 2 s block counts)
-    --sweep --r6   # Round 5 control, short history alone and the shipped automatic model
+    --sweep --r7   # shipped automatic model, one causal row per delay
+    --sweep --r6   # historical visual controls
     --sweep --r5 [--profiles FILE]   # R4, limb detector, automatic and optionally six-shot calibration
     couch-drums-eval fixture MOVIE --audit OUT.csv
     couch-drums-eval landmarks MOVIE
@@ -20,6 +21,7 @@ let usage = """
     couch-drums-eval tapping WEBM LABELS.json
     couch-drums-eval guided-check NEW_DIRECTORY
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
+    couch-drums-eval scenes dev|sealed|synthetic [DIRECTORY]
     couch-drums-eval greatest-hits DIRECTORY   # original Greatest Hits mic WAV and footage
     couch-drums-eval surfaces   # separate synthetic impact experiment
     couch-drums-eval sensor-check   # local Bonjour pairing and 32 quiet test hits
@@ -79,7 +81,7 @@ func report(_ name: String, _ trial: Trial, _ reference: [Hit], audioOnly: Bool 
         let chords = score.chords()
         print(
             String(format: "Macro %.3f · min %.3f", score.macro, score.minimum), "· chords", chords.complete, "/",
-            chords.total, "· blocked by", score.gateFailures)
+            chords.total, "· legacy thresholds", score.gateFailures)
         let names = Instrument.allCases.map(\.rawValue)
         print(
             (names + Set(score.perZone.keys).subtracting(names).sorted()).map { $0 + " " + score.detail($0) }
@@ -202,6 +204,8 @@ do {
         print(header)
     }
     switch args.first {
+    case "scenes" where (2...3).contains(args.count):
+        try sceneSweep(args[1], root: args.count == 3 ? args[2] : "build/eval-media/vis-data")
     case "greatest-hits" where args.count == 2: try greatestHits(URL(fileURLWithPath: args[1]))
     case "surfaces": try surfaceCheck()
     case "sensor-check": try sensorCheck()

@@ -78,9 +78,11 @@ public struct VisualProfile: Codable, Equatable, Sendable {
     let template: [Float]
     public init?(examples: [[Float]]) {
         guard !examples.isEmpty, examples.count <= 6 else { return nil }
-        var sum = [Float](repeating: 0, count: Self.width)
+        let width = examples[0].count
+        guard width == Self.width || width == SceneMotion.width else { return nil }
+        var sum = [Float](repeating: 0, count: width)
         for vector in examples {
-            guard vector.count == Self.width else { return nil }
+            guard vector.count == width else { return nil }
             let length = sqrt(dot(vector, vector))
             guard length.isFinite && length > 0.001 else { return nil }
             for i in sum.indices { sum[i] += vector[i] / length }
@@ -89,15 +91,16 @@ public struct VisualProfile: Codable, Equatable, Sendable {
         guard length > 0.001 else { return nil }
         template = sum.map { $0 / length }
     }
-    var valid: Bool { template.count == Self.width && abs(dot(template, template) - 1) < 0.001 }
+    public var isScene: Bool { template.count == SceneMotion.width }
+    var valid: Bool { (isScene || template.count == Self.width) && abs(dot(template, template) - 1) < 0.001 }
     func similarity(_ vector: [Float]) -> Float {
-        guard vector.count == Self.width, template.count == Self.width else { return 0 }
+        guard vector.count == template.count, isScene || template.count == Self.width else { return 0 }
         return dot(template, vector) / max(0.00001, sqrt(dot(vector, vector)))
     }
 }
 
 @inline(__always) private func dot(_ x: [Float], _ y: [Float], start: Int = 0, count: Int? = nil) -> Float {
-    // Aligned block length (1600). Use independent accumulators so the
+    // All feature lengths are multiples of eight. Use SIMD so the
     // reduction can be vectorized without reassociation across time slices.
     var result = SIMD8<Float>.zero
     x.withUnsafeBytes { a in
@@ -251,16 +254,26 @@ struct LimbTracker {
 /// often clearer than its motion inside any pad. Track it even above a pad.
 struct SparseApproach {
     private var last: [Point] = []
+    private var crowdedUntil = -Double.infinity
+    private var visibleAt = -Double.infinity
+    private var startedAt = -Double.infinity
+    private(set) var fresh = false
+    private(set) var isolated = false
     mutating func project(_ frame: GrayFrame, resting: [UInt8], dt: Double, lag: Double, zones: [Zone]) -> [Int]?
     {
         let w = frame.width
         let h = frame.height
+        // Reject a whole run of frames after a broad foreground change.
+        // An isolated frame during a busy gesture is weak tip evidence.
+        isolated = frame.time > crowdedUntil
         var columns = [Int](repeating: -1, count: w)
         var count = 0
         for i in resting.indices where abs(Int(frame.pixels[i]) - Int(resting[i])) > 24 {
             columns[i % w] = i / w
             count += 1
             if count > resting.count / 18 {
+                crowdedUntil = frame.time + 0.4
+                isolated = false
                 last = []
                 return nil
             }
@@ -284,6 +297,15 @@ struct SparseApproach {
             let xs = (start...end).filter { columns[$0] >= bottom - 2 }
             tips.append(Point(Double(xs.reduce(0, +)) / Double(xs.count * w), Double(bottom) / Double(h)))
         }
+        if tips.count > 4 {
+            crowdedUntil = frame.time + 0.4
+            isolated = false
+        }
+        if !tips.isEmpty {
+            if frame.time - visibleAt > 0.08 { startedAt = frame.time }
+            visibleAt = frame.time
+        }
+        fresh = frame.time - startedAt < 0.12
         defer { last = tips }
         guard (1...2).contains(tips.count), dt < 0.05 else { return nil }
         var result = [Int]()
@@ -297,7 +319,10 @@ struct SparseApproach {
             for (i, zone) in zones.enumerated() where !zone.cameraOnly {
                 let center = zone.center
                 let d = hypot(center.x - tip.x, center.y - y)
-                if d < distance {
+                if d < distance
+                    || (d == distance
+                        && target.map { (center.x, center.y) < (zones[$0].center.x, zones[$0].center.y) } == true)
+                {
                     distance = d
                     target = i
                 }

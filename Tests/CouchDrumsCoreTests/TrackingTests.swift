@@ -138,7 +138,7 @@ final class TrackingTests: XCTestCase {
         let setup = Setup.couch
         XCTAssertEqual(setup.lookAhead, 0)
         XCTAssertFalse(setup.useSurfaceAudio == true)
-        XCTAssertEqual(setup.guardSeconds, 0.032)
+        XCTAssertEqual(setup.guardSeconds, 0.055)
         let generation = live.reset(setup)
         XCTAssertEqual(live.model, pipeline.model)
         let sweep = MotionTracker(setup)

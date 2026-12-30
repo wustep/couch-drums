@@ -83,7 +83,10 @@ struct SettingsSheet: View {
                     imported.id = UUID()
                     // A different microphone and surface need fresh local examples.
                     imported.useSurfaceAudio = nil
-                    for i in imported.zones.indices { imported.zones[i].acoustic = nil }
+                    for i in imported.zones.indices {
+                        imported.zones[i].acoustic = nil
+                        imported.zones[i].visual = nil
+                    }
                     studio.choose(imported)
                 }
             } catch { studio.message = error.localizedDescription }
@@ -691,6 +694,11 @@ struct StudioSettings: View {
             action("Six taps · " + studio.zone.name, "waveform.and.mic") { studio.learnSurface() }
                 .disabled(!studio.canRecord || studio.zone.cameraOnly)
             if studio.zone.acoustic != nil || studio.zone.visual != nil {
+                Text(studio.zone.visual?.isScene == true
+                    ? "Motion learned for this camera view"
+                    : "Repeat six taps in view to learn motion")
+                    .font(.caption).foregroundStyle(dim).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 8)
                 rule
                 action("Forget this surface", "trash") { studio.forgetSurface() }
             }
@@ -704,7 +712,7 @@ struct StudioSettings: View {
             .disabled(studio.setup.learnedSurfaces < 2)
         }.disabled(studio.busy)
         Text(
-            "Choose a zone above, then tap it six times in view. Motion is saved with this setup. Learn two surfaces to enable mic matching for single hits. Adds 5 ms plus processing."
+            "Tap each zone six times, about half a second apart. Repeat after moving the camera. Learn at least two zones for matching. Optional mic matching adds 5 ms plus processing."
         ).font(.caption).foregroundStyle(dim)
     }
     @ViewBuilder private var practice: some View {

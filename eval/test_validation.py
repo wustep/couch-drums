@@ -33,9 +33,9 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(choose(p[None], 1).sum(), 1)
 
 
-class ReleaseTests(unittest.TestCase):
+class Round6ReleaseTests(unittest.TestCase):
     def test_perfect_run_can_pass_and_missing_or_dead_pads_cannot(self):
-        from release import ZONES, verify_metrics
+        from round6_release import ZONES, verify_metrics
         support = [39, 58, 40, 16, 10, 41, 5, 1, 0]
         row = dict(scene='fixture', expected=210, detected=210, matched=210,
                    correct=210, complete=24, chords=24)
@@ -48,7 +48,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(verify_metrics(dict(row, detected=300)))
 
     def test_lead_metrics_are_independent_vetoes(self):
-        from release import ZONES, failures
+        from round6_release import ZONES, failures
         support = [39, 58, 40, 16, 10, 41, 5, 1, 0]
         row = dict(scene='fixture', expected=210, detected=210, matched=210,
                    correct=210, complete=24, chords=24)
@@ -60,7 +60,7 @@ class ReleaseTests(unittest.TestCase):
                                        rightKick='37/58')), [])
 
     def test_default_must_win_complete_comparable_sweeps(self):
-        from release import compare_defaults
+        from round6_release import compare_defaults
         rows = [dict(scene='fixture', split='validation', quantum=64, trigger='Mic + camera',
                      predict='1', expected=210, chords=24, raw_onsets=176, onset_f1=.97,
                      surface_audio=0, lookahead_ms=0, retrigger_ms=32, default_model='automatic',

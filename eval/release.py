@@ -1,112 +1,198 @@
 #!/usr/bin/env python3
-"""Recompute each gate from counts. Reject missing rows or a changed protocol."""
+"""Round 7 cross-scene gate. Recompute performance from raw counts and locked support."""
 import csv
+from collections import Counter, defaultdict
+from itertools import product
+import json
 from pathlib import Path
+from statistics import mean
 import sys
 
+LAGS = (0, 30, 50, 80)
+QUANTA = (64, 32)
+MODES = ("round6", "cold", "vision", "assisted")
+TARGETS = ("vision", "assisted")
+PADS = ("hiHat", "rackTom", "ride", "snare", "rightKick")
+SYNTHETIC = {
+    "synthetic-0": (8, 5, 7, 32, 12), "synthetic-1": (8, 5, 8, 31, 12), "synthetic-2": (8, 5, 8, 32, 11),
+    "chords-0": (10, 9, 14, 9, 22), "chords-1": (6, 15, 10, 12, 21), "chords-2": (6, 10, 14, 11, 23),
+}
 
-ZONES = "leftKick rightKick snare rackTom floorTom hiHat ride crash1 crash2".split()
+
+def support():
+    records = json.loads(Path(__file__).with_name("scenes.json").read_text())
+    if (len(set(s["stem"] for s in records)) != 14 or len(set(s["name"] for s in records)) != 14
+            or Counter(s["split"] for s in records) != {"dev": 7, "sealed": 7}):
+        raise ValueError("Expected 14 distinct scenes partitioned 7 + 7")
+    scenes = {}
+    for record in records:
+        labels = {}
+        used = set()
+        last_prompt, first_test = 0, float("inf")
+        for z in record["zones"]:
+            for phase in ("guide", "play"):
+                n = 0
+                for a, b in z[phase]:
+                    block = set(range(a, b + 1))
+                    if a <= 0 or b < a or used & block:
+                        raise ValueError("Overlapping or invalid block")
+                    used |= block
+                    n += len(block)
+                    if phase == "guide":
+                        last_prompt = max(last_prompt, b)
+                    else:
+                        first_test = min(first_test, a)
+                if (phase == "guide" and not 6 <= n <= 8) or (phase == "play" and not n):
+                    raise ValueError("Invalid guide or absent play support")
+            labels[z["id"]] = n
+        if last_prompt >= first_test or len(labels) != len(record["zones"]) or len(labels) < 2:
+            raise ValueError("Guide must precede play and cover distinct targets")
+        scenes[record["split"], record["name"]] = labels
+    for name, counts in SYNTHETIC.items():
+        scenes["synthetic", name] = dict(zip(PADS, counts))
+    return scenes
+
+
+def breakdown(row):
+    entries = [item.split("=") for item in row["zones"].split("|")]
+    zones = {z: tuple(map(int, pair.split("/"))) for z, pair in entries}
+    if len(entries) != len(zones) or any(not 0 <= k <= n or n == 0 for k, n in zones.values()):
+        raise ValueError("Invalid per-zone counts")
+    return zones
+
+
+def metrics(rows):
+    def total(key):
+        return sum(int(r[key]) for r in rows)
+    correct, detected, expected = map(total, ("correct", "detected", "expected"))
+    recall = [k/n for r in rows for k, n in breakdown(r).values()]
+    return dict(zoned_precision=correct/max(1, detected), zoned_recall=correct/expected, macro=mean(recall),
+                minimum=min(recall), f1=2*total("matched")/(expected+detected),
+                zoned_f1=2*correct/(expected+detected))
+
+
+def verify(row, labels):
+    """Data integrity failures apply to controls and development runs as well."""
+    zones = breakdown(row)
+    if {z: n for z, (_, n) in zones.items()} != labels:
+        raise ValueError("Wrong zone support")
+    expected, detected, matched, correct, chords, complete, groups, triggers, found = (
+        int(row[k]) for k in ("expected", "detected", "matched", "correct", "chords", "complete",
+                              "groups", "triggers", "onsets_matched"))
+    if (sum(labels.values()) != expected or sum(k for k, _ in zones.values()) != correct
+            or not 0 <= correct <= matched <= min(expected, detected)
+            or chords != (16 if row["scene"].startswith("chords-") else 0)
+            or not 0 <= complete <= chords or complete*2 > correct or groups != expected-chords
+            or not 0 <= found <= min(groups, triggers) or detected > 3*triggers):
+        raise ValueError("Inconsistent timing, note or chord counts")
+    mode = row["mode"]
+    if (row["model"] != ("round6" if mode == "round6" else "automatic") or row["lookahead_ms"] != "0"
+            or row["retrigger_ms"] != "55" or row["attack_ms"] != ("5" if mode == "assisted" else "0")):
+        raise ValueError("Model or timing protocol changed")
+    accepted = [int(v) for v in row["accepted"].split("|")] if row["accepted"] else []
+    if (len(accepted) != (len(labels) if mode in TARGETS else 0) or any(not 0 <= v <= 6 for v in accepted)
+            or not 0 <= int(row["visual_profiles"]) <= accepted.count(6)
+            or int(row["audio_profiles"]) != (accepted.count(6) if mode == "assisted" else 0)):
+        raise ValueError("Wrong guide counts or unauthorized audio")
+    for name, value in metrics([row]).items():
+        if not abs(float(row[name])-value) <= 0.00000051:
+            raise ValueError("Inconsistent " + name)
 
 
 def failures(row):
-    counts = [tuple(map(int, row[name].split('/'))) for name in ZONES]
-    expected, detected, matched, correct, chords, complete = (
-        int(row[k]) for k in ('expected', 'detected', 'matched', 'correct', 'chords', 'complete'))
-    if (any(not 0 <= k <= n for k, n in counts) or sum(n for _, n in counts) != expected
-            or sum(k for k, _ in counts) != correct or not 0 <= correct <= matched <= min(expected, detected)
-            or not 0 <= complete <= chords or expected <= 0):
-        return ["inconsistent-counts"]
-    if row['scene'] == 'fixture' and [n for _, n in counts] != [39, 58, 40, 16, 10, 41, 5, 1, 0]:
-        return ["wrong-support"]
-    recalls = [k/n for k, n in counts if n]
-    floors = {
-        'zoned-precision': correct/max(1, detected) >= .90,
-        'zoned-recall': correct/expected >= .90,
-        'macro': sum(recalls)/len(recalls) >= .75,
-        'minimum': min(recalls) >= .4,
-        'chords': not chords or complete/chords >= .5,
-        'note-F1': 2*matched/(expected+detected) >= .90,
-        'zoned-F1': 2*correct/(expected+detected) >= .75,
-    }
-    return [k for k, ok in floors.items() if not ok]
+    m = metrics([row])
+    cutoffs = dict(zoned_precision=.90, zoned_recall=.90, macro=.80, minimum=.50, f1=.90)
+    why = [name for name, floor in cutoffs.items() if m[name] < floor]
+    if int(row["complete"]) < .65*int(row["chords"]):
+        why.append("chords")
+    if int(row["visual_profiles"]) != len(breakdown(row)):
+        why.append("incomplete-guide")
+    return why
 
 
-def verify_metrics(row):
-    return not failures(row)
+def check_controls(rows):
+    counts = {(r["groups"], r["triggers"], r["onsets_matched"]) for r in rows}
+    if len(counts) != 1:
+        raise ValueError("Camera lag or model changed the detector")
+    guides = [r for r in rows if r["mode"] in TARGETS]
+    if len({r["accepted"] for r in guides}) != 1:
+        raise ValueError("Inconsistent prompted samples")
+    for lag in LAGS:
+        if len({r["visual_profiles"] for r in guides if int(r["lag_ms"]) == lag}) != 1:
+            raise ValueError("Vision and assisted profiles differ")
 
 
-def compare_defaults(rows):
-    """Compare one shippable model across delays, never an oracle per lag."""
-    results = {}
-    for model in ('round5', 'forecast', 'automatic'):
-        sweep = sorted((r for r in rows if r['model'] == model), key=lambda r: int(r['lag_ms']))
-        if [int(r['lag_ms']) for r in sweep] != [0, 30, 50, 80]:
-            return "missing or duplicate comparison"
-        if any(r['default_model'] != 'automatic' for r in sweep):
-            return "unexpected default"
-        settings = ('scene', 'split', 'quantum', 'trigger', 'predict', 'expected', 'chords',
-                    'raw_onsets', 'onset_f1', 'surface_audio', 'lookahead_ms', 'retrigger_ms')
-        if any(r[k] != rows[0][k] for r in sweep for k in settings):
-            return "mismatched comparison"
-        results[model] = sum(2*int(r['correct'])/(int(r['expected'])+int(r['detected']))
-                             for r in sweep) / len(sweep)
-    if results['automatic'] < max(results.values()):
-        return "default trails a comparator on mean zoned F1"
-    return None
+def read(path):
+    with path.open() as file:
+        return list(csv.DictReader(file))
+
+
+def check_fixture(root):
+    # Require both secondary sanity tables, never use their scores for release.
+    for q in QUANTA:
+        rows = read(root/("fixture.csv" if q == 64 else "fixture-32.csv"))
+        if sorted(int(r["lag_ms"]) for r in rows) != list(LAGS):
+            raise ValueError("Incomplete couch validation")
+        for r in rows:
+            if (r["scene"] != "fixture" or r["split"] != "validation" or int(r["quantum"]) != q
+                    or r["model"] != "automatic" or r["default_model"] != "automatic" or r["predict"] != "1"
+                    or r["surface_audio"] != "0" or r["trigger"] != "Mic + camera" or float(r["lookahead_ms"])
+                    or int(r["expected"]) != 210 or int(r["chords"]) != 24 or float(r["retrigger_ms"]) != 55):
+                raise ValueError("Invalid couch validation protocol")
 
 
 def gate(root, report=False):
+    scenes = support()
+    index = {}
+    comparisons = defaultdict(list)
+    totals = defaultdict(list)
     errors = []
-    if report:
-        print("Validation · vision only · zero look-ahead")
-        print("frames  lag_ms   zoned_precision  zoned_recall  correct  emitted  reference  chords")
-    for file, scenes in [('fixture', ['fixture']), ('fixture-32', ['fixture']),
-                         ('regular', [f'synthetic-{i}' for i in range(3)]),
-                         ('challenge', [f'chords-{i}' for i in range(3)])]:
-        with (root/f'{file}.csv').open() as f:
-            rows = list(csv.DictReader(f))
-        for scene in scenes:
-            real = scene == 'fixture'
-            if real:
-                issue = compare_defaults(rows)
-                if issue:
-                    errors.append(f"{file} {issue}")
-            runs = [r for r in rows if r['scene'] == scene and r['model'] == 'automatic'
-                    and r['split'] == ('validation' if real else 'full')]
-            if sorted(int(r['lag_ms']) for r in runs) != [0, 30, 50, 80]:
-                errors.append(f"{file}/{scene} missing or duplicate lags")
-            if len(set((r['raw_onsets'], r['onset_f1']) for r in runs)) != 1:
-                errors.append(f"{file}/{scene} inconsistent microphone path")
-            for r in runs:
-                name = f"{file if real else scene} {r['lag_ms']} ms"
-                if real and report:
-                    print(f"{r['quantum']:>6}  {r['lag_ms']:>6}   {float(r['zoned_precision']):>15.2%}  "
-                          f"{float(r['zoned_recall']):>12.2%}  {r['correct']:>7}  {r['detected']:>7}  "
-                          f"{r['expected']:>9}  {r['complete']:>2}/{r['chords']}")
-                why = failures(r)
-                if (int(r['pairs']) + int(r['triples']) != int(r['complete'])
-                        or min(int(r['pairs']), int(r['triples'])) < 0):
-                    errors.append(name+" inconsistent chords")
+    evaluated = 0
+    for split in ("dev", "sealed", "synthetic"):
+        for row in read(root/(split+".csv")):
+            name, mode = row["scene"], row["mode"]
+            q, ms = int(row["quantum"]), int(row["lag_ms"])
+            key = (split, name, q, ms, mode)
+            if (row["split"] != split or (split, name) not in scenes or mode not in MODES
+                    or q not in QUANTA or ms not in LAGS or key in index):
+                raise ValueError(f"Unexpected or duplicate row {key}")
+            verify(row, scenes[split, name])
+            index[key] = row
+            comparisons[split, name, q].append(row)
+            group = name.split("-")[0] if split == "synthetic" else split
+            totals[group, mode, q, ms].append(row)
+            if split != "dev" and mode in TARGETS:
+                evaluated += 1
+                why = failures(row)
                 if why:
-                    errors.append(name+' '+'|'.join(why))
-                if set(r['gate_failures'].split('|')) - {''} != set(why):
-                    errors.append(name+" inconsistent Swift verdict")
-                correct = int(r['correct'])
-                for key, denom in [('zoned_precision', 'detected'), ('zoned_recall', 'expected')]:
-                    if not abs(float(r[key]) - correct/max(1, int(r[denom]))) <= .00000051:
-                        errors.append(name+" inconsistent "+key)
-                if (r['trigger'] != 'Mic + camera' or r['predict'] != '1'
-                        or r['quantum'] != ('32' if file == 'fixture-32' else '64')
-                        or r['default_model'] != r['model'] or float(r['lookahead_ms']) != 0
-                        or r['surface_audio'] != '0' or float(r['retrigger_ms']) != 32
-                        or int(r['expected']) != (210 if real else 64)
-                        or int(r['chords']) != (24 if real else 16 if file == 'challenge' else 0)):
-                    errors.append(name+" wrong protocol")
+                    errors.append(f"{name} {q}f {ms}ms {mode}  " + " | ".join(why))
+    expected = {(s, n, q, ms, m) for (s, n), q, ms, m in product(scenes, QUANTA, LAGS, MODES)}
+    if set(index) != expected:
+        raise ValueError(f"Missing {len(expected-set(index))} rows")
+    for rows in comparisons.values():
+        check_controls(rows)
+    check_fixture(root)
+    if report:
+        print("Zero camera look-ahead  ·  5 ms microphone capture in assisted mode only")
+        print("split      mode      frames  lag   zoned P  zoned R   macro    min    correct/emitted/reference  chords")
+        for key in product(("sealed", "synthetic", "chords", "dev"), (*TARGETS, "cold", "round6"), QUANTA, LAGS):
+            split, mode, q, ms = key
+            rows = totals[key]
+            m = metrics(rows)
+            c, d, e, k, n = (sum(int(r[x]) for r in rows)
+                             for x in ("correct", "detected", "expected", "complete", "chords"))
+            print(f"{split:<10} {mode:<9}  {q:>4}  {ms:>3}  {m['zoned_precision']:>7.2%}  {m['zoned_recall']:>7.2%}"
+                  f"  {m['macro']:>6.2%} {m['minimum']:>6.2%}      {c:>3} / {d:>3} / {e:>3}            {k}/{n}")
+        print(f"\n{len(errors)} of {evaluated} gated scene rows failed. Dev, controls and couch scores are diagnostic.")
     return errors
 
 
-if __name__ == '__main__':
-    problems = gate(Path(sys.argv[1] if len(sys.argv)>1 else "eval/r6"), report=True)
-    print(*problems, sep='\n')
+if __name__ == "__main__":
+    try:
+        problems = gate(Path(sys.argv[1] if len(sys.argv) > 1 else "eval/r7"), report=True)
+    except (ValueError, OSError, KeyError, TypeError, ZeroDivisionError) as exc:
+        problems = [f"Invalid evidence: {exc}"]
+    for problem in problems:
+        print(problem)
     print("RELEASE BLOCKED" if problems else "PASS")
     sys.exit(bool(problems))

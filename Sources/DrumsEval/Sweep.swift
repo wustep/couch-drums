@@ -9,6 +9,7 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
     let labels = data.session.labels
     var pipeline = pipeline
     pipeline.useArrivalTimes = false
+    let r7 = args.contains("--r7")
     let r6 = args.contains("--r6")
     let r5 = args.contains("--r5")
     let profiles = try option("--profiles").map {
@@ -16,11 +17,13 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
     }
     if profiles != nil && (split == nil || profiles?.count != 4) { throw BenchError.invalid }
     let models: [VisionModel] =
-        r6
-        ? [.round5, .forecast, .selected]
-        : r5
-            ? [.round4, .limbs, .automatic] + (profiles == nil ? [] : [.guided])
-            : VisionModel.allCases.filter { $0 != .guided }
+        r7
+        ? [.selected]
+        : r6
+            ? [.round5, .forecast, .round6]
+            : r5
+                ? [.round4, .limbs, .automatic] + (profiles == nil ? [] : [.guided])
+                : VisionModel.allCases.filter { $0 != .guided }
     var raw: [Double]?
     for model in models {
         pipeline.model = model
@@ -35,7 +38,7 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
                 }
             }
             pipeline.delay = Double(ms) / 1000
-            for prediction in ((r5 || r6) ? [true] : [false, true]) {
+            for prediction in ((r5 || r6 || r7) ? [true] : [false, true]) {
                 if args.contains("--blocks") && (!prediction || ms == 0) { continue }
                 pipeline.predict = prediction
                 let trial = try pipeline.run(take)

@@ -305,8 +305,11 @@ public final class MotionTracker {
     private var history = VisualHistory()
     private var limbs = LimbTracker()
     private var sparse = SparseApproach()
+    private var motionMap = SceneMotion()
     public func visualExample(zone: Int) -> [Float]? {
-        limbs.vectors.indices.contains(zone) ? limbs.vectors[zone] : nil
+        guard zones.indices.contains(zone) else { return nil }
+        if model == .automatic { return motionMap.vector.isEmpty ? nil : motionMap.vector }
+        return limbs.vectors.indices.contains(zone) ? limbs.vectors[zone] : nil
     }
     private var repetition = Repetition()
     public init(_ setup: Setup) {
@@ -330,6 +333,7 @@ public final class MotionTracker {
             history = VisualHistory()
             limbs = LimbTracker()
             sparse = SparseApproach()
+            motionMap = SceneMotion()
             repetition = Repetition()
             descriptors = []
             background = frame.pixels
@@ -396,7 +400,7 @@ public final class MotionTracker {
                 descriptors.append(descriptor)
             }
             var score = strength * (1 + 0.2 * direction)
-            if zone.instrument.isKick {
+            if model != .automatic && zone.instrument.isKick {
                 // A foot lifts before it descends. With a stale camera, the
                 // visible lift is stronger evidence than the opposite pedal's rebound.
                 let landing = strength * (1 + 0.88 * direction)
@@ -420,17 +424,25 @@ public final class MotionTracker {
             candidates.append((i, value, direction, motion.bottom))
             tracks[i] = track
         }
+        // Geometry breaks ties consistently after assignment or display order changes.
+        if model == .automatic {
+            func before(_ a: Int, _ b: Int) -> Bool {
+                let p = zones[a].center
+                let q = zones[b].center
+                return p.x == q.x ? p.y < q.y : p.x < q.x
+            }
+            strokes.sort { before($0.zone, $1.zone) }
+            candidates.sort { before($0.index, $1.index) }
+            evidence.sort { before($0.zone, $1.zone) }
+        }
         let tips = Stroke.contacts(strokes)
         let confidence = temporal ? history.classify(descriptors, time: frame.time, lead: horizon) : []
         let boosted = model == .boosted ? forest.classify(descriptors, at: frame.time, lag: horizon) : []
-        let strikes = cameraStrikes(
-            candidates, tips: tips, frame: frame, dt: dt,
-            probabilities: model == .temporal ? confidence.map(\.strike) : [])
         let direct = tips.filter { !zones[$0].cameraOnly }
         let winner = evidence.max { $0.score < $1.score }
         var focus = tips.isEmpty ? (winner.map { [$0.zone] } ?? []) : direct
+        let repeated = repetition.project(direct, at: frame.time, lag: horizon)
         if model != .regional {
-            let repeated = repetition.project(direct, at: frame.time, lag: horizon)
             if let repeated, direct.count <= 1 {
                 focus = [repeated]
             } else if tips.isEmpty, let winner {
@@ -466,9 +478,34 @@ public final class MotionTracker {
                 }
             }
         }
-        if [.automatic, .forecast, .round5, .limbs, .guided].contains(model) {
+        var directContact = false
+        if model == .automatic {
+            motionMap.advance(frame, previous: prev, exposure: exposure)
+            let approach = sparse.project(frame, resting: background, dt: dt, lag: horizon, zones: zones)
+            if !tips.isEmpty && direct.isEmpty {
+                focus = []
+            } else if sparse.isolated {
+                // A visible descending tip takes precedence over a rhythmic guess.
+                if let approach, horizon >= 0.02,
+                    approach.count > 1 || direct.isEmpty
+                        || (direct.count == 1 && (sparse.fresh || repeated == nil))
+                {
+                    focus = approach
+                }
+                directContact =
+                    (horizon < 0.025 && !direct.isEmpty && focus == direct)
+                    || (sparse.fresh && focus == approach)
+                    || (repeated != nil && focus.first == repeated)
+            } else if direct.count < 2 {
+                // A single-template match cannot disprove two distinct tips.
+                focus = motionMap.match(zones, fallback: focus)
+            }
+        }
+        if [.round6, .forecast, .round5, .limbs, .guided].contains(model) {
             limbs.advance(frame, previous: prev, zones: zones)
-            if model == .limbs || model == .guided || !limbs.isolated || zones.contains(where: { $0.visual != nil }) {
+            if model == .limbs || model == .guided || !limbs.isolated
+                || zones.contains(where: { $0.visual != nil })
+            {
                 if model == .limbs || model == .round5 {
                     focus = limbs.classify(zones, lead: horizon)
                 } else {
@@ -481,7 +518,10 @@ public final class MotionTracker {
                 focus = path
             }
         }
-        let scene = Focus(focus)
+        let strikes = cameraStrikes(
+            candidates, tips: tips, frame: frame, dt: dt,
+            probabilities: model == .temporal ? confidence.map(\.strike) : [])
+        let scene = Focus(focus, directContact: directContact)
         return MotionResult(
             focus: focus, scene: scene, strikes: strikes, energy: energy,
             contact: focus.first.flatMap { tracks[$0].trajectory.predicted(after: lag) })
@@ -502,15 +542,20 @@ public final class MotionTracker {
             let strength = value / (1 + track.floor * 0.48)
             if value < max(0.85, track.floor * 0.85) { track.armed = true }
             let rising = value > max(1.45, track.floor * 1.6) && value > track.energy * 1.09
-            let foot = zone.instrument.isKick
+            let foot = model == .automatic ? (rising && track.armed && direction > 0.4) : zone.instrument.isKick
             let ready = frame.time - track.lastStrike > 0.056
             var trigger = false
             if !tips.isEmpty {
                 let start = (masks[i].indices.first ?? 0) / w
                 let end = (masks[i].indices.last ?? 0) / w
                 let depth = Double(edge - start) / Double(max(1, end - start))
+                let contactDepth = model == .automatic ? 0.47 : 0.415
                 trigger =
-                    tips.contains(i) && value > 0.6 && edge > track.front && depth > 0.415 && direction > -0.18
+                    tips.contains(i) && value > 0.6 && edge > track.front && depth > contactDepth
+                    && direction > -0.18
+            } else if model == .automatic && sparse.isolated {
+                // Broad, abrupt taps can cover a pad without a distinct tip.
+                trigger = track.energy == 0 && value > 7 && track.armed
             } else if foot {
                 trigger = rising && track.armed && direction > 0.4
             } else {
@@ -547,7 +592,7 @@ public final class MotionTracker {
             track.front = edge
             if trigger && ready && (!mixedTriggers || zone.cameraOnly) {
                 let velocity = max(1, zone.calibration.velocity(Float(max(value, track.energy) / 16)))
-                if foot {
+                if foot || (model == .automatic && tips.contains(i)) {
                     strikes.append((i, velocity))
                 } else if max(strength, track.energy) > (hand?.strength ?? 0), frame.time - lastHand > 0.055 {
                     hand = (i, max(strength, track.energy), velocity)

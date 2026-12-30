@@ -1,6 +1,6 @@
 extension VisionModel {
-    /// Use the same causal detector in live capture and replay. The forecast
-    /// uses past visual matches when available, and geometry for isolated tips.
+    /// Use the same causal detector in live capture and replay. Only setup
+    /// geometry and locally observed gestures inform the default camera path.
     public static let selected: VisionModel = .automatic
 
     func resolved(horizon: Double) -> VisionModel {

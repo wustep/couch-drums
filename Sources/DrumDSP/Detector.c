@@ -23,6 +23,7 @@ CDOnset cd_detect(CDDetector *d, const float *x, int n, double time, double rate
     if (d->lastEnd && time - d->lastEnd > 0.001) {
         float gap = expf(-(time-d->lastEnd)/0.022);
         d->envelope *= gap;
+        d->tailPeak *= expf(-(time-d->lastEnd)/0.100);
         d->treble *= expf(-(time-d->lastEnd)/0.008);
         d->olderLevel = d->priorLevel = d->envelope;
         d->olderTreble = d->priorTreble = d->treble;
@@ -59,10 +60,24 @@ CDOnset cd_detect(CDDetector *d, const float *x, int n, double time, double rate
     // The attack edge dies away faster than the resonant body. Recover a
     // quieter follow-up without reducing the slow level floor.
     d->treble = fmaxf(d->treble*expf(-n/(rate*0.008)),high);
+    // A short edge relative to the noise floor and a new rise above the
+    // decaying body distinguish another impact from handling noise or ring.
+    // All measurements end in this block. No post-trigger wait.
+    float tail = d->tailPeak;
+    d->tailPeak = fmaxf(peak, tail*expf(-n/(rate*0.100)));
     if (!attack || offset < 0 || time < d->until) return none;
+    // A calibrated monitor raises the raw floors just before the next
+    // stroke. In that case compare its edge to the actual monitor bound.
+    bool clearsMonitor = edge >= 1.5f*threshold + 1.15f*slopeReference;
+    if (edge < threshold * (24000 / rate)) return none;
+    if (!(reference > threshold * 0.25f && clearsMonitor)) {
+        // A quiet, sharp follow-up can still clear a resonating low note.
+        bool sharp = edge >= fmaxf(0.25f * tail, 2.0f * threshold);
+        if ((!sharp && peak < 0.70f * tail) || (high < 7 * fast && rms < 7 * slow)) return none;
+    }
     // A sharp physical transient can be quieter than a bass-heavy echo.
     // Require independent evidence above the calibrated speaker slope.
-    if (peak < threshold + reference && edge < 1.5f*threshold + 1.15f*slopeReference) return none;
-    d->until = time + (d->refractory > 0 ? d->refractory : 0.032);
+    if (peak < threshold + reference && !clearsMonitor) return none;
+    d->until = time + (d->refractory > 0 ? d->refractory : 0.055);
     return (CDOnset){time + offset/rate, peak};
 }

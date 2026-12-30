@@ -110,7 +110,7 @@ CDKit *cd_create(void) {
     mach_timebase_info(&info);
     s->scale = 1e-9 * info.numer / info.denom;
     s->probeIndex = 480;
-    s->master=1; s->refractory=.032; s->countCommand=-1; s->clickIndex=480;
+    s->master=1; s->refractory=.055; s->countCommand=-1; s->clickIndex=480;
     s->focus.chord=(CDChord){{.zone=-1},{.zone=-1},{.zone=-1}};
     s->inputRate=s->outputRate=48000;
     cd_settings(s,.018,.004,.18,0,true);

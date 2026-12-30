@@ -4,12 +4,19 @@ import Foundation
 /// There is no audio-dependent disambiguation, even when the frame is late.
 public struct Focus: Equatable {
     public let zones: [Int]
-    init(_ visual: [Int]) { zones = Array(visual.prefix(3)) }
-    public func filter(_ include: (Int) -> Bool) -> Focus { Focus(zones.filter(include)) }
+    /// A compact foreground contact is stronger than a conflicting timbre.
+    let directContact: Bool
+    init(_ visual: [Int], directContact: Bool = false) {
+        zones = Array(visual.prefix(3))
+        self.directContact = directContact
+    }
+    public func filter(_ include: (Int) -> Bool) -> Focus {
+        Focus(zones.filter(include), directContact: directContact)
+    }
 }
 
 public enum VisionModel: String, CaseIterable, Sendable {
-    case automatic, forecast, round5, round4, limbs, guided
+    case automatic, round6, forecast, round5, round4, limbs, guided
     /// The Round 2 camera's pre-audio proposal.
     case regional
     /// Regional flow with a causal visual repetition predictor.
