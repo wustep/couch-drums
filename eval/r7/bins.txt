@@ -1,0 +1,6 @@
+r6 159 crossings, 82 matches, 0 misses
+  matched 82 median 5 ms peak 0.95102 median edge 0.46219 edge < .01 5
+  extra 77 median 5 ms peak 0.02774 median edge 0.00241 edge < .01 52
+r7 85 crossings, 79 matches, 3 misses
+  matched 79 median 5 ms peak 0.99994 median edge 0.51126 edge < .01 0
+  extra 6 median 5 ms peak 0.12289 median edge 0.04799 edge < .01 0

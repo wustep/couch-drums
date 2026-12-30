@@ -1,0 +1,309 @@
+Zero camera look-ahead  ·  5 ms microphone capture in assisted mode only
+split      mode      frames  lag   zoned P  zoned R   macro    min    correct/emitted/reference  chords
+sealed     vision       64    0   71.26%   78.81%  82.41% 44.44%      186 / 261 / 236            0/0
+sealed     vision       64   30   68.58%   75.85%  78.91% 44.44%      179 / 261 / 236            0/0
+sealed     vision       64   50   66.67%   73.73%  76.94% 44.44%      174 / 261 / 236            0/0
+sealed     vision       64   80   61.69%   68.22%  70.23% 14.29%      161 / 261 / 236            0/0
+sealed     vision       32    0   70.82%   77.12%  80.77% 44.44%      182 / 257 / 236            0/0
+sealed     vision       32   30   69.65%   75.85%  79.23% 44.44%      179 / 257 / 236            0/0
+sealed     vision       32   50   67.70%   73.73%  76.99% 44.44%      174 / 257 / 236            0/0
+sealed     vision       32   80   61.09%   66.53%  68.61% 14.29%      157 / 257 / 236            0/0
+sealed     assisted     64    0   69.73%   77.12%  78.11% 25.00%      182 / 261 / 236            0/0
+sealed     assisted     64   30   70.11%   77.54%  79.11% 50.00%      183 / 261 / 236            0/0
+sealed     assisted     64   50   68.97%   76.27%  77.84% 50.00%      180 / 261 / 236            0/0
+sealed     assisted     64   80   67.82%   75.00%  77.51% 43.24%      177 / 261 / 236            0/0
+sealed     assisted     32    0   70.43%   76.69%  77.90% 25.00%      181 / 257 / 236            0/0
+sealed     assisted     32   30   70.82%   77.12%  78.90% 50.00%      182 / 257 / 236            0/0
+sealed     assisted     32   50   70.43%   76.69%  78.51% 50.00%      181 / 257 / 236            0/0
+sealed     assisted     32   80   68.87%   75.00%  77.52% 43.24%      177 / 257 / 236            0/0
+sealed     cold         64    0   59.00%   65.25%  69.51%  0.00%      154 / 261 / 236            0/0
+sealed     cold         64   30   47.89%   52.97%  57.26%  0.00%      125 / 261 / 236            0/0
+sealed     cold         64   50   43.30%   47.88%  52.72%  0.00%      113 / 261 / 236            0/0
+sealed     cold         64   80   44.06%   48.73%  54.08%  0.00%      115 / 261 / 236            0/0
+sealed     cold         32    0   58.37%   63.56%  67.69%  0.00%      150 / 257 / 236            0/0
+sealed     cold         32   30   47.86%   52.12%  56.47%  0.00%      123 / 257 / 236            0/0
+sealed     cold         32   50   43.19%   47.03%  51.94%  0.00%      111 / 257 / 236            0/0
+sealed     cold         32   80   43.97%   47.88%  53.29%  0.00%      113 / 257 / 236            0/0
+sealed     round6       64    0   50.57%   55.93%  49.61%  0.00%      132 / 261 / 236            0/0
+sealed     round6       64   30   47.13%   52.12%  42.93%  0.00%      123 / 261 / 236            0/0
+sealed     round6       64   50   52.49%   58.05%  49.39%  0.00%      137 / 261 / 236            0/0
+sealed     round6       64   80   50.19%   55.51%  48.30%  0.00%      131 / 261 / 236            0/0
+sealed     round6       32    0   49.81%   54.24%  47.97%  0.00%      128 / 257 / 236            0/0
+sealed     round6       32   30   46.30%   50.42%  41.29%  0.00%      119 / 257 / 236            0/0
+sealed     round6       32   50   51.36%   55.93%  47.36%  0.00%      132 / 257 / 236            0/0
+sealed     round6       32   80   49.81%   54.24%  47.10%  0.00%      128 / 257 / 236            0/0
+synthetic  vision       64    0   99.48%   99.48%  99.17% 87.50%      191 / 192 / 192            0/0
+synthetic  vision       64   30   85.42%   85.42%  87.34% 62.50%      164 / 192 / 192            0/0
+synthetic  vision       64   50   83.77%   83.33%  83.54% 62.50%      160 / 191 / 192            0/0
+synthetic  vision       64   80   75.51%   77.08%  77.13% 41.67%      148 / 196 / 192            0/0
+synthetic  vision       32    0   99.48%   98.96%  98.61% 87.50%      190 / 191 / 192            0/0
+synthetic  vision       32   30   85.86%   85.42%  87.34% 62.50%      164 / 191 / 192            0/0
+synthetic  vision       32   50   84.21%   83.33%  83.54% 62.50%      160 / 190 / 192            0/0
+synthetic  vision       32   80   75.90%   77.08%  77.13% 41.67%      148 / 195 / 192            0/0
+synthetic  assisted     64    0   99.48%   99.48%  99.17% 87.50%      191 / 192 / 192            0/0
+synthetic  assisted     64   30   89.58%   89.58%  88.90% 71.43%      172 / 192 / 192            0/0
+synthetic  assisted     64   50   89.01%   88.54%  87.87% 62.50%      170 / 191 / 192            0/0
+synthetic  assisted     64   80   81.12%   82.81%  82.69% 50.00%      159 / 196 / 192            0/0
+synthetic  assisted     32    0   99.48%   98.96%  98.61% 87.50%      190 / 191 / 192            0/0
+synthetic  assisted     32   30   90.05%   89.58%  89.19% 71.43%      172 / 191 / 192            0/0
+synthetic  assisted     32   50   90.53%   89.58%  88.57% 71.43%      172 / 190 / 192            0/0
+synthetic  assisted     32   80   81.54%   82.81%  81.72% 41.67%      159 / 195 / 192            0/0
+synthetic  cold         64    0   99.48%   99.48%  99.17% 87.50%      191 / 192 / 192            0/0
+synthetic  cold         64   30   85.42%   85.42%  87.34% 62.50%      164 / 192 / 192            0/0
+synthetic  cold         64   50   83.77%   83.33%  83.54% 62.50%      160 / 191 / 192            0/0
+synthetic  cold         64   80   75.51%   77.08%  77.13% 41.67%      148 / 196 / 192            0/0
+synthetic  cold         32    0   99.48%   98.96%  98.61% 87.50%      190 / 191 / 192            0/0
+synthetic  cold         32   30   85.86%   85.42%  87.34% 62.50%      164 / 191 / 192            0/0
+synthetic  cold         32   50   84.21%   83.33%  83.54% 62.50%      160 / 190 / 192            0/0
+synthetic  cold         32   80   75.90%   77.08%  77.13% 41.67%      148 / 195 / 192            0/0
+synthetic  round6       64    0   99.48%   99.48%  99.17% 87.50%      191 / 192 / 192            0/0
+synthetic  round6       64   30   81.25%   81.25%  83.79% 62.50%      156 / 192 / 192            0/0
+synthetic  round6       64   50   83.77%   83.33%  83.54% 62.50%      160 / 191 / 192            0/0
+synthetic  round6       64   80   69.90%   71.35%  74.82% 41.67%      137 / 196 / 192            0/0
+synthetic  round6       32    0   99.48%   98.96%  98.61% 87.50%      190 / 191 / 192            0/0
+synthetic  round6       32   30   81.68%   81.25%  83.79% 62.50%      156 / 191 / 192            0/0
+synthetic  round6       32   50   84.21%   83.33%  83.54% 62.50%      160 / 190 / 192            0/0
+synthetic  round6       32   80   70.26%   71.35%  74.82% 41.67%      137 / 195 / 192            0/0
+chords     vision       64    0  100.00%  100.00%  100.00% 100.00%      192 / 192 / 192            48/48
+chords     vision       64   30   80.79%   74.48%  74.66% 44.44%      143 / 177 / 192            33/48
+chords     vision       64   50   64.94%   58.85%  59.04% 33.33%      113 / 174 / 192            23/48
+chords     vision       64   80   53.26%   51.04%  46.59% 16.67%       98 / 184 / 192            11/48
+chords     vision       32    0  100.00%  100.00%  100.00% 100.00%      192 / 192 / 192            48/48
+chords     vision       32   30   80.79%   74.48%  74.66% 44.44%      143 / 177 / 192            33/48
+chords     vision       32   50   64.94%   58.85%  59.04% 33.33%      113 / 174 / 192            23/48
+chords     vision       32   80   53.26%   51.04%  46.59% 16.67%       98 / 184 / 192            11/48
+chords     assisted     64    0  100.00%  100.00%  100.00% 100.00%      192 / 192 / 192            48/48
+chords     assisted     64   30   97.18%   89.58%  90.64% 66.67%      172 / 177 / 192            33/48
+chords     assisted     64   50   87.93%   79.69%  80.81% 66.67%      153 / 174 / 192            23/48
+chords     assisted     64   80   69.57%   66.67%  64.80% 33.33%      128 / 184 / 192            11/48
+chords     assisted     32    0  100.00%  100.00%  100.00% 100.00%      192 / 192 / 192            48/48
+chords     assisted     32   30   98.31%   90.62%  91.59% 66.67%      174 / 177 / 192            33/48
+chords     assisted     32   50   89.66%   81.25%  82.07% 66.67%      156 / 174 / 192            23/48
+chords     assisted     32   80   70.65%   67.71%  65.57% 33.33%      130 / 184 / 192            11/48
+chords     cold         64    0  100.00%  100.00%  100.00% 100.00%      192 / 192 / 192            48/48
+chords     cold         64   30   80.79%   74.48%  74.66% 44.44%      143 / 177 / 192            33/48
+chords     cold         64   50   64.94%   58.85%  59.04% 33.33%      113 / 174 / 192            23/48
+chords     cold         64   80   53.26%   51.04%  46.59% 16.67%       98 / 184 / 192            11/48
+chords     cold         32    0  100.00%  100.00%  100.00% 100.00%      192 / 192 / 192            48/48
+chords     cold         32   30   80.79%   74.48%  74.66% 44.44%      143 / 177 / 192            33/48
+chords     cold         32   50   64.94%   58.85%  59.04% 33.33%      113 / 174 / 192            23/48
+chords     cold         32   80   53.26%   51.04%  46.59% 16.67%       98 / 184 / 192            11/48
+chords     round6       64    0  100.00%  100.00%  100.00% 100.00%      192 / 192 / 192            48/48
+chords     round6       64   30   81.92%   75.52%  74.03% 33.33%      145 / 177 / 192            33/48
+chords     round6       64   50   66.67%   60.42%  57.54% 33.33%      116 / 174 / 192            23/48
+chords     round6       64   80   48.91%   46.88%  42.34% 16.67%       90 / 184 / 192            11/48
+chords     round6       32    0  100.00%  100.00%  100.00% 100.00%      192 / 192 / 192            48/48
+chords     round6       32   30   81.92%   75.52%  74.03% 33.33%      145 / 177 / 192            33/48
+chords     round6       32   50   66.67%   60.42%  57.54% 33.33%      116 / 174 / 192            23/48
+chords     round6       32   80   48.91%   46.88%  42.34% 16.67%       90 / 184 / 192            11/48
+dev        vision       64    0   72.11%   75.71%  77.65% 18.52%      212 / 294 / 280            0/0
+dev        vision       64   30   69.05%   72.50%  74.44%  7.41%      203 / 294 / 280            0/0
+dev        vision       64   50   68.26%   71.43%  73.66%  3.70%      200 / 293 / 280            0/0
+dev        vision       64   80   67.24%   70.36%  71.41%  7.41%      197 / 293 / 280            0/0
+dev        vision       32    0   69.28%   72.50%  75.12% 18.52%      203 / 293 / 280            0/0
+dev        vision       32   30   66.89%   70.00%  72.80%  7.41%      196 / 293 / 280            0/0
+dev        vision       32   50   66.44%   69.29%  72.47%  3.70%      194 / 292 / 280            0/0
+dev        vision       32   80   65.07%   67.86%  69.77%  7.41%      190 / 292 / 280            0/0
+dev        assisted     64    0   76.53%   80.36%  81.36% 45.45%      225 / 294 / 280            0/0
+dev        assisted     64   30   75.85%   79.64%  81.10% 45.45%      223 / 294 / 280            0/0
+dev        assisted     64   50   75.77%   79.29%  80.80% 45.45%      222 / 293 / 280            0/0
+dev        assisted     64   80   74.06%   77.50%  78.60% 45.45%      217 / 293 / 280            0/0
+dev        assisted     32    0   73.38%   76.79%  77.80% 12.50%      215 / 293 / 280            0/0
+dev        assisted     32   30   73.38%   76.79%  77.89% 18.75%      215 / 293 / 280            0/0
+dev        assisted     32   50   73.97%   77.14%  78.54% 31.25%      216 / 292 / 280            0/0
+dev        assisted     32   80   73.29%   76.43%  77.47% 25.00%      214 / 292 / 280            0/0
+dev        cold         64    0   58.50%   61.43%  66.05% 15.79%      172 / 294 / 280            0/0
+dev        cold         64   30   50.68%   53.21%  56.99%  5.26%      149 / 294 / 280            0/0
+dev        cold         64   50   49.15%   51.43%  55.02%  5.26%      144 / 293 / 280            0/0
+dev        cold         64   80   46.08%   48.21%  50.93%  0.00%      135 / 293 / 280            0/0
+dev        cold         32    0   58.02%   60.71%  65.90% 15.79%      170 / 293 / 280            0/0
+dev        cold         32   30   50.85%   53.21%  57.19%  5.26%      149 / 293 / 280            0/0
+dev        cold         32   50   48.97%   51.07%  55.04%  5.26%      143 / 292 / 280            0/0
+dev        cold         32   80   45.89%   47.86%  50.96%  0.00%      134 / 292 / 280            0/0
+dev        round6       64    0   42.66%   44.64%  45.12%  0.00%      125 / 293 / 280            0/0
+dev        round6       64   30   44.71%   46.79%  45.81%  0.00%      131 / 293 / 280            0/0
+dev        round6       64   50   47.10%   49.29%  48.46%  0.00%      138 / 293 / 280            0/0
+dev        round6       64   80   44.71%   46.79%  48.91%  0.00%      131 / 293 / 280            0/0
+dev        round6       32    0   42.12%   43.93%  44.59%  0.00%      123 / 292 / 280            0/0
+dev        round6       32   30   43.15%   45.00%  44.78%  0.00%      126 / 292 / 280            0/0
+dev        round6       32   50   45.89%   47.86%  47.60%  0.00%      134 / 292 / 280            0/0
+dev        round6       32   80   44.18%   46.07%  48.39%  0.00%      129 / 292 / 280            0/0
+
+176 of 208 gated scene rows failed. Dev, controls and couch scores are diagnostic.
+planter 64f 0ms vision  zoned_precision
+planter 64f 0ms assisted  zoned_precision | zoned_recall | macro
+planter 64f 30ms vision  zoned_precision | zoned_recall
+planter 64f 30ms assisted  zoned_precision | zoned_recall | macro
+planter 64f 50ms vision  zoned_precision | zoned_recall
+planter 64f 50ms assisted  zoned_precision | zoned_recall | macro
+planter 64f 80ms vision  zoned_precision | zoned_recall | macro
+planter 64f 80ms assisted  zoned_precision | zoned_recall | macro
+planter 32f 0ms vision  zoned_precision | zoned_recall | f1
+planter 32f 0ms assisted  zoned_precision | zoned_recall | f1
+planter 32f 30ms vision  zoned_precision | zoned_recall | f1
+planter 32f 30ms assisted  zoned_precision | zoned_recall | f1
+planter 32f 50ms vision  zoned_precision | zoned_recall | f1
+planter 32f 50ms assisted  zoned_precision | zoned_recall | f1
+planter 32f 80ms vision  zoned_precision | zoned_recall | macro | f1
+planter 32f 80ms assisted  zoned_precision | zoned_recall | macro | f1
+storeroom 64f 0ms vision  zoned_precision | zoned_recall | macro
+storeroom 64f 0ms assisted  zoned_precision | zoned_recall | macro | minimum
+storeroom 64f 30ms vision  zoned_precision | zoned_recall | macro
+storeroom 64f 30ms assisted  zoned_precision | zoned_recall | macro
+storeroom 64f 50ms vision  zoned_precision | zoned_recall | macro
+storeroom 64f 50ms assisted  zoned_precision | zoned_recall | macro
+storeroom 64f 80ms vision  zoned_precision | zoned_recall | macro | minimum
+storeroom 64f 80ms assisted  zoned_precision | zoned_recall | macro
+storeroom 32f 0ms vision  zoned_precision | zoned_recall | macro
+storeroom 32f 0ms assisted  zoned_precision | zoned_recall | macro | minimum
+storeroom 32f 30ms vision  zoned_precision | zoned_recall | macro
+storeroom 32f 30ms assisted  zoned_precision | zoned_recall | macro
+storeroom 32f 50ms vision  zoned_precision | zoned_recall | macro
+storeroom 32f 50ms assisted  zoned_precision | zoned_recall | macro
+storeroom 32f 80ms vision  zoned_precision | zoned_recall | macro | minimum
+storeroom 32f 80ms assisted  zoned_precision | zoned_recall | macro
+branch 64f 0ms vision  zoned_precision | zoned_recall
+branch 64f 0ms assisted  zoned_precision | zoned_recall
+branch 64f 30ms vision  zoned_precision | zoned_recall
+branch 64f 30ms assisted  zoned_precision | zoned_recall
+branch 64f 50ms vision  zoned_precision | zoned_recall | macro
+branch 64f 50ms assisted  zoned_precision | zoned_recall | macro
+branch 64f 80ms vision  zoned_precision | zoned_recall
+branch 64f 80ms assisted  zoned_precision | zoned_recall | macro
+branch 32f 0ms vision  zoned_precision | zoned_recall | f1
+branch 32f 0ms assisted  zoned_precision | zoned_recall | macro | f1
+branch 32f 30ms vision  zoned_precision | zoned_recall | f1
+branch 32f 30ms assisted  zoned_precision | zoned_recall | macro | f1
+branch 32f 50ms vision  zoned_precision | zoned_recall | macro | f1
+branch 32f 50ms assisted  zoned_precision | zoned_recall | macro | f1
+branch 32f 80ms vision  zoned_precision | zoned_recall | macro | f1
+branch 32f 80ms assisted  zoned_precision | zoned_recall | macro | f1
+log 64f 0ms vision  zoned_precision | zoned_recall | macro | minimum | f1
+log 64f 0ms assisted  zoned_precision | zoned_recall | macro | f1
+log 64f 30ms vision  zoned_precision | zoned_recall | macro | minimum | f1
+log 64f 30ms assisted  zoned_precision | zoned_recall | macro | f1
+log 64f 50ms vision  zoned_precision | zoned_recall | macro | minimum | f1
+log 64f 50ms assisted  zoned_precision | zoned_recall | macro | f1
+log 64f 80ms vision  zoned_precision | zoned_recall | macro | minimum | f1
+log 64f 80ms assisted  zoned_precision | zoned_recall | macro | f1
+log 32f 0ms vision  zoned_precision | zoned_recall | macro | minimum | f1
+log 32f 0ms assisted  zoned_precision | zoned_recall | macro | f1
+log 32f 30ms vision  zoned_precision | zoned_recall | macro | minimum | f1
+log 32f 30ms assisted  zoned_precision | zoned_recall | macro | f1
+log 32f 50ms vision  zoned_precision | zoned_recall | macro | minimum | f1
+log 32f 50ms assisted  zoned_precision | zoned_recall | macro | f1
+log 32f 80ms vision  zoned_precision | zoned_recall | macro | minimum | f1
+log 32f 80ms assisted  zoned_precision | zoned_recall | macro | f1
+shelf 64f 0ms vision  zoned_precision | zoned_recall | macro | minimum
+shelf 64f 0ms assisted  zoned_precision | zoned_recall | macro
+shelf 64f 30ms vision  zoned_precision | zoned_recall | macro
+shelf 64f 30ms assisted  zoned_precision | zoned_recall | macro
+shelf 64f 50ms vision  zoned_precision | zoned_recall | macro
+shelf 64f 50ms assisted  zoned_precision | zoned_recall | macro
+shelf 64f 80ms vision  zoned_precision | zoned_recall | macro | minimum
+shelf 64f 80ms assisted  zoned_precision | zoned_recall | macro | minimum
+shelf 32f 0ms vision  zoned_precision | zoned_recall | macro | minimum
+shelf 32f 0ms assisted  zoned_precision | zoned_recall | macro
+shelf 32f 30ms vision  zoned_precision | zoned_recall | macro
+shelf 32f 30ms assisted  zoned_precision | zoned_recall | macro
+shelf 32f 50ms vision  zoned_precision | zoned_recall | macro
+shelf 32f 50ms assisted  zoned_precision | zoned_recall | macro
+shelf 32f 80ms vision  zoned_precision | zoned_recall | macro | minimum
+shelf 32f 80ms assisted  zoned_precision | zoned_recall | macro | minimum
+chair 64f 0ms vision  zoned_precision | zoned_recall
+chair 64f 0ms assisted  zoned_precision
+chair 64f 30ms vision  zoned_precision | zoned_recall | macro
+chair 64f 30ms assisted  zoned_precision
+chair 64f 50ms vision  zoned_precision | zoned_recall
+chair 64f 50ms assisted  zoned_precision
+chair 64f 80ms vision  zoned_precision | zoned_recall | macro
+chair 64f 80ms assisted  zoned_precision
+chair 32f 0ms vision  zoned_precision | zoned_recall
+chair 32f 0ms assisted  zoned_precision
+chair 32f 30ms vision  zoned_precision | zoned_recall | macro
+chair 32f 30ms assisted  zoned_precision
+chair 32f 50ms vision  zoned_precision | zoned_recall
+chair 32f 50ms assisted  zoned_precision
+chair 32f 80ms vision  zoned_precision | zoned_recall | macro
+chair 32f 80ms assisted  zoned_precision
+folding 64f 0ms vision  zoned_precision | zoned_recall
+folding 64f 0ms assisted  zoned_precision | zoned_recall | macro
+folding 64f 30ms vision  zoned_precision | zoned_recall
+folding 64f 30ms assisted  zoned_precision | zoned_recall | macro
+folding 64f 50ms vision  zoned_precision | zoned_recall
+folding 64f 50ms assisted  zoned_precision | zoned_recall | macro
+folding 64f 80ms vision  zoned_precision | zoned_recall
+folding 64f 80ms assisted  zoned_precision | zoned_recall | macro
+folding 32f 0ms vision  zoned_precision | zoned_recall
+folding 32f 0ms assisted  zoned_precision | zoned_recall | macro
+folding 32f 30ms vision  zoned_precision | zoned_recall
+folding 32f 30ms assisted  zoned_precision | zoned_recall | macro
+folding 32f 50ms vision  zoned_precision | zoned_recall
+folding 32f 50ms assisted  zoned_precision | zoned_recall | macro
+folding 32f 80ms vision  zoned_precision | zoned_recall
+folding 32f 80ms assisted  zoned_precision | zoned_recall | macro
+synthetic-0 64f 30ms vision  zoned_precision | zoned_recall
+synthetic-0 64f 50ms vision  zoned_precision | zoned_recall
+synthetic-0 64f 80ms vision  zoned_precision | zoned_recall | macro | minimum
+synthetic-0 64f 80ms assisted  zoned_precision | zoned_recall
+synthetic-0 32f 30ms vision  zoned_precision | zoned_recall
+synthetic-0 32f 30ms assisted  zoned_precision | zoned_recall
+synthetic-0 32f 50ms vision  zoned_precision | zoned_recall
+synthetic-0 32f 50ms assisted  zoned_precision | zoned_recall
+synthetic-0 32f 80ms vision  zoned_precision | zoned_recall | macro | minimum
+synthetic-0 32f 80ms assisted  zoned_precision | zoned_recall | minimum
+chords-0 64f 30ms vision  zoned_precision | zoned_recall | macro | minimum | chords
+chords-0 64f 30ms assisted  zoned_recall | chords
+chords-0 64f 50ms vision  zoned_precision | zoned_recall | macro | minimum | chords
+chords-0 64f 50ms assisted  zoned_precision | zoned_recall | macro | chords
+chords-0 64f 80ms vision  zoned_precision | zoned_recall | macro | minimum | f1 | chords
+chords-0 64f 80ms assisted  zoned_precision | zoned_recall | macro | f1 | chords
+chords-0 32f 30ms vision  zoned_precision | zoned_recall | macro | minimum | chords
+chords-0 32f 30ms assisted  zoned_recall | chords
+chords-0 32f 50ms vision  zoned_precision | zoned_recall | macro | minimum | chords
+chords-0 32f 50ms assisted  zoned_precision | zoned_recall | chords
+chords-0 32f 80ms vision  zoned_precision | zoned_recall | macro | minimum | f1 | chords
+chords-0 32f 80ms assisted  zoned_precision | zoned_recall | macro | f1 | chords
+synthetic-1 64f 30ms vision  zoned_precision | zoned_recall
+synthetic-1 64f 30ms assisted  zoned_recall
+synthetic-1 64f 50ms vision  zoned_precision | zoned_recall
+synthetic-1 64f 50ms assisted  zoned_recall
+synthetic-1 64f 80ms vision  zoned_precision | zoned_recall | macro
+synthetic-1 64f 80ms assisted  zoned_precision | zoned_recall
+synthetic-1 32f 30ms vision  zoned_precision | zoned_recall
+synthetic-1 32f 50ms vision  zoned_precision | zoned_recall
+synthetic-1 32f 80ms vision  zoned_precision | zoned_recall | macro
+synthetic-1 32f 80ms assisted  zoned_precision | zoned_recall
+chords-1 64f 30ms vision  zoned_precision | zoned_recall | macro
+chords-1 64f 50ms vision  zoned_precision | zoned_recall | macro | minimum | chords
+chords-1 64f 50ms assisted  zoned_precision | zoned_recall | chords
+chords-1 64f 80ms vision  zoned_precision | zoned_recall | macro | minimum | f1 | chords
+chords-1 64f 80ms assisted  zoned_precision | zoned_recall | macro | f1 | chords
+chords-1 32f 30ms vision  zoned_precision | zoned_recall | macro
+chords-1 32f 50ms vision  zoned_precision | zoned_recall | macro | minimum | chords
+chords-1 32f 50ms assisted  zoned_precision | zoned_recall | chords
+chords-1 32f 80ms vision  zoned_precision | zoned_recall | macro | minimum | f1 | chords
+chords-1 32f 80ms assisted  zoned_precision | zoned_recall | macro | f1 | chords
+synthetic-2 64f 30ms vision  zoned_precision | zoned_recall
+synthetic-2 64f 30ms assisted  zoned_precision | zoned_recall
+synthetic-2 64f 50ms vision  zoned_precision | zoned_recall
+synthetic-2 64f 50ms assisted  zoned_precision | zoned_recall
+synthetic-2 64f 80ms vision  zoned_precision | zoned_recall | macro | minimum
+synthetic-2 64f 80ms assisted  zoned_precision | zoned_recall
+synthetic-2 32f 30ms vision  zoned_precision | zoned_recall
+synthetic-2 32f 30ms assisted  zoned_precision | zoned_recall
+synthetic-2 32f 50ms vision  zoned_precision | zoned_recall
+synthetic-2 32f 50ms assisted  zoned_precision | zoned_recall
+synthetic-2 32f 80ms vision  zoned_precision | zoned_recall | macro | minimum
+synthetic-2 32f 80ms assisted  zoned_precision | zoned_recall
+chords-2 64f 30ms vision  zoned_precision | zoned_recall | macro
+chords-2 64f 50ms vision  zoned_precision | zoned_recall | macro | minimum | chords
+chords-2 64f 50ms assisted  zoned_precision | zoned_recall | chords
+chords-2 64f 80ms vision  zoned_precision | zoned_recall | macro | minimum | f1 | chords
+chords-2 64f 80ms assisted  zoned_precision | zoned_recall | macro | minimum | f1 | chords
+chords-2 32f 30ms vision  zoned_precision | zoned_recall | macro
+chords-2 32f 50ms vision  zoned_precision | zoned_recall | macro | minimum | chords
+chords-2 32f 50ms assisted  zoned_recall | chords
+chords-2 32f 80ms vision  zoned_precision | zoned_recall | macro | minimum | f1 | chords
+chords-2 32f 80ms assisted  zoned_precision | zoned_recall | macro | minimum | f1 | chords
+RELEASE BLOCKED

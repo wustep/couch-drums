@@ -2,7 +2,7 @@
 
 Play a couch, desk, stack of books or floor with sticks, hands or feet. The Mac and iPhone apps share a Swift package, a native audio engine, a polygon editor and the same setup files. Tap the illustrated pads to try the kits without enabling the camera.
 
-**[Round 6 results](eval/ROUND-6.md) · release blocked.** Zoned precision and recall each reached 90% or higher at 0, 30, 50 and 80 ms camera lag on the 210-strike validation set at both default buffer sizes. The only Crash 1 still went silent. Late frames hurt synthetic scenes, and the [fresh three-surface test](eval/ROUND-6.md#independent-three-zone-test) exposed many extra triggers. The [strict gate](eval/r6/gate.txt) blocks 26 of 32 cases. Earlier reports cover [limb tracking](eval/ROUND-5.md), [hardware and external data](eval/ROUND-4.md), [vision isolation](eval/ROUND-3.md), [fusion](eval/ROUND-2.md) and the [first baseline](eval/ROUND-1.md).
+**[Round 7 results](eval/ROUND-7.md) · release blocked.** The default now learns motion from your own setup. Assign any sound to a zone. Changing instrument names, roles or zone order leaves the visual tracker unchanged. The [cross-scene gate](eval/r7/gate.txt) checks seven new real views and six synthetic performances, including delayed frames and chords. The familiar couch clip is a [secondary validation check](eval/ROUND-7.md#couch-validation). [Round 6](eval/ROUND-6.md) documents the original fitted model and the paired sensor link. Earlier reports cover [limb tracking](eval/ROUND-5.md), [hardware and external data](eval/ROUND-4.md), [vision isolation](eval/ROUND-3.md), [fusion](eval/ROUND-2.md) and the [first baseline](eval/ROUND-1.md).
 
 ## Build and launch
 
@@ -35,7 +35,7 @@ xcrun simctl install booted build/Release/CouchDrumsIOS.app
 xcrun simctl launch booted com.wustep.couchdrums.ios
 ```
 
-The pad view, editor, JSON and mixer work independently of camera permission. Use a real iPhone for camera, mic, speaker and sensor timing checks. On the Round 6 host the SDK built successfully, but Xcode reported an older CoreSimulator service and a mismatched CoreDevice framework. A simulator launch remains unverified.
+The pad view, editor, JSON and mixer work independently of camera permission. Use a real iPhone for camera, mic, speaker and sensor timing checks. On the Round 7 host the SDK built successfully, but Xcode reported an older CoreSimulator service and a mismatched CoreDevice framework. A simulator launch remains unverified.
 
 ### Physical iPhone
 
@@ -54,9 +54,9 @@ The pad view, editor, JSON and mixer work independently of camera permission. Us
 - On first launch, **Set up live play** explains permissions and starts three optional calibration steps. **Try the pads first** needs neither permission. Return through **Quick start** in Settings, under Connect on iPhone. Denying camera access leaves the pads available. Denying the mic keeps camera play available without changing your preferred trigger. Use **Open Settings** to grant access, then restart live play.
 - **Audio** selects a Mac input and output by persistent device ID or follows the system defaults. Choose 32, 64, 128 or 256 requested frames. Hardware may negotiate a different size. The active route shows the actual render quantum. Adjust master volume, toggle speaker rejection and set its strength. Run **Measure return** in a quiet room at playing volume after any change of speaker, device or placement. **Test** plays two short audible clicks to check the return and scheduling. Move the speakers away from the mic if it retriggers.
 - **Camera** selects a device, mirrors the preview and toggles polygons and anchoring. Mirroring keeps saved coordinates and touch targets aligned. Play and editing show the full camera frame. In portrait, a wide feed leaves room for tactile pads below it. Set camera lag to zero for measured frame age or clap visibly over a zone three times, about a second apart. A disconnected or stalled camera, audio interruption or route loss stops capture. Reconnect or choose a working device, then tap **Go live**.
-- **Playing** controls the trigger, sensitivity, threshold, retrigger guard and look-ahead. Sensitivity is the inverse log scale of the same threshold. A shorter guard allows closer hits and may admit echoes. Look-ahead starts at zero. More delay buys fresher camera frames. Choose a zone and play two soft and two firm taps to learn its velocity range. This does not train timbre or change zone selection.
-- **Learn a surface** in Playing uses the selected zone. Go live with the mic, choose **Six taps**, then play six separated strikes in view. The setup remembers a motion template and a mic signature. Repeat per surface. A missing visual window leaves the mic profile available. **Forget this surface** clears both. Repeat after moving the camera, changing the mic or replacing an object.
-- **Use surface audio** starts off. It requires at least two learned, mic-enabled zones. It collects 5 ms of attack and can change a single uncertain route, adding the capture window and a control queue wait. It leaves visual chords intact. Guided recording and normal replay bypass this classifier. A separate Greatest Hits benchmark measures it with real microphone recordings. A JSON import clears mic profiles and consent so a new device needs its own calibration. Local calibration stores numerical features only.
+- **Playing** controls the trigger, sensitivity, threshold, retrigger guard and look-ahead. Sensitivity is the inverse log scale of the same threshold. The retrigger guard defaults to 55 ms. A shorter guard allows closer hits and may admit echoes. Look-ahead starts at zero. More delay buys fresher camera frames. Choose a zone and play two soft and two firm taps to learn its velocity range. This does not train timbre or change zone selection.
+- **Learn a surface** in Playing uses the selected zone. Go live with the mic, choose **Six taps**, then strike the selected zone six times about half a second apart. Keep the approach visible. Repeat for each zone. Learn at least two zones to enable matching. The setup remembers numerical motion and sound features. Repeat calibration for motion profiles saved before Round 7. A missing visual window leaves the mic profile available. **Forget this surface** clears both. Repeat after moving the camera, changing the mic or replacing an object.
+- **Use surface audio** starts off. It requires at least two learned, mic-enabled zones. It collects 5 ms of attack and can change a single uncertain route, adding the capture window and a control queue wait. It leaves visual chords intact. Guided recording and normal replay bypass this classifier. A separate Greatest Hits benchmark measures it with real microphone recordings. A JSON import clears motion and microphone profiles and consent so a new device needs its own calibration. Local calibration stores numerical features only.
 - **Practice** sets a 30–300 BPM metronome, click volume and optional four-beat count-in. The transport metronome works with the pads too. Use **Guide** for recording. **Connect** controls Mac Sensor Mode and a virtual CoreMIDI source on channel 10. Select Couch Drums in your DAW. Source active means the virtual endpoint was created. DAW reception is separate.
 - Device choices, preview controls, buffer request, volumes, BPM and count-in are local preferences. Detection and zone calibration travel with each setup. Live capture, network pairing, MIDI and audible clicks start off. **Reset to Defaults** stops the session and resets device choices, detection and calibration for the current setup while preserving saved kits, samples and polygons.
 - Setups save automatically under Application Support/CouchDrums. Use **Save copy** for another layout or **Export JSON** for a portable copy including imported audio. Import makes a new setup. Only share samples you have rights to distribute.
@@ -78,7 +78,7 @@ Run `.build/release/couch-drums-eval sensor-check` for 32 quiet authenticated hi
 - **Mac hardware** uses the active AUHAL device IDs. For each direction we sum `kAudioDevicePropertyLatency` and `kAudioStreamPropertyLatency` on the routed channels, then divide by that device’s sample rate. We read `kAudioDevicePropertySafetyOffset` separately. The input and output [HAL timestamps](https://developer.apple.com/documentation/coreaudio/audiodeviceioproc) already span the scheduling margins. **Estimated round trip = DSP scheduling + input hardware + output hardware**. Adding the safety offsets or the buffers again would double count them. Missing properties suppress the estimate. On iPhone the estimate uses the active AVAudioSession input and output latency reports. Physical iPhone timing remains unverified.
 - **Acoustic return** measures the time from a scheduled speaker click to the peak recorded by the mic. This includes hardware, air travel and room response. It calibrates bleed rejection and stays separate from the estimate.
 
-The live waveform badge shows the estimated **total** on verified mic hits. A camera icon shows frame age when no round trip is known. On the test Mac at 48 kHz, input contributed 30.52 ms and output 15.63 ms. Three 32-frame trials measured 3.58–3.64 ms median scheduling, **49.73–49.78 ms estimated total**, and 47.39–47.61 ms acoustic return. The 2.00 ms safety margins are already reflected in scheduling. See the [Round 6 measurements](eval/ROUND-6.md#native-timing). Physical impact-to-sound timing requires an independent measurement.
+The live waveform badge shows the estimated **total** on verified mic hits. A camera icon shows frame age when no round trip is known. On the test Mac at 48 kHz, input contributed 30.52 ms and output 15.63 ms. Two 32-frame Round 7 trials measured 3.79–3.93 ms median scheduling and **49.93–50.07 ms estimated total** with zero drops. The 2.00 ms safety margins are already reflected in scheduling. See the [same-machine comparison](eval/ROUND-7.md#native-timing). Physical impact-to-sound timing requires an independent measurement.
 
 ## Evaluation
 
@@ -102,25 +102,27 @@ bin="$(swift build -c release --show-bin-path)/couch-drums-eval"
 
 `./scripts/evaluate.sh` runs Release tests, synthetic comparisons and the fixture comparison. Add `--matrix` to print the actual timing assignment by reference zone, including dropped labels, extra predictions and complete simultaneous groups. The additional `synthetic --challenge` scenes mix irregular intervals and kick-plus-hand pairs. The separate latency command uses the default mic and speakers and saves no audio. Five clicks calibrate the median return delay and level. The command checks all 12 triggered responses against that delay and exits with an error on missing or off-time responses. The drop count covers application queues. Grant mic permission to the requesting process. Use a quiet room and an audible, comfortable volume. macOS buffer changes are device-wide. The app restores the prior size on normal stop if nobody else has changed it. The aggregate comparison uses distinct default input and output devices, creates a private aggregate, destroys it on exit and checks the default routes and buffer sizes. It does not set a new default device or change microphone mode.
 
-In replay the camera alone routes notes. The rendered soundtrack supplies onset timing and velocity. The shared `automatic` tracker scores each surface from local motion and checks for earlier repetitions when the camera is late. Sparse scenes retain geometric tip tracking. Zoned precision divides correctly timed, correctly assigned voices by **all emissions**. Zoned recall divides by **all reference strikes**. Per-zone recall includes misses. Raw onset F1 compares detected times with distinct impact groups.
+In fixture and session replay the camera alone routes notes. The rendered soundtrack supplies onset timing and velocity. The shared `automatic` tracker scores each surface from local motion and checks for earlier repetitions when the camera is late. Sparse scenes retain geometric tip tracking. Zoned precision divides correctly timed, correctly assigned voices by **all emissions**. Zoned recall divides by **all reference strikes**. Per-zone recall includes misses. Raw onset F1 compares detected times with distinct impact groups.
 
-### Round 6 development and release checks
+### Round 7 cross-scene evaluation
 
-The first 314 strikes supply training labels. The 210-strike validation suffix influenced design and threshold choices. Follow the [protocol](eval/ROUND-6-PROTOCOL.md) to interpret results. To regenerate the coefficients locally, use the two development exports with no audio.
+The [frozen protocol](eval/ROUND-7-PROTOCOL.md) specifies the reviewed play windows, calibration limits, source license and checksums. Only the development split is for tuning. The first sealed run is archived. Future model selection on these results requires fresh test scenes. The original [Greatest Hits](https://andrewowens.com/vis/) recordings stay in ignored storage under `build/eval-media/`. The commands require Python 3 with NumPy, curl and FFmpeg.
 
 ```sh
-mkdir -p build/r6
-bin=.build/release/couch-drums-eval
-movie=fixtures/couch-drums.mp4
-"$bin" training "$movie" build/r6/dev.json
-"$bin" fields "$movie" build/r6/dev.f32
-python3 eval/forecast.py build/r6/dev.json build/r6/dev.f32
+python3 eval/greatest_hits.py --scenes
+shasum -a 256 -c eval/r7/media.sha256
 swift build -c release --product couch-drums-eval
-python3 -m unittest discover -s eval -p 'test_*.py'
+.build/release/couch-drums-eval scenes dev > build/dev.csv
+.build/release/couch-drums-eval scenes synthetic > build/synthetic.csv
+python3 eval/diagnose_impacts.py
 ./scripts/release-check.sh
 ```
 
-The release script runs Swift Release tests, validates the 32- and 64-frame defaults and checks six synthetic scenes. It exits nonzero on a failed gate. After building both apps, run `python3 eval/check_bundles.py` to verify the Mac signature, Simulator SDK and the forecast coefficients in every binary slice. Run `python3 eval/release.py` to check the archived Round 6 CSVs. Both the live release gate and the archived scores currently report `RELEASE BLOCKED`.
+The script runs Release tests, verifies source media and writes the full sweep to `build/release-check/`. It returns nonzero for an invalid or failed gate. Check the archived evidence independently with `python3 eval/release.py`. After building the apps and CLI, run `python3 eval/check_bundles.py` to verify the signature, SDK, architecture and tracker symbols. The tests check default selection and the live/replay camera decisions.
+
+### Historical Round 6 experiments
+
+The [Round 6 protocol](eval/ROUND-6-PROTOCOL.md) used 314 training labels and 210 validation strikes from the same performance. Use commit `99762fe` to reproduce the original detector and model. The current `--model round6` comparator runs the former vision algorithm on current microphone crossings. Check the archived Round 6 tables with `python3 eval/round6_release.py`.
 
 The separate real-microphone benchmark downloads nine archive members from [Greatest Hits](https://andrewowens.com/vis/) into ignored storage. See [attribution, source files and label selection](eval/ROUND-6.md#sources-and-reproduction).
 
