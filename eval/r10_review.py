@@ -1,4 +1,5 @@
 """Reproduce local guide sheets and stratified error filmstrips. Never save images under eval."""
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import csv
 from itertools import combinations
@@ -8,7 +9,7 @@ import sys
 
 import numpy as np
 from PIL import Image, ImageDraw
-from r10_data import BUILD, ROOT, OLD, roster
+from r10_data import BUILD, DATA, ROOT, OLD, roster
 from round9_summary import write
 
 FPS = 30000/1001
@@ -77,6 +78,21 @@ def pages(tiles, per, name):
         out.save(BUILD/f"{name}-{start}.jpg",quality=94)
 
 
+def audit_counts():
+    """Context flags overlap. Preserve each scene instead of adding their totals."""
+    with (DATA/"old-screen.csv").open() as f:
+        screen = {r["scene"]: r for r in csv.DictReader(f)}
+    rows = []
+    for index, record in enumerate(OLD):
+        name = record["name"]
+        with (BUILD/"trace"/(name+".csv")).open() as f:
+            counts = Counter(r["kind"] for r in csv.DictReader(f))
+        rows.append(dict(part="fixed" if index < 22 else "blind", scene=name,
+                         decision=screen[name]["decision"], geometry=screen[name]["geometry"],
+                         wrong_zone=counts["zone"], extra_crossing=counts["extra"]))
+    return rows
+
+
 def sample():
     result=[]
     for part,records,counts in [("fixed",OLD[:22],(127,103)),("blind",OLD[22:],(95,61))]:
@@ -92,9 +108,9 @@ def sample():
     return result
 
 
-def strip(pair):
+def strip(pair, records=OLD):
     i,e = pair
-    r = next(r for r in OLD if r["name"]==e["scene"])
+    r = next(r for r in records if r["name"]==e["scene"])
     t = float(e["time"])
     ids = [round(t*FPS)+k for k in [-2,-1,0,1,2]]
     frames = decode(r,ids)
@@ -139,6 +155,7 @@ if __name__ == "__main__":
     with ThreadPoolExecutor(4) as pool:
         if stage=="audit":
             entries=sample()
+            write(BUILD/"audit-counts.csv", audit_counts())
             pages(list(pool.map(strip,enumerate(entries))),6,"audit")
             write(BUILD/"audit.csv",entries)
         elif stage in ("old","guide"):

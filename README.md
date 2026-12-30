@@ -2,7 +2,7 @@
 
 Play a couch, desk, stack of books or floor with sticks, hands or feet. The Mac and iPhone apps share a Swift package, a native audio engine, a polygon editor and the same setup files. Tap the illustrated pads to try the kits without enabling the camera.
 
-**[Round 9 results](eval/ROUND-9.md) · release blocked.** At 64 frames and zero camera delay, guided vision got 147 of 210 couch notes right and completed 7 of 24 chords. On 16 unseen recordings it got 178 of 281 notes right, three fewer than Round 8. Optional surface audio raised that to 186. The [paired evaluation](eval/ROUND-9-PROTOCOL.md) runs R7, R8 and R9 on the same 22 validation and 16 test takes. The [gate](eval/r9/gate.txt) records 308 failures in 352 cases. Read the [Round 8](eval/ROUND-8.md) and [Round 7](eval/ROUND-7.md) reports for the earlier experiments.
+**[Round 10 results](eval/ROUND-10.md) · release blocked.** On nine new indoor takes, vision got 39 of 43 notes right and optional surface audio got 40. Both emitted 55 notes. Six of the 12 extra crossings looked like unmarked strikes. The [paired comparison](eval/ROUND-10-PROTOCOL.md) includes all four engines. The next useful test is [your room](#check-accuracy-and-record-a-playtest).
 
 ## Build and launch
 
@@ -55,9 +55,9 @@ The pad view, editor, JSON and mixer work independently of camera permission. Us
 - **Audio** selects a Mac input and output by persistent device ID or follows the system defaults. Choose 32, 64, 128 or 256 requested frames. Hardware may negotiate a different size. The active route shows the actual render quantum. Adjust master volume, toggle speaker rejection and set its strength. Run **Measure return** in a quiet room at playing volume after any change of speaker, device or placement. **Test** plays two short audible clicks to check the return and scheduling. Move the speakers away from the mic if it retriggers.
 - **Camera** selects a device, mirrors the preview and toggles polygons and anchoring. Mirroring keeps saved coordinates and touch targets aligned. Play and editing show the full camera frame. In portrait, a wide feed leaves room for tactile pads below it. Set camera lag to zero for measured frame age or clap visibly over a zone three times, about a second apart. A disconnected or stalled camera, audio interruption or route loss stops capture. Reconnect or choose a working device, then tap **Go live**.
 - **Playing** controls the trigger, sensitivity, threshold, retrigger guard and look-ahead. Sensitivity is the inverse log scale of the same threshold. The default guard is 16 ms. Hits within 60 ms also need a fresh attack above the decaying sound. Increase the guard if rebounds retrigger. Look-ahead starts at zero. More delay buys fresher camera frames. Choose a zone and play two soft and two firm taps to learn its velocity range. This does not train timbre or change zone selection.
-- **Learn zones** appears above the live camera in Mic + camera mode. The first-run guide also offers it after the clap and speaker checks. Tap the highlighted surface six times, about half a second apart. Check the advice, then choose **Next**, **Retry** or **Skip**. Learn at least two zones. The app can flag overlapping outlines, poor or similar motion and similar sounds. For a single target use **Playing → Learn a surface**. **Forget this surface** clears both profiles. Repeat after moving the camera, changing microphones or replacing a surface. Repeat calibration saved before Round 9. Older layouts still open, but the learned visual features have changed.
-- **Use surface audio** starts off. Two or more calibrated mic zones are required. The first 5 ms of an impact can revise an uncertain camera choice when the guides sound distinct. Highly repeatable setups can recover two voices together. Direct contacts, existing visual chords and attacks dominated by the speaker reference retain the camera decision. This adds the capture window and a control queue wait. Guided recording and normal replay bypass this classifier. Local setups store numerical features. Import clears the profiles and consent.
-- **Practice** sets a 30–300 BPM metronome, click volume and optional four-beat count-in. The transport metronome works with the pads too. Use **Guide** for recording. **Connect** controls Mac Sensor Mode and a virtual CoreMIDI source on channel 10. Select Couch Drums in your DAW. Source active means the virtual endpoint was created. DAW reception is separate.
+- **Learn zones** appears above the live camera in Mic + camera mode. The first-run guide also offers it after the clap and speaker checks. Tap the highlighted surface six times, about half a second apart. Check the advice, then choose **Next**, **Retry** or **Skip**. Learn at least two zones. The app can flag overlapping outlines, poor or similar motion and similar sounds. For a single target use **Playing → Learn a surface**. **Forget this surface** clears both profiles. Repeat after moving the camera, changing microphones or replacing a surface. Relearn any zones calibrated before Round 10. Older layouts still open, but the learned visual features have changed.
+- **Use surface audio** starts off. Two or more calibrated mic zones are required. The first 5 ms of an impact can revise an uncertain camera choice when the guides sound distinct. Highly repeatable setups can recover two voices together. Direct contacts, existing visual chords and attacks dominated by the speaker reference retain the camera decision. This adds the capture window and a control queue wait. Quick check and Record honor this switch. The default CLI replay uses vision. Local setups store numerical features. Import clears the profiles and consent.
+- **Practice** sets a 30–300 BPM metronome, click volume and optional four-beat count-in. The transport metronome works with the pads too. Use **Quick check** for live scores and **Record** for a local playtest. **Connect** controls Mac Sensor Mode and a virtual CoreMIDI source on channel 10. Select Couch Drums in your DAW. Source active means the virtual endpoint was created. DAW reception is separate.
 - Device choices, preview controls, buffer request, volumes, BPM and count-in are local preferences. Detection and zone calibration travel with each setup. Live capture, network pairing, MIDI and audible clicks start off. **Reset to Defaults** stops the session and resets device choices, detection and calibration for the current setup while preserving saved kits, samples and polygons.
 - Setups save automatically under Application Support/CouchDrums. Use **Save copy** for another layout or **Export JSON** for a portable copy including imported audio. Import makes a new setup. Only share samples you have rights to distribute.
 
@@ -104,6 +104,17 @@ bin="$(swift build -c release --show-bin-path)/couch-drums-eval"
 
 In fixture and session replay the camera alone routes notes. The rendered soundtrack supplies onset timing and velocity. The shared `automatic` tracker scores each surface from local motion and checks for earlier repetitions when the camera is late. Sparse scenes retain geometric tip tracking. Zoned precision divides correctly timed, correctly assigned voices by **all emissions**. Zoned recall divides by **all reference strikes**. Per-zone recall includes misses. Raw onset F1 compares detected times with distinct impact groups.
 
+### Round 10 indoor evaluation
+
+The [report](eval/ROUND-10.md) covers the visual audit, guide-only screen, frozen network, primary comparison and limits of the dataset. The weights compile into the app. No training downloads are needed. To check the archived comparison without media, install NumPy and Pillow and run the following from the repository root.
+
+```sh
+python3 -m unittest discover -s eval -p 'test_*.py'
+python3 eval/round10_summary.py eval/r10
+```
+
+The summary regenerates three CSVs and prints performance veto counts. See [reproduction instructions](eval/ROUND-10.md#reproduction) for a fresh build of the historical engines and replay of these now-spent takes.
+
 ### Round 9 paired evaluation
 
 The [protocol](eval/ROUND-9-PROTOCOL.md) gives the freeze order, source credits, training recipe, guide rules and scoring matrix. All 38 evaluated recordings are now spent. The checked-in weights are compiled into the shared Swift package. No training downloads are needed to build the apps. To check the archived results without media, run the following commands. The gate returns 1 for the documented performance failures.
@@ -113,7 +124,7 @@ python3 -m unittest discover -s eval -p 'test_*.py'
 python3 eval/round9_gate.py eval/r9
 ```
 
-For a new replay, keep the local fixture and all archive members in their ignored paths. The comparison needs the R7 and R8 commits, SwiftPM, Python 3, FFmpeg and curl. Training also needs NumPy and the guide viewer needs Pillow.
+For the original R9 replay, use a separate checkout of `0822572`. Keep the local fixture and all archive members in their ignored paths. The comparison needs the R7 and R8 commits, SwiftPM, Python 3, FFmpeg and curl. Training also needs NumPy and the guide viewer needs Pillow.
 
 ```sh
 python3 eval/greatest_hits.py --scenes --fresh
@@ -206,14 +217,19 @@ The range fetch avoids downloading an hour of video. FFmpeg may warn about the t
 
 ### Offscreen screenshots
 
-Run `./scripts/render.sh` after the Release Mac build with the fixture present. It crops frame 971 to remove the source caption and transforms the original polygons into preview coordinates. The shared SwiftUI views draw `r9-mac-*` and `r9-ios-*` previews under `build/screenshots/`, including Starter, Learn zones, Connect and paired states. These are offscreen Mac renders. They use an example invitation and an empty placeholder for the secure field. The desktop preview defaults to the [Round 6 timing example](eval/r6/audio.txt). The iPhone layout leaves device timing unavailable.
+Run `./scripts/render.sh` after the Release Mac build with the fixture present. It crops frame 971 to remove the source caption and transforms the original polygons into preview coordinates. The shared SwiftUI views draw `r10-mac-*` and `r10-ios-*` previews under `build/screenshots/`, including Starter, Learn zones, Quick check, results, Record, free play, saved takes and pairing. The example responses and counts are simulated. These are offscreen Mac renders. They use an example invitation and an empty placeholder for the secure field. The desktop preview defaults to the [Round 6 timing example](eval/r6/audio.txt). The iPhone layout leaves device timing unavailable.
 
-### Add a guided take
+### Check accuracy and record a playtest
 
-Select **Mic + camera**, go live and finish editing. Choose the record-circle **Guide** control, then play each prompt once as the marker fills. The standard sequence is eight snare hits, eight hi-hats and eight right kicks. The app saves a folder in Documents/Couch Drums. On iPhone, move the folder from Files or use Finder file sharing. The take contains private audio and low-resolution camera frames.
+1. Pick **Mic + camera**, choose a layout, draw the physical zones and **Go live**. Keep the camera fixed, finish the first-run checks and use **Learn zones**. Repeat Learn zones for pre-R10 setups. Leave Sensor Mode off on the recording device.
+2. Choose **Quick check** above the live image or in **Settings → Practice**. Hit the highlighted object once when **Tap** appears. Each physical zone gets two prompts. Hits counts answered prompts over all closed prompts. Right zone counts correct first responses over answered prompts. Other notes count as extras. No recording is written. A missed cue can reflect the player's timing too.
+3. Press **Record** in the transport for six prompts per zone and 30 seconds of free play. The record-circle icon is in the right column on a landscape phone. Try singles, doubles, simultaneous hand and foot hits, and a few seconds of silence. **Finish** saves early. Keep the app open until the movie finishes exporting.
+4. Use **Show in Finder** on Mac or open **Files → On My iPhone → Couch Drums** on iPhone. Look in the **Couch Drums** folder in the app's Documents directory for `Playtest-*.drumsession`. Keep the whole folder together. It includes private mic and camera data. The app never uploads it.
+
+Open `Review.mov` to inspect the grayscale camera and microphone together. If export is interrupted, the raw files still support replay. The metadata includes the full setup, cue times, suggested labels, event input and output times, levels, the free-play boundary and queue drops. The CLI scores only the prompted portion of new takes. Replace the example path with the saved folder.
 
 ```sh
-"$bin" session "$HOME/Documents/Couch Drums/Take-1234567890.drumsession" --compare
+"$bin" session "$HOME/Documents/Couch Drums/Playtest-EXAMPLE.drumsession" --compare --matrix
 ```
 
 For a repeatable check without hardware, use a new output path. Generated frames and impulses pass through the shared tracker, mixer, recording rings, prompt labeller and replay. This check never opens the mic or camera.
@@ -223,7 +239,7 @@ For a repeatable check without hardware, use a new output path. Generated frames
 "$bin" session build/r3/check.drumsession --compare --matrix
 ```
 
-Each folder contains a `session.json` setup, frame and event timeline, `camera.gray` luma frames, `mic.f32` mono PCM, and `speaker.f32` time-aligned output envelope. New recordings also store the peak first difference in `slope.f32` to distinguish sharp taps from bass-heavy returns. Older bundles use the level gate alone. Synthetic bundles mark `speaker.f32` as raw monitor PCM. Float data is little-endian. Replay uses recorded frame arrivals and the detector block size by default. The CLI reports both original scheduled output and recomputed results when available. Prompt labels use a separate peak-rise search within 270 ms of each cue. Silent prompts are skipped. Review these approximate labels before treating them as reference data.
+Each folder contains a `session.json` setup, frame and event timeline, `camera.gray` luma frames, `mic.f32` mono PCM, and `speaker.f32` time-aligned output envelope. New recordings also store the peak first difference in `slope.f32` to distinguish sharp taps from bass-heavy returns. Older bundles use the level gate alone. Synthetic bundles mark `speaker.f32` as raw monitor PCM. Float data is little-endian. Replay uses recorded frame arrivals and the detector block size by default. The CLI reports both original scheduled output and recomputed results when available. Suggested labels use a separate microphone peak-rise search within 340 ms of each cue (270 ms for legacy takes), shortened at fast tempos. Silent prompts are skipped. Review these approximate labels before treating them as reference data.
 
 ### Optional ENST-Drums adapter and rights
 
