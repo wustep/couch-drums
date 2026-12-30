@@ -93,9 +93,9 @@ final class ProductionTests: XCTestCase {
         XCTAssertEqual(VisionModel.selected, .automatic)
         let lags = [0, 0.03, 0.05, 0.08]
         XCTAssertEqual(
-            lags.map { VisionModel.selected.resolved(horizon: $0) },
+            lags.map { VisionModel.round4.resolved(horizon: $0) },
             [.conservative, .temporal, .temporal, .conservative])
-        for model in VisionModel.allCases where model != .automatic {
+        for model in VisionModel.allCases where model != .round4 {
             XCTAssertTrue(lags.allSatisfy { model.resolved(horizon: $0) == model })
         }
         let x = Array(repeating: 0.0, count: 1 + 24 * MotionWeights.offsets.count)

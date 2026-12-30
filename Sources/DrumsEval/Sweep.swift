@@ -9,14 +9,35 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
     let labels = data.session.labels
     var pipeline = pipeline
     pipeline.useArrivalTimes = false
-    for model in VisionModel.allCases {
+    let r5 = args.contains("--r5")
+    let profiles = try option("--profiles").map {
+        try JSONDecoder().decode([[String: [Float]]].self, from: Data(contentsOf: URL(fileURLWithPath: $0)))
+    }
+    if profiles != nil && (split == nil || profiles?.count != 4) { throw BenchError.invalid }
+    let models: [VisionModel] =
+        r5
+        ? [.round4, .limbs, .automatic] + (profiles == nil ? [] : [.guided])
+        : VisionModel.allCases.filter { $0 != .guided }
+    var raw: [Double]?
+    for model in models {
         pipeline.model = model
-        for ms in [0, 30, 50, 80] {
+        for (bin, ms) in [0, 30, 50, 80].enumerated() {
+            var take = data
+            if model == .guided, let profiles {
+                for (i, zone) in data.session.setup.zones.enumerated() {
+                    if let example = profiles[bin][zone.id] {
+                        guard let profile = VisualProfile(examples: [example]) else { throw BenchError.invalid }
+                        take.session.setup.zones[i].visual = profile
+                    }
+                }
+            }
             pipeline.delay = Double(ms) / 1000
-            for prediction in [false, true] {
+            for prediction in (r5 ? [true] : [false, true]) {
                 if args.contains("--blocks") && (!prediction || ms == 0) { continue }
                 pipeline.predict = prediction
-                let trial = try pipeline.run(data)
+                let trial = try pipeline.run(take)
+                if let raw, raw != trial.onsets { throw BenchError.invalid }
+                raw = trial.onsets
                 for part in parts {
                     let score =
                         split?.score(part, reference: labels, predicted: trial.hits)
@@ -27,7 +48,12 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
                         }
                         blocks(score, pipeline: pipeline, start: split.boundary, end: end)
                     } else {
-                        row(data, pipeline, part, score, trial)
+                        let times = Set(labels.map(\.time)).map { Hit($0, "", 0) }
+                        let predicted = trial.onsets.map { Hit($0, "", 0) }
+                        let onset =
+                            split?.score(part, reference: times, predicted: predicted)
+                            ?? Score(reference: times, predicted: predicted)
+                        row(data, pipeline, part, score, trial, onset)
                     }
                 }
             }
@@ -36,10 +62,11 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
 }
 
 let header =
-    "scene,split,trigger,quantum,model,lag_ms,predict,expected,detected,matched,correct,precision,recall,f1,zone,zoned_f1,velocity_mae,complete,chords,pairs,triples,snare,crash1,crash2,video_p50_ms,video_p95_ms,audio_p95_ms"
+    "scene,split,trigger,quantum,model,lag_ms,predict,expected,detected,matched,correct,precision,recall,f1,zone,zoned_f1,velocity_mae,complete,chords,pairs,triples,leftKick,rightKick,snare,rackTom,floorTom,hiHat,ride,crash1,crash2,macro,minimum,completion,raw_onsets,onset_f1,gate_failures,video_p50_ms,video_p95_ms,audio_p95_ms"
 
 private func row(
-    _ data: Replay, _ pipeline: Evaluation, _ part: ChronologicalSplit.Part, _ score: Score, _ trial: Trial
+    _ data: Replay, _ pipeline: Evaluation, _ part: ChronologicalSplit.Part, _ score: Score, _ trial: Trial,
+    _ onset: Score
 ) {
     func quantile(_ values: [Double], _ q: Double) -> Double {
         values.isEmpty ? 0 : values.sorted()[Int((Double(values.count - 1) * q).rounded())] * 1000
@@ -55,10 +82,11 @@ private func row(
         decimals)
     let chords = [counts.complete, counts.total, score.chords(size: 2).complete, score.chords(size: 3).complete]
         .map(String.init)
-    let detail = ["snare", "crash1", "crash2"].map { name in
-        let refs = score.pairs.filter { $0.reference.zone == name }
-        return "\(refs.filter { $0.prediction?.zone == name }.count)/\(refs.count)"
-    }
+    var detail = Instrument.allCases.map { score.detail($0.rawValue) }
+    detail += [
+        decimals(score.macro), decimals(score.minimum), score.completion.map(decimals) ?? "",
+        String(onset.detected), decimals(onset.f1), score.gateFailures.joined(separator: "|"),
+    ]
     let costs = [
         quantile(trial.videoCosts, 0.5), quantile(trial.videoCosts, 0.95), quantile(trial.audioCosts, 0.95),
     ].map(decimals)

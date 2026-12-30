@@ -9,7 +9,7 @@ public struct Focus: Equatable {
 }
 
 public enum VisionModel: String, CaseIterable, Sendable {
-    case automatic
+    case automatic, round4, limbs, guided
     /// The Round 2 camera's pre-audio proposal.
     case regional
     /// Regional flow with a causal visual repetition predictor.

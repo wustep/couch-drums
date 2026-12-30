@@ -90,6 +90,7 @@ extension Setup {
         for i in zones.indices {
             zones[i].calibration = Calibration()
             zones[i].cameraOnly = false
+            zones[i].visual = nil
         }
     }
 }

@@ -22,30 +22,42 @@ public struct Score {
         // Greedy nearest-time assignment without replacement. Simultaneous
         // ties prefer matching the right member of a chord.
         let refs = reference.sorted { ($0.time, $0.zone) < ($1.time, $1.zone) }
-        let events = predicted.sorted { ($0.time, $0.zone) < ($1.time, $1.zone) }
+        // Resolve the time assignment before disambiguating equal-time
+        // voices. An alphabetically earlier wrong voice must not consume
+        // the reference of a simultaneous correct one.
+        let groups = Dictionary(grouping: predicted, by: \.time)
         var used = [Int: Hit]()
         var unmatched: [Hit] = []
         var offsets = [Double]()
         var velocities = [Double]()
         var zones = 0
-        for event in events {
-            let candidates = refs.indices.filter {
-                used[$0] == nil && abs(refs[$0].time - event.time) <= tolerance
+        for time in groups.keys.sorted() {
+            let group = groups[time]!
+            let available = refs.indices.filter { used[$0] == nil && abs(refs[$0].time - time) <= tolerance }
+            let nearest = available.map { abs(refs[$0].time - time) }.min()
+            let names = Set(available.filter { abs(refs[$0].time - time) == nearest }.map { refs[$0].zone })
+            let events = group.sorted {
+                (names.contains($0.zone) ? 0 : 1, $0.zone) < (names.contains($1.zone) ? 0 : 1, $1.zone)
             }
-            guard
-                let j = candidates.min(by: { a, b in
-                    let da = abs(refs[a].time - event.time)
-                    let db = abs(refs[b].time - event.time)
-                    return da == db ? (refs[a].zone == event.zone && refs[b].zone != event.zone) : da < db
-                })
-            else {
-                unmatched.append(event)
-                continue
+            for event in events {
+                let candidates = refs.indices.filter {
+                    used[$0] == nil && abs(refs[$0].time - event.time) <= tolerance
+                }
+                guard
+                    let j = candidates.min(by: { a, b in
+                        let da = abs(refs[a].time - event.time)
+                        let db = abs(refs[b].time - event.time)
+                        return da == db ? (refs[a].zone == event.zone && refs[b].zone != event.zone) : da < db
+                    })
+                else {
+                    unmatched.append(event)
+                    continue
+                }
+                used[j] = event
+                offsets.append(event.time - refs[j].time)
+                if event.zone == refs[j].zone { zones += 1 }
+                velocities.append(abs(Double(event.velocity) - Double(refs[j].velocity)))
             }
-            used[j] = event
-            offsets.append(event.time - refs[j].time)
-            if event.zone == refs[j].zone { zones += 1 }
-            velocities.append(abs(Double(event.velocity) - Double(refs[j].velocity)))
         }
         pairs = refs.enumerated().map { ($0.element, used[$0.offset]) }
         extras = unmatched
@@ -57,6 +69,7 @@ public struct Score {
 }
 
 public struct Trial {
+    public var onsets: [Double] = []
     public var hits: [Hit] = []
     public var videoCosts: [Double] = []
     public var audioCosts: [Double] = []
@@ -152,6 +165,7 @@ public struct Evaluation {
                 frameIndex += 1
             }
         }
+        trial.onsets = onsets.map(\.time)
         for onset in onsets {
             try advance(until: onset.time + setup.lookAhead)
             let routes = focus.zones
@@ -203,4 +217,42 @@ extension Score {
         }
         return (groups.filter { $0.allSatisfy { $0.reference.zone == $0.prediction?.zone } }.count, groups.count)
     }
+}
+
+extension Score {
+    public struct ZoneCount {
+        public var correct = 0
+        public var total = 0
+        public var recall: Double? { total == 0 ? nil : Double(correct) / Double(total) }
+        public var ratio: String { "\(correct)/\(total)" }
+    }
+    public var perZone: [String: ZoneCount] {
+        var counts: [String: ZoneCount] = [:]
+        for (ref, pred) in pairs {
+            counts[ref.zone, default: ZoneCount()].total += 1
+            if pred?.zone == ref.zone { counts[ref.zone, default: ZoneCount()].correct += 1 }
+        }
+        return counts
+    }
+    public var macro: Double {
+        let rates = perZone.values.compactMap(\.recall)
+        return rates.reduce(0, +) / Double(max(1, rates.count))
+    }
+    public var minimum: Double { perZone.values.compactMap(\.recall).min() ?? 0 }
+    public var completion: Double? {
+        let n = chords()
+        return n.total == 0 ? nil : Double(n.complete) / Double(n.total)
+    }
+    /// Every supported pad, even a one-shot crash, participates. A set
+    /// without chords cannot certify polyphony on its own.
+    public var gateFailures: [String] {
+        var reasons = [String]()
+        if macro < 0.75 { reasons.append("macro") }
+        if minimum < 0.4 { reasons.append("minimum") }
+        if let completion, completion < 0.5 { reasons.append("chords") }
+        if f1 < 0.9 { reasons.append("note-F1") }
+        if zonedF1 < 0.75 { reasons.append("zoned-F1") }
+        return reasons
+    }
+    public func detail(_ id: String) -> String { perZone[id]?.ratio ?? "0/0" }
 }

@@ -303,6 +303,11 @@ public final class MotionTracker {
     public private(set) var descriptors = [[Double]]()
     private var forest = ContactForest()
     private var history = VisualHistory()
+    private var limbs = LimbTracker()
+    private var sparse = SparseApproach()
+    public func visualExample(zone: Int) -> [Float]? {
+        limbs.vectors.indices.contains(zone) ? limbs.vectors[zone] : nil
+    }
     private var repetition = Repetition()
     public init(_ setup: Setup) {
         mixedTriggers = setup.trigger == .fused && setup.zones.contains(where: \.cameraOnly)
@@ -323,6 +328,8 @@ public final class MotionTracker {
             lastHand = -1
             forest = ContactForest()
             history = VisualHistory()
+            limbs = LimbTracker()
+            sparse = SparseApproach()
             repetition = Repetition()
             descriptors = []
             background = frame.pixels
@@ -359,7 +366,7 @@ public final class MotionTracker {
         let horizon = predict ? max(0, lag) : 0
         let model = self.model.resolved(horizon: horizon)
         // Keep the causal window warm when camera age fluctuates across a boundary.
-        let temporal = self.model == .automatic || model == .temporal
+        let temporal = self.model == .round4 || model == .temporal
         let sustain = exp(-dt / 0.080)
         var candidates: [Candidate] = []
         descriptors.removeAll(keepingCapacity: true)
@@ -457,6 +464,17 @@ public final class MotionTracker {
                         }
                     }
                 }
+            }
+        }
+        if model == .automatic || model == .limbs || model == .guided {
+            limbs.advance(frame, previous: prev, zones: zones)
+            if model != .automatic || !limbs.isolated || zones.contains(where: { $0.visual != nil }) {
+                focus = limbs.classify(zones, lead: horizon)
+            } else if horizon >= 0.02,
+                let path = sparse.project(frame, resting: background, dt: dt, lag: horizon, zones: zones),
+                path.count > 1 || direct.isEmpty
+            {
+                focus = path
             }
         }
         let scene = Focus(focus)

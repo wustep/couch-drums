@@ -54,6 +54,7 @@ public struct Zone: Identifiable, Codable, Equatable, Sendable {
     public var points: [Point]
     public var calibration = Calibration()
     public var cameraOnly = false
+    public var visual: VisualProfile?
 
     public init(id: String = UUID().uuidString, name: String, instrument: Instrument, points: [Point]) {
         self.id = id
@@ -149,7 +150,8 @@ public struct Setup: Identifiable, Codable, Equatable, Sendable {
             (0...0.15).contains(lookAhead), (0...0.5).contains(lag), (0...0.25).contains(bleedDelay),
             (0...2).contains(bleedGain), (0.0001...1).contains(threshold),
             zones.allSatisfy({ zone in
-                !zone.id.isEmpty && zone.points.count >= 3 && zone.points.allSatisfy { $0 == $0.clipped }
+                (zone.visual?.valid ?? true) && !zone.id.isEmpty && zone.points.count >= 3
+                    && zone.points.allSatisfy { $0 == $0.clipped }
                     && zone.calibration.soft >= 0 && zone.calibration.hard > zone.calibration.soft
                     && zone.calibration.hard <= 1 && zone.calibration.hard >= zone.calibration.soft + 0.001
                     && (0.1...4).contains(zone.calibration.curve)

@@ -1,0 +1,6 @@
+0 ms · raw mic 169 groups 169 / 184 F1 0.9575070821529745 0/1/2/3 voices [0, 166, 3, 0] notes 172 matched 170 correct 130
+Signed threshold offset median 0.042000 ms  p95 6.708667 ms  n=169
+Absolute threshold offset median 4.645500 ms  p95 8.666333 ms  n=169
+30 ms · raw mic 169 groups 169 / 184 F1 0.9575070821529745 0/1/2/3 voices [0, 106, 54, 9] notes 241 matched 183 correct 122
+50 ms · raw mic 169 groups 169 / 184 F1 0.9575070821529745 0/1/2/3 voices [0, 97, 61, 11] notes 252 matched 181 correct 129
+80 ms · raw mic 169 groups 169 / 184 F1 0.9575070821529745 0/1/2/3 voices [0, 169, 0, 0] notes 169 matched 169 correct 98

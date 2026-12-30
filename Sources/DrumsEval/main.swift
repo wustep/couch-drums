@@ -6,9 +6,13 @@ let usage = """
     couch-drums-eval fixture MOVIE [LABELS] [--compare] [--matrix] [--pose] [--quantum N] [--delay MS] [--lookahead MS] [--camera]
     couch-drums-eval synthetic [--challenge] [--save DIRECTORY] [--compare] [--matrix] [--camera]
     couch-drums-eval session DIRECTORY [--compare] [--matrix] [--delay MS] [--lookahead MS] [--camera]
-    --model automatic|regional|flow|temporal|conservative|boosted, --no-prediction, --sweep (CSV, all models and lags)
+    --model automatic|round4|limbs|regional|flow|temporal|conservative|boosted, --no-prediction, --sweep (CSV, all models and lags)
     fixture also accepts --split full|dev|heldout|all
     fixture MOVIE --sweep --split heldout --blocks (paired 2 s block counts)
+    --sweep --r5 [--profiles FILE]   # R4, limb detector, automatic and optionally six-shot calibration
+    couch-drums-eval fixture MOVIE --audit OUT.csv
+    couch-drums-eval landmarks MOVIE
+    couch-drums-eval fields MOVIE OUT.f32
     couch-drums-eval training MOVIE FEATURES.json
     couch-drums-eval vision-trace MOVIE OUT.json
     couch-drums-eval ceiling MOVIE ROUTES.json
@@ -66,6 +70,16 @@ func report(_ name: String, _ trial: Trial, _ reference: [Hit], audioOnly: Bool 
                 score.velocityMAE))
     } else {
         print("timing only")
+    }
+    if !audioOnly {
+        let chords = score.chords()
+        print(
+            String(format: "Macro %.3f · min %.3f", score.macro, score.minimum), "· chords", chords.complete, "/",
+            chords.total, "· blocked by", score.gateFailures)
+        let names = Instrument.allCases.map(\.rawValue)
+        print(
+            (names + Set(score.perZone.keys).subtracting(names).sorted()).map { $0 + " " + score.detail($0) }
+                .joined(separator: "  "))
     }
     let signed = score.errors.reduce(0, +) / Double(max(1, score.matched))
     print("Absolute error", summarize(score.errors.map(abs)), String(format: "  bias %+.2f ms", signed * 1000))
@@ -186,9 +200,9 @@ do {
     case "vision-trace" where args.count == 3: try exportVision(args[1], to: URL(fileURLWithPath: args[2]))
     case "ceiling" where args.count == 3: try ceiling(args[1], routes: URL(fileURLWithPath: args[2]))
     case "tapping" where args.count == 3: try tapping(args[1], labels: URL(fileURLWithPath: args[2]))
-    case "fixture", "training":
+    case "fixture", "training", "landmarks", "fields":
         guard args.count >= 2 else { throw BenchError.invalid }
-        let training = args.first == "training"
+        let training = args.first != "fixture"
         let labels =
             !training && args.count > 2 && !args[2].hasPrefix("--")
             ? args[2] : "eval/labels/couch-drums-labels.json"
@@ -202,7 +216,13 @@ do {
         let data = try fixture(
             args[1], labels: split.select(hits, name == "dev" ? .dev : .full),
             before: name == "dev" ? split.boundary : nil, videoOnly: training)
-        if training {
+        if args.first == "fields" && args.count == 3 {
+            try exportFields(data, to: URL(fileURLWithPath: args[2]))
+        } else if args.first == "landmarks" {
+            try landmarkCheck(data)
+        } else if let output = option("--audit") {
+            try audit(data, split: split, output: URL(fileURLWithPath: output))
+        } else if training {
             guard args.count == 3 else { throw BenchError.invalid }
             try exportTraining(data, boundary: split.boundary, path: args[2])
         } else {
