@@ -1,0 +1,7 @@
+part,mode,before,after,won,tied,lost,net_notes,precision_pp,precision_low,precision_high,recall_pp,recall_low,recall_high
+fixed,vision,r8,r9,13,4,5,21,2.638,-1.198,6.531,2.983,-1.331,7.414
+fixed,assisted,r8,r9,15,3,4,14,1.759,-2.063,5.379,1.989,-2.32,6.084
+fixed,r9,vision,assisted,7,10,5,12,1.508,-1.618,5.391,1.705,-1.809,6.088
+blind,vision,r8,r9,6,6,4,-3,-0.896,-6.322,3.261,-1.068,-7.508,3.887
+blind,assisted,r8,r9,7,5,4,3,0.896,-5.263,6.077,1.068,-6.324,7.121
+blind,r9,vision,assisted,3,13,0,8,2.388,0.0,5.706,2.847,0.0,6.597

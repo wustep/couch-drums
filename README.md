@@ -2,7 +2,7 @@
 
 Play a couch, desk, stack of books or floor with sticks, hands or feet. The Mac and iPhone apps share a Swift package, a native audio engine, a polygon editor and the same setup files. Tap the illustrated pads to try the kits without enabling the camera.
 
-**[Round 8 results](eval/ROUND-8.md) · release blocked.** The onset detector matches 172 of 184 impact groups on the edited couch validation clip at 64 frames. Guided vision still completes only 3 of 24 chords at zero camera lag. Both apps use the same tracker, independent of instrument names and roles. The [release gate](eval/r8/gate.txt) covers eight new real takes and six synthetic performances. [Round 7](eval/ROUND-7.md) remains available for comparison.
+**[Round 9 results](eval/ROUND-9.md) · release blocked.** At 64 frames and zero camera delay, guided vision got 147 of 210 couch notes right and completed 7 of 24 chords. On 16 unseen recordings it got 178 of 281 notes right, three fewer than Round 8. Optional surface audio raised that to 186. The [paired evaluation](eval/ROUND-9-PROTOCOL.md) runs R7, R8 and R9 on the same 22 validation and 16 test takes. The [gate](eval/r9/gate.txt) records 308 failures in 352 cases. Read the [Round 8](eval/ROUND-8.md) and [Round 7](eval/ROUND-7.md) reports for the earlier experiments.
 
 ## Build and launch
 
@@ -47,7 +47,7 @@ The pad view, editor, JSON and mixer work independently of camera permission. Us
 ## Play and calibrate
 
 - Tap the illustrated pads or use **Q W E**, **A S D** and **Z X C** for the first three rows on Mac. Space toggles live play. The illuminated rim marks the latest pad. The history strip shows the latest velocity and recent hits.
-- Choose **Couch** or **Tabletop** at top left. Set the camera on a steady surface with the strike areas in view. Choose **Go live**. On Mac, Automatic tries Continuity Camera first. The settings panel also lists individual cameras.
+- Choose **Couch** (nine zones), **Starter** (five) or **Tabletop** at top left. For a saved library, find Starter under **Setups → New from template**. Starter groups both foot positions into one sound. It scored lower on the existing couch performance. Set the camera on a steady surface with the strike areas in view. Choose **Go live**. On Mac, Automatic tries Continuity Camera first. The settings panel also lists individual cameras.
 - Choose **Zones** to select and move a polygon. Drag a selected corner to reshape it. Choose **Add zone**, tap three or more corners, then **Close shape**. Select the zone name to rename, assign or remove it. **Re-anchor** keeps the tracked positions and learns fresh visual features. Texture helps. Reposition the corners manually after a large move.
 - Switch sound settings at the top. Choose **Mix** on Mac or the sliders on iPhone for kit selection, per-zone assignments, tuning in semitones, level, pan and velocity controls. **Duplicate setting** creates a separate mix. **Import sample** decodes up to ten seconds of audio supported by AVAudioFile, using the first channel. Importing a new file briefly stops the graph. Switching prepared settings is live.
 - Set **Soft** just above the quiet floor and **Hard** at a firm strike. Smaller curve values lift light hits. A single threshold controls mic sensitivity. Once the camera chooses the chord and the mic accepts a strike, a note below its soft floor plays at velocity 1. For pillows and quiet kicks, select **Camera only** globally or for an individual zone. Broad movement can cause extra camera-only notes. The gear opens input, latency, calibration and sensor controls.
@@ -55,7 +55,7 @@ The pad view, editor, JSON and mixer work independently of camera permission. Us
 - **Audio** selects a Mac input and output by persistent device ID or follows the system defaults. Choose 32, 64, 128 or 256 requested frames. Hardware may negotiate a different size. The active route shows the actual render quantum. Adjust master volume, toggle speaker rejection and set its strength. Run **Measure return** in a quiet room at playing volume after any change of speaker, device or placement. **Test** plays two short audible clicks to check the return and scheduling. Move the speakers away from the mic if it retriggers.
 - **Camera** selects a device, mirrors the preview and toggles polygons and anchoring. Mirroring keeps saved coordinates and touch targets aligned. Play and editing show the full camera frame. In portrait, a wide feed leaves room for tactile pads below it. Set camera lag to zero for measured frame age or clap visibly over a zone three times, about a second apart. A disconnected or stalled camera, audio interruption or route loss stops capture. Reconnect or choose a working device, then tap **Go live**.
 - **Playing** controls the trigger, sensitivity, threshold, retrigger guard and look-ahead. Sensitivity is the inverse log scale of the same threshold. The default guard is 16 ms. Hits within 60 ms also need a fresh attack above the decaying sound. Increase the guard if rebounds retrigger. Look-ahead starts at zero. More delay buys fresher camera frames. Choose a zone and play two soft and two firm taps to learn its velocity range. This does not train timbre or change zone selection.
-- **Learn zones** appears above the live camera in Mic + camera mode. The first-run guide also offers it after the clap and speaker checks. Tap the highlighted surface six times, about half a second apart. Check the advice, then choose **Next**, **Retry** or **Skip**. Learn at least two zones. The app can flag overlapping outlines, poor or similar motion and similar sounds. For a single target use **Playing → Learn a surface**. **Forget this surface** clears both profiles. Repeat after moving the camera, changing microphones or replacing a surface. Repeat any calibration saved before Round 8 to use the new profiles.
+- **Learn zones** appears above the live camera in Mic + camera mode. The first-run guide also offers it after the clap and speaker checks. Tap the highlighted surface six times, about half a second apart. Check the advice, then choose **Next**, **Retry** or **Skip**. Learn at least two zones. The app can flag overlapping outlines, poor or similar motion and similar sounds. For a single target use **Playing → Learn a surface**. **Forget this surface** clears both profiles. Repeat after moving the camera, changing microphones or replacing a surface. Repeat calibration saved before Round 9. Older layouts still open, but the learned visual features have changed.
 - **Use surface audio** starts off. Two or more calibrated mic zones are required. The first 5 ms of an impact can revise an uncertain camera choice when the guides sound distinct. Highly repeatable setups can recover two voices together. Direct contacts, existing visual chords and attacks dominated by the speaker reference retain the camera decision. This adds the capture window and a control queue wait. Guided recording and normal replay bypass this classifier. Local setups store numerical features. Import clears the profiles and consent.
 - **Practice** sets a 30–300 BPM metronome, click volume and optional four-beat count-in. The transport metronome works with the pads too. Use **Guide** for recording. **Connect** controls Mac Sensor Mode and a virtual CoreMIDI source on channel 10. Select Couch Drums in your DAW. Source active means the virtual endpoint was created. DAW reception is separate.
 - Device choices, preview controls, buffer request, volumes, BPM and count-in are local preferences. Detection and zone calibration travel with each setup. Live capture, network pairing, MIDI and audible clicks start off. **Reset to Defaults** stops the session and resets device choices, detection and calibration for the current setup while preserving saved kits, samples and polygons.
@@ -104,21 +104,27 @@ bin="$(swift build -c release --show-bin-path)/couch-drums-eval"
 
 In fixture and session replay the camera alone routes notes. The rendered soundtrack supplies onset timing and velocity. The shared `automatic` tracker scores each surface from local motion and checks for earlier repetitions when the camera is late. Sparse scenes retain geometric tip tracking. Zoned precision divides correctly timed, correctly assigned voices by **all emissions**. Zoned recall divides by **all reference strikes**. Per-zone recall includes misses. Raw onset F1 compares detected times with distinct impact groups.
 
-### Round 8 cross-scene evaluation
+### Round 9 paired evaluation
 
-The [prospective protocol](eval/ROUND-8-PROTOCOL.md) fixes the splits, sources, calibration, timing and release rules. The eight fresh takes and all Round 7 views are now previously evaluated. Keep downloaded originals under ignored `build/eval-media/`. The scripts use Python 3, NumPy, FFmpeg and curl.
+The [protocol](eval/ROUND-9-PROTOCOL.md) gives the freeze order, source credits, training recipe, guide rules and scoring matrix. All 38 evaluated recordings are now spent. The checked-in weights are compiled into the shared Swift package. No training downloads are needed to build the apps. To check the archived results without media, run the following commands. The gate returns 1 for the documented performance failures.
+
+```sh
+python3 -m unittest discover -s eval -p 'test_*.py'
+python3 eval/round9_gate.py eval/r9
+```
+
+For a new replay, keep the local fixture and all archive members in their ignored paths. The comparison needs the R7 and R8 commits, SwiftPM, Python 3, FFmpeg and curl. Training also needs NumPy and the guide viewer needs Pillow.
 
 ```sh
 python3 eval/greatest_hits.py --scenes --fresh
-python3 eval/oslo.py
-shasum -a 256 -c eval/r8/oslo.sha256
-python3 eval/oslo_rolls.py
-swift build -c release --product couch-drums-eval
-.build/release/couch-drums-eval fixture fixtures/couch-drums.mp4 --sweep --r7 --visual-guide --split validation
-./scripts/release-check.sh
+python3 eval/r9_data.py play
+shasum -a 256 -c eval/r7/media.sha256 eval/r8/media.sha256 eval/r9/play.sha256
+python3 eval/round9.py build/r9/results
+python3 eval/round9_summary.py build/r9/results
+python3 eval/round9_gate.py build/r9/results
 ```
 
-The release script tests the package, verifies source hashes and writes the full replay to `build/release-check/`. It returns nonzero for failed performance floors or invalid evidence. Check the archived scores with `python3 eval/release.py --round8` or the [historical Round 7 evidence](eval/ROUND-7-PROTOCOL.md) with `python3 eval/release.py`. After building both apps and the CLI, run `python3 eval/check_bundles.py` for signature, SDK, architecture and tracker checks. The inherited `--r7` flag selects the current automatic sweep. The optional `--visual-guide` adds earlier motion examples only.
+After building both apps and the Release CLI, run `python3 eval/check_bundles.py` to verify the Mac signature, simulator SDK, architecture and tracker symbols. The [previous release script](scripts/release-check.sh) runs the Round 8 matrix. Use `python3 eval/release.py --round8` or `python3 eval/release.py` for the archived R8 and R7 scores.
 
 ### Historical Round 6 experiments
 
@@ -200,7 +206,7 @@ The range fetch avoids downloading an hour of video. FFmpeg may warn about the t
 
 ### Offscreen screenshots
 
-Run `./scripts/render.sh` after the Release Mac build with the fixture present. It crops frame 971 to remove the source caption and transforms the original polygons into preview coordinates. The shared SwiftUI views draw `r8-mac-*` and `r8-ios-*` previews under `build/screenshots/`, including Learn zones, Connect and paired states. These are offscreen Mac renders. They use an example invitation and an empty placeholder for the secure field. The desktop preview defaults to the [Round 6 timing example](eval/r6/audio.txt). The iPhone layout leaves device timing unavailable.
+Run `./scripts/render.sh` after the Release Mac build with the fixture present. It crops frame 971 to remove the source caption and transforms the original polygons into preview coordinates. The shared SwiftUI views draw `r9-mac-*` and `r9-ios-*` previews under `build/screenshots/`, including Starter, Learn zones, Connect and paired states. These are offscreen Mac renders. They use an example invitation and an empty placeholder for the secure field. The desktop preview defaults to the [Round 6 timing example](eval/r6/audio.txt). The iPhone layout leaves device timing unavailable.
 
 ### Add a guided take
 
