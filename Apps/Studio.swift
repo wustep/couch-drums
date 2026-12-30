@@ -75,6 +75,13 @@ final class Studio: ObservableObject {
     @Published var vertices: [Point] = []
     @Published var history: [Flash] = []
     @Published var latency: Double?
+    @Published var bufferInterval: Double?
+    @Published var acousticPeak: Double?
+    #if os(macOS)
+    @Published var hardware: HardwareLatency?
+    #else
+    @Published var sessionIO: Double?
+    #endif
     @Published var cameraAge: Double?
     @Published var prompt = ""
     @Published var lastTake: URL?
@@ -82,6 +89,7 @@ final class Studio: ObservableObject {
     @Published var calibrating = false
     @Published var testingEcho = false
     @Published var testingLatency = false
+    private var probeCalibration: ProbeCalibration?
     @Published var sensor = false
     @Published var linkStatus = ""
     @Published var pairingCode = ""
@@ -166,6 +174,15 @@ final class Studio: ObservableObject {
     private func beginAudio(input: Bool) throws {
         if audio.running && audio.hasInput == input { return }
         try audio.start(input: input)
+        latency = nil
+        bufferInterval = nil
+        acousticPeak = nil
+        #if os(macOS)
+        hardware = audio.hardwareLatency
+        #else
+        let route = AVAudioSession.sharedInstance()
+        sessionIO = input ? route.inputLatency + route.outputLatency : nil
+        #endif
         startPolling()
         configure()
     }
@@ -237,6 +254,10 @@ final class Studio: ObservableObject {
     func stopLive() {
         if guiding { finishTake() }
         live = false
+        testingLatency = false
+        testingEcho = false
+        probeCalibration = nil
+        acousticPeak = nil
         videoReady = false
         calibrating = false
         timer?.cancel()
@@ -244,6 +265,7 @@ final class Studio: ObservableObject {
         camera.stop()
         audio.stop()
         latency = nil
+        bufferInterval = nil
         cameraAge = nil
         lastFocus = nil
         prompt = ""
@@ -297,7 +319,11 @@ final class Studio: ObservableObject {
     private func poll() {
         while let event = audio.poll() {
             guard setup.zones.indices.contains(event.zone) else { continue }
-            if event.mic && event.latency >= 0 && event.latency < 1 { latency = event.latency }
+            let verified = !testingLatency || probeCalibration?.matches(event.input - audio.probeTime) == true
+            if verified && event.mic && event.latency >= 0 && event.latency < 1 {
+                latency = event.latency
+                bufferInterval = event.output - event.inputBlock
+            }
             if testingLatency { continue }
             if calibrating {
                 if event.mic && event.input - lastClap > 0.55 {
@@ -365,31 +391,51 @@ final class Studio: ObservableObject {
         guard canRecord, !testingLatency, !testingEcho else { return }
         testingLatency = true
         latency = nil
+        bufferInterval = nil
+        acousticPeak = nil
+        probeCalibration = nil
         var test = Setup.desk
         test.trigger = .camera
-        test.threshold = 0.002
         test.zones[0].calibration = Calibration(soft: 0.001, hard: 0.025)
         var mix = Mix(.snare)
         mix.level = 0.18
         test.sounds[0].channels[test.zones[0].id] = mix
         audio.configure(test)
-        audio.probe(trigger: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            guard let self else { return }
-            self.testingLatency = false
-            self.configure()
-            if self.latency == nil {
-                self.message = "No mic response. Try a quiet room and audible speaker volume."
+        audio.probe()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) { [weak self] in
+            guard let self, self.testingLatency else { return }
+            guard let echo = self.audio.echo, let calibration = ProbeCalibration(returns: [echo]) else {
+                self.finishLatencyTest()
+                return
             }
+            self.acousticPeak = calibration.peakDelay
+            self.probeCalibration = calibration
+            test.threshold = calibration.threshold
+            self.audio.configure(test)
+            self.audio.probe(trigger: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.finishLatencyTest()
+            }
+        }
+    }
+    private func finishLatencyTest() {
+        guard testingLatency else { return }
+        testingLatency = false
+        probeCalibration = nil
+        configure()
+        if latency == nil {
+            message = "No verified click response. Try a quiet room and audible speaker volume."
         }
     }
     func testEcho() {
         testingEcho = true
+        acousticPeak = nil
         audio.probe()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            guard let self else { return }
+            guard let self, self.testingEcho else { return }
             self.testingEcho = false
             if let echo = self.audio.echo {
+                self.acousticPeak = echo.delay
                 self.setup.bleedDelay = echo.delay
                 self.setup.bleedGain = min(2, max(0.02, echo.gain * 1.55))
             } else {

@@ -7,6 +7,7 @@
 
 struct CDHAL {
     AudioUnit input, output;
+    AudioDeviceID inputID, outputID;
     CDKit *kit;
     double scale;
     float pcm[8192];
@@ -49,6 +50,7 @@ static OSStatus configure(CDHAL *s, bool input, double *rate) {
     UInt32 size=sizeof(device);
     CHECK(AudioObjectGetPropertyData(kAudioObjectSystemObject,&prop,0,NULL,&size,&device));
     CHECK(AudioUnitSetProperty(*unit,kAudioOutputUnitProperty_CurrentDevice,kAudioUnitScope_Global,0,&device,size));
+    if(input) s->inputID=device; else s->outputID=device;
     AudioStreamBasicDescription native={0};
     size=sizeof(native);
     CHECK(AudioUnitGetProperty(*unit,kAudioUnitProperty_StreamFormat,
@@ -83,6 +85,7 @@ CDHAL *cd_halStart(CDKit *kit,bool input,double *inRate,double *outRate,int *sta
     if(*status) { cd_halStop(s); return NULL; }
     return s;
 }
+uint32_t cd_halDevice(CDHAL *s, bool input) { return input ? s->inputID : s->outputID; }
 void cd_halStop(CDHAL *s) {
     if (s->input) {
         AudioOutputUnitStop(s->input);

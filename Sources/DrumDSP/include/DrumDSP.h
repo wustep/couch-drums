@@ -29,6 +29,7 @@ typedef struct {
     int zone, velocity;
     float peak;
     bool mic;
+    double inputBlock, accepted, scheduled;
 } CDEvent;
 typedef struct { double time; int count; float samples[256], speaker[256], slope[256]; } CDAudio;
 void cd_settings(CDKit *s, float threshold, double delay, float bleed, double lookAhead, bool listen);
@@ -45,6 +46,7 @@ const float *cd_slope(const CDAudio *audio);
 void cd_mute(CDKit *s, bool mute);
 void cd_probe(CDKit *s, bool trigger);
 double cd_echo(CDKit *s);
+double cd_probeTime(CDKit *s);
 float cd_echoGain(CDKit *s);
 int cd_buffer(CDKit *s);
 int cd_inputBuffer(CDKit *s);
@@ -61,5 +63,6 @@ AVAudioSourceNode * cd_source(CDKit * kit, AVAudioFormat * format);
 typedef struct CDHAL CDHAL;
 CDHAL * _Nullable cd_halStart(CDKit * _Nonnull kit, bool input, double * _Nonnull inRate,
                               double * _Nonnull outRate, int * _Nonnull status);
+uint32_t cd_halDevice(CDHAL * _Nonnull session, bool input);
 void cd_halStop(CDHAL * _Nonnull session);
 #endif

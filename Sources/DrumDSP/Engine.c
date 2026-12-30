@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <stdatomic.h>
 #include <math.h>
+#include <mach/mach_time.h>
 #include <string.h>
 
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2 && ATOMIC_LLONG_LOCK_FREE == 2, "Requires lock-free atomics");
@@ -11,6 +12,7 @@ typedef struct { Sample sample; double position, step; float l, r; } Voice;
 // The camera supplies one complete chord. Audio can set timing and
 // velocity but has no alternate routes to choose from.
 typedef struct { CDChord chord; int velocity; double time; } Command;
+typedef struct { CDOnset onset; double block, accepted; } Attack;
 typedef struct { _Atomic unsigned head, tail; } Cursor;
 
 // Each ring has one producer and one consumer. All indices wrap modulo a
@@ -37,7 +39,8 @@ struct CDKit {
     float lastL, lastR;
     _Atomic uint64_t bins[history];
     Cursor attacksPos, commandsPos, eventsPos, audioPos;
-    CDOnset attacks[capacity];
+    double scale;
+    Attack attacks[capacity];
     Command commands[capacity], focus;
     CDEvent events[capacity];
     CDAudio audio[capacity];
@@ -96,6 +99,9 @@ static Sample synth(int kit, int drum, int layer, int alt) {
 
 CDKit *cd_create(void) {
     CDKit *s = calloc(1,sizeof(CDKit));
+    mach_timebase_info_data_t info;
+    mach_timebase_info(&info);
+    s->scale = 1e-9 * info.numer / info.denom;
     s->probeIndex = 480;
     s->focus.chord=(CDChord){{.zone=-1},{.zone=-1},{.zone=-1}};
     s->inputRate=s->outputRate=48000;
@@ -170,6 +176,7 @@ const float *cd_slope(const CDAudio *audio) { return audio->slope; }
 void cd_mute(CDKit *s, bool mute) { s->muted=mute; }
 void cd_probe(CDKit *s, bool trigger) { s->measure=trigger; s->echo=0; s->echoGain=0; s->probe=true; }
 double cd_echo(CDKit *s) { return s->echo; }
+double cd_probeTime(CDKit *s) { return s->probeTime; }
 float cd_echoGain(CDKit *s) { return s->echoGain; }
 int cd_inputBuffer(CDKit *s) { return s->inputFrames; }
 int cd_buffer(CDKit *s) { return s->frames; }
@@ -225,7 +232,7 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
             if (s->measure && t >= probe && t-probe < .12) {
                 CDOnset onset=cd_detect(&s->detector,x+i,n,t,s->inputRate,s->threshold,0,INFINITY);
                 if (onset.peak>0) {
-                    PUSH(attacks,onset);
+                    PUSH(attacks,((Attack){onset,time,mach_absolute_time()*s->scale}));
                     s->measure=false;
                 }
             }
@@ -239,10 +246,11 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
         float slope;
         float peak=reference(s,t,&slope);
         CDOnset onset=cd_detect(&s->detector,x+i,n,t,s->inputRate,s->threshold,peak,slope);
-        if (onset.peak>0) PUSH(attacks,onset);
+        if (onset.peak>0) PUSH(attacks,((Attack){onset,time,mach_absolute_time()*s->scale}));
     }
 }
-static void fire(CDKit *s, CDRoute r, int velocity, float peak, double time, double output, bool mic) {
+static void fire(CDKit *s, CDRoute r, int velocity, float peak, double time, double output, const Attack *attack) {
+    bool mic=attack!=NULL;
     if (r.zone<0 || r.sample<0 || r.sample>=sounds+s->customCount) return;
     if (mic) velocity=fmaxf(1,cd_velocity(peak,r.soft,r.hard,r.curve));
     if (velocity<=0) return;
@@ -259,6 +267,11 @@ static void fire(CDKit *s, CDRoute r, int velocity, float peak, double time, dou
             gain*sqrtf(.5f*(1-r.pan)),gain*sqrtf(.5f*(1+r.pan))};
     }
     CDEvent event={time,output,r.zone,velocity,peak,mic};
+    if(attack) {
+        event.inputBlock=attack->block;
+        event.accepted=attack->accepted;
+        event.scheduled=mach_absolute_time()*s->scale;
+    }
     PUSH(events,event);
 }
 void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
@@ -266,18 +279,18 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
     for (int i=0;i<capacity;i++) {
         Command *p=PEEK(commands);
         if(!p) break;
-        if(p->velocity) fire(s,p->chord.a,p->velocity,0,p->time,time,false);
+        if(p->velocity) fire(s,p->chord.a,p->velocity,0,p->time,time,NULL);
         else s->focus=*p;
         POP(commands);
     }
     for(int i=0;i<capacity;i++) {
-        CDOnset *p=PEEK(attacks);
-        if(!p || time<p->time+s->lookAhead) break;
+        Attack *p=PEEK(attacks);
+        if(!p || time<p->onset.time+s->lookAhead) break;
         CDChord *chord=&s->focus.chord;
-        float peak=cd_splitPeak(p->peak,1+(chord->b.zone>=0)+(chord->c.zone>=0));
-        fire(s,chord->a,0,peak,p->time,time,true);
-        fire(s,chord->b,0,peak,p->time,time,true);
-        fire(s,chord->c,0,peak,p->time,time,true);
+        float peak=cd_splitPeak(p->onset.peak,1+(chord->b.zone>=0)+(chord->c.zone>=0));
+        fire(s,chord->a,0,peak,p->onset.time,time,p);
+        fire(s,chord->b,0,peak,p->onset.time,time,p);
+        fire(s,chord->c,0,peak,p->onset.time,time,p);
         POP(attacks);
     }
     if(atomic_exchange(&s->probe,false)) { s->probeIndex=0; s->probeTime=time; }

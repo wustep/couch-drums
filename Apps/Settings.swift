@@ -207,6 +207,10 @@ struct SettingsSheet: View {
             Slider(value: value, in: 0...maximum).accessibilityLabel(title)
         }
     }
+    private func duration(_ seconds: Double) -> String {
+        String(format: "%.2f ms", seconds * 1000)
+    }
+
     @ViewBuilder private var preferences: some View {
         Section("Input") {
             Picker("Trigger", selection: Binding(get: { studio.setup.trigger }, set: studio.setTrigger)) {
@@ -232,16 +236,47 @@ struct SettingsSheet: View {
                 studio.testEcho()
             }
             .disabled(!studio.canRecord || studio.testingEcho || studio.testingLatency)
-            Button(studio.testingLatency ? "Measuring…" : "Test mic to output", systemImage: "stopwatch") {
-                studio.testLatency()
-            }.disabled(!studio.canRecord || studio.testingEcho || studio.testingLatency)
+            if let measured = studio.acousticPeak {
+                LabeledContent("Acoustic return peak", value: duration(measured))
+            }
             millis("Return delay", $studio.setup.bleedDelay, 0.25)
             adjust("Rejection", $studio.setup.bleedGain, 0...2)
+        }
+        Section("Audio timing") {
+            Button(studio.testingLatency ? "Measuring…" : "Test DSP scheduling", systemImage: "stopwatch") {
+                studio.testLatency()
+            }.disabled(!studio.canRecord || studio.testingEcho || studio.testingLatency)
             if studio.live {
                 Text(studio.quanta).foregroundStyle(.secondary).font(.caption)
-                if let latency = studio.latency {
-                    LabeledContent("Mic to output", value: String(format: "%.2f ms", latency * 1000))
+                if let interval = studio.bufferInterval {
+                    LabeledContent("Input to output buffers", value: duration(interval))
                 }
+                if let latency = studio.latency {
+                    LabeledContent("DSP scheduling", value: duration(latency))
+                }
+                #if os(macOS)
+                if let route = studio.hardware {
+                    LabeledContent("Input hardware", value: duration(route.input.hardware))
+                    LabeledContent("Output hardware", value: duration(route.output.hardware))
+                    LabeledContent("Safety in DSP", value: duration(route.safety))
+                    if let latency = studio.latency {
+                        LabeledContent(
+                            "Estimated round trip", value: duration(route.estimatedRoundTrip(scheduling: latency))
+                        )
+                        .fontWeight(.medium)
+                    }
+                } else {
+                    Text("Hardware timing unavailable").foregroundStyle(.secondary)
+                }
+                #else
+                if let io = studio.sessionIO {
+                    LabeledContent("iOS session I/O", value: duration(io))
+                }
+                #endif
+                Text(
+                    "DSP runs from the mic onset timestamp to the scheduled output buffer. The acoustic return is measured separately."
+                )
+                .font(.caption).foregroundStyle(.secondary)
             }
         }
         Section("Mac Sensor Mode") {

@@ -14,13 +14,21 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
         for ms in [0, 30, 50, 80] {
             pipeline.delay = Double(ms) / 1000
             for prediction in [false, true] {
+                if args.contains("--blocks") && (!prediction || ms == 0) { continue }
                 pipeline.predict = prediction
                 let trial = try pipeline.run(data)
                 for part in parts {
                     let score =
                         split?.score(part, reference: labels, predicted: trial.hits)
                         ?? Score(reference: labels, predicted: trial.hits)
-                    row(data, pipeline, part, score, trial)
+                    if args.contains("--blocks") {
+                        guard let split, part == .heldout, let end = data.session.frameTimes.last else {
+                            throw BenchError.invalid
+                        }
+                        blocks(score, pipeline: pipeline, start: split.boundary, end: end)
+                    } else {
+                        row(data, pipeline, part, score, trial)
+                    }
                 }
             }
         }
@@ -56,4 +64,25 @@ private func row(
     ].map(decimals)
     let fields = info + totals + metrics + chords + detail + costs
     print(fields.joined(separator: ","))
+}
+
+/// Preserve the original matching across block edges. Count each assignment
+/// with its reference, and each unmatched extra with its own timestamp.
+private func blocks(_ score: Score, pipeline: Evaluation, start: Double, end: Double) {
+    let count = max(1, Int(ceil((end - start) / 2)))
+    var totals = Array(repeating: (expected: 0, detected: 0, correct: 0), count: count)
+    func bin(_ time: Double) -> Int { min(count - 1, max(0, Int((time - start) / 2))) }
+    for (reference, prediction) in score.pairs {
+        let i = bin(reference.time)
+        totals[i].expected += 1
+        if let prediction {
+            totals[i].detected += 1
+            if reference.zone == prediction.zone { totals[i].correct += 1 }
+        }
+    }
+    for hit in score.extras { totals[bin(hit.time)].detected += 1 }
+    for (i, row) in totals.enumerated() {
+        let ms = Int((pipeline.delay * 1000).rounded())
+        print("\(pipeline.model.rawValue),\(ms),\(i),\(row.expected),\(row.detected),\(row.correct)")
+    }
 }

@@ -266,8 +266,8 @@ struct Console: View {
             }.frame(minWidth: 40, idealWidth: 120, maxWidth: .infinity).frame(height: 30).accessibilityHidden(
                 true)
             if let latency = studio.latency {
-                telemetry("waveform", String(format: "%.1f ms", latency * 1000)).help(
-                    "Mic onset to sample output")
+                telemetry("waveform", String(format: "DSP %.1f ms", latency * 1000)).help(
+                    "Mic onset to scheduled output buffer. See settings for hardware timing.")
             } else if let age = studio.cameraAge {
                 telemetry("camera", String(format: "%.0f ms", age * 1000)).help("Camera frame age")
             } else if !compact {

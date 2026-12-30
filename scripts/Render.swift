@@ -33,7 +33,7 @@ struct Render {
                 let png = NSBitmapImageRep(cgImage: image)
                     .representation(using: .png, properties: [:])
             else { throw CocoaError(.fileWriteUnknown) }
-            let url = URL(fileURLWithPath: "build/screenshots/r2-\(phone ? "ios" : "mac").png")
+            let url = URL(fileURLWithPath: "build/screenshots/r3-\(phone ? "ios" : "mac").png")
             try png.write(to: url)
             print(url.path)
         }

@@ -27,6 +27,8 @@ public struct OnsetDetector {
 public struct Played {
     public let zone, velocity: Int
     public let input, output: Double
+    /// Input block host timestamp and two monotonic host-clock readings.
+    public let inputBlock, accepted, scheduled: Double
     public let mic: Bool
     public let peak: Float
     public var latency: Double { output - input }
@@ -118,6 +120,19 @@ public final class DrumAudio {
     public var inputFrames: Int { Int(cd_inputBuffer(dsp)) }
     public var frames: Int { Int(cd_buffer(dsp)) }
     #if os(macOS)
+    public var hardwareLatency: HardwareLatency? {
+        guard hasInput else { return nil }
+        if let hal {
+            return HardwareLatency.read(input: cd_halDevice(hal, true), output: cd_halDevice(hal, false))
+        }
+        guard
+            let input = HardwareBuffer.value(
+                AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice),
+            let output = HardwareBuffer.value(
+                AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
+        else { return nil }
+        return HardwareLatency.read(input: input, output: output)
+    }
     public var deviceQuanta: [UInt32] {
         [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice]
             .compactMap { HardwareBuffer.value(AudioObjectID(kAudioObjectSystemObject), $0) }
@@ -268,7 +283,9 @@ public final class DrumAudio {
     public func focus(_ zones: [Int]) { focus(Focus(zones)) }
     public func focus(_ scene: Focus) {
         activeFocus = scene
-        guard running else { return }
+        if running { publish(scene) }
+    }
+    private func publish(_ scene: Focus) {
         func chord(_ zones: [Int]) -> CDChord {
             func route(_ i: Int) -> CDRoute {
                 guard zones.indices.contains(i), routes.indices.contains(zones[i]) else { return empty }
@@ -278,6 +295,17 @@ public final class DrumAudio {
         }
         cd_scene(dsp, chord(scene.zones))
     }
+    /// Synchronous input/output callbacks for the recorder integration check.
+    /// Keep the live route mapping and rings, without opening devices.
+    func simulate(
+        _ pcm: UnsafeBufferPointer<Float>, at time: Double, scene: Focus?,
+        left: inout [Float], right: inout [Float]
+    ) {
+        precondition(!running && pcm.count == left.count && pcm.count == right.count)
+        if let scene { publish(scene) }
+        cd_input(dsp, pcm.baseAddress!, Int32(pcm.count), time)
+        cd_output(dsp, &left, &right, Int32(pcm.count), time + 0.0035)
+    }
     public func play(_ zone: Int, velocity: Int = 100, time: Double = ProcessInfo.processInfo.systemUptime) {
         guard routes.indices.contains(zone) else { return }
         cd_play(dsp, routes[zone], Int32(min(127, max(0, velocity))), time)
@@ -286,9 +314,11 @@ public final class DrumAudio {
         var e = CDEvent()
         guard cd_poll(dsp, &e) else { return nil }
         return Played(
-            zone: Int(e.zone), velocity: Int(e.velocity), input: e.time, output: e.output, mic: e.mic,
+            zone: Int(e.zone), velocity: Int(e.velocity), input: e.time, output: e.output,
+            inputBlock: e.inputBlock, accepted: e.accepted, scheduled: e.scheduled, mic: e.mic,
             peak: e.peak)
     }
+    public var probeTime: Double { cd_probeTime(dsp) }
     public func probe(trigger: Bool = false) { cd_probe(dsp, trigger) }
     public func record(_ enabled: Bool) { cd_record(dsp, enabled) }
     public func drain(_ write: (Double, UnsafeBufferPointer<Float>, UnsafeBufferPointer<Float>) throws -> Void)

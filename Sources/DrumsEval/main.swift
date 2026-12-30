@@ -8,8 +8,10 @@ let usage = """
     couch-drums-eval session DIRECTORY [--compare] [--matrix] [--delay MS] [--lookahead MS] [--camera]
     --model regional|flow|temporal, --no-prediction, --sweep (CSV, all models and lags)
     fixture also accepts --split full|dev|heldout|all
+    fixture MOVIE --sweep --split heldout --blocks (paired 2 s block counts)
     couch-drums-eval training MOVIE FEATURES.json
-    couch-drums-eval enst AUDIO ANNOTATIONS
+    couch-drums-eval guided-check NEW_DIRECTORY
+    couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
     couch-drums-eval latency [32]   # uses the mic and plays quiet test clicks
     """
 let args = Array(CommandLine.arguments.dropFirst())
@@ -144,16 +146,26 @@ func evaluate(_ data: Replay, split: ChronologicalSplit? = nil, parts: [Chronolo
 }
 
 func enst(_ path: String, _ txt: String) throws {
-    let lines = try String(contentsOfFile: txt, encoding: .utf8).split(whereSeparator: \.isNewline)
-    // ENST onset annotations have seconds and an instrument code. A mono
-    // waveform has no spatial reference, so retain every event and score timing only.
-    let hits: [Hit] = lines.compactMap { line in
-        let fields = line.split(whereSeparator: \.isWhitespace)
-        guard fields.count >= 2, let t = Double(fields[0]), t >= 0 else { return nil }
-        return Hit(t, String(fields[1]), 0)
+    if args.contains("--video") && option("--video") == nil { throw BenchError.invalid }
+    let take = try ENSTRecording(
+        audio: URL(fileURLWithPath: path), annotation: URL(fileURLWithPath: txt),
+        video: option("--video").map { URL(fileURLWithPath: $0) })
+    let hits = take.hits
+    let pcm = try audio(take.audio.path)
+    guard let last = hits.last, last.time <= Double(pcm.count) / 48000 + 0.035 else { throw BenchError.invalid }
+    if let video = take.video {
+        let sample = try ffmpeg(
+            video.path,
+            [
+                "-map", "0:v:0", "-an", "-frames:v", "1", "-vf", "scale=16:16", "-pix_fmt", "gray", "-f",
+                "rawvideo",
+            ])
+        guard sample.count == 256 else { throw BenchError.invalid }
+        print("Decoded first video frame ·", video.lastPathComponent)
     }
-    guard !hits.isEmpty else { throw BenchError.invalid }
-    let pcm = try audio(path)
+    print(
+        hits.count, "events ·", Set(hits.map(\.time)).count, "distinct times ·",
+        Set(hits.map(\.zone)).sorted().joined(separator: ", "))
     var detector = OnsetDetector()
     var trial = Trial()
     pcm.withUnsafeBufferPointer { ptr in
@@ -169,7 +181,14 @@ func enst(_ path: String, _ txt: String) throws {
     report("ENST-Drums", trial, hits, audioOnly: true)
 }
 do {
-    if args.contains("--sweep") { print(header) }
+    if args.contains("--blocks") {
+        guard args.first == "fixture", args.contains("--sweep"), option("--split") == "heldout" else {
+            throw BenchError.invalid
+        }
+        print("model,lag_ms,block,expected,detected,correct")
+    } else if args.contains("--sweep") {
+        print(header)
+    }
     switch args.first {
     case "latency": try hardwareBenchmark()
     case "fixture", "training":
@@ -194,6 +213,18 @@ do {
         } else {
             try evaluate(data, split: split, parts: parts)
         }
+    case "guided-check" where args.count == 2:
+        let url = URL(fileURLWithPath: args[1])
+        let taps = try Synthetic.recordGuided(at: url)
+        let replay = try Replay(url: url)
+        let labels = replay.session.labels
+        let observed = try Evaluation().run(replay)
+        guard labels.count == 24, taps.map(\.zone) == labels.map(\.zone),
+            zip(taps, labels).allSatisfy({ abs($0.time - $1.time) <= 0.0041 }),
+            replay.session.output.map(\.zone) == taps.map(\.zone), observed.hits.map(\.zone) == taps.map(\.zone)
+        else { throw BenchError.invalid }
+        print("Verified 24 generated taps, prompt labels, scheduled notes and replay ·", url.path)
+        try evaluate(replay)
     case "session" where args.count >= 2: try evaluate(Replay(url: URL(fileURLWithPath: args[1])))
     case "synthetic":
         for i in 0..<3 {
