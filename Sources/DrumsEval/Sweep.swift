@@ -9,15 +9,18 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
     let labels = data.session.labels
     var pipeline = pipeline
     pipeline.useArrivalTimes = false
+    let r6 = args.contains("--r6")
     let r5 = args.contains("--r5")
     let profiles = try option("--profiles").map {
         try JSONDecoder().decode([[String: [Float]]].self, from: Data(contentsOf: URL(fileURLWithPath: $0)))
     }
     if profiles != nil && (split == nil || profiles?.count != 4) { throw BenchError.invalid }
     let models: [VisionModel] =
-        r5
-        ? [.round4, .limbs, .automatic] + (profiles == nil ? [] : [.guided])
-        : VisionModel.allCases.filter { $0 != .guided }
+        r6
+        ? [.round5, .forecast, .selected]
+        : r5
+            ? [.round4, .limbs, .automatic] + (profiles == nil ? [] : [.guided])
+            : VisionModel.allCases.filter { $0 != .guided }
     var raw: [Double]?
     for model in models {
         pipeline.model = model
@@ -32,7 +35,7 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
                 }
             }
             pipeline.delay = Double(ms) / 1000
-            for prediction in (r5 ? [true] : [false, true]) {
+            for prediction in ((r5 || r6) ? [true] : [false, true]) {
                 if args.contains("--blocks") && (!prediction || ms == 0) { continue }
                 pipeline.predict = prediction
                 let trial = try pipeline.run(take)
@@ -43,7 +46,7 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
                         split?.score(part, reference: labels, predicted: trial.hits)
                         ?? Score(reference: labels, predicted: trial.hits)
                     if args.contains("--blocks") {
-                        guard let split, part == .heldout, let end = data.session.frameTimes.last else {
+                        guard let split, part == .validation, let end = data.session.frameTimes.last else {
                             throw BenchError.invalid
                         }
                         blocks(score, pipeline: pipeline, start: split.boundary, end: end)
@@ -62,7 +65,7 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
 }
 
 let header =
-    "scene,split,trigger,quantum,model,lag_ms,predict,expected,detected,matched,correct,precision,recall,f1,zone,zoned_f1,velocity_mae,complete,chords,pairs,triples,leftKick,rightKick,snare,rackTom,floorTom,hiHat,ride,crash1,crash2,macro,minimum,completion,raw_onsets,onset_f1,gate_failures,video_p50_ms,video_p95_ms,audio_p95_ms"
+    "scene,split,trigger,quantum,model,lag_ms,predict,expected,detected,matched,correct,zoned_precision,zoned_recall,precision,recall,f1,zone,zoned_f1,velocity_mae,complete,chords,pairs,triples,leftKick,rightKick,snare,rackTom,floorTom,hiHat,ride,crash1,crash2,macro,minimum,completion,raw_onsets,onset_f1,gate_failures,video_p50_ms,video_p95_ms,audio_p95_ms,lookahead_ms,default_model,surface_audio,retrigger_ms"
 
 private func row(
     _ data: Replay, _ pipeline: Evaluation, _ part: ChronologicalSplit.Part, _ score: Score, _ trial: Trial,
@@ -78,7 +81,10 @@ private func row(
     ]
     let totals = [score.expected, score.detected, score.matched, score.correctZone].map(String.init)
     func decimals(_ x: Double) -> String { String(format: "%.6f", x) }
-    let metrics = [score.precision, score.recall, score.f1, score.accuracy, score.zonedF1, score.velocityMAE].map(
+    let metrics = [
+        score.zonedPrecision, score.zonedRecall, score.precision, score.recall, score.f1, score.accuracy,
+        score.zonedF1, score.velocityMAE,
+    ].map(
         decimals)
     let chords = [counts.complete, counts.total, score.chords(size: 2).complete, score.chords(size: 3).complete]
         .map(String.init)
@@ -90,7 +96,12 @@ private func row(
     let costs = [
         quantile(trial.videoCosts, 0.5), quantile(trial.videoCosts, 0.95), quantile(trial.audioCosts, 0.95),
     ].map(decimals)
-    let fields = info + totals + metrics + chords + detail + costs
+    let setup = data.session.setup
+    let settings = [
+        decimals(setup.lookAhead * 1000), VisionModel.selected.rawValue,
+        setup.useSurfaceAudio == true ? "1" : "0", decimals(setup.guardSeconds * 1000),
+    ]
+    let fields = info + totals + metrics + chords + detail + costs + settings
     print(fields.joined(separator: ","))
 }
 

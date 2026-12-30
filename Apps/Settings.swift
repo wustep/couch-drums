@@ -3,6 +3,12 @@ import CouchDrumsCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+#if os(iOS)
+import VisionKit
+#else
+import CoreImage.CIFilterBuiltins
+#endif
+
 private struct SetupDocument: FileDocument {
     static let readableContentTypes = [UTType.json]
     var data: Data
@@ -214,7 +220,7 @@ struct Welcome: View {
             Text("Play your space").font(.system(size: 30, weight: .bold, design: .rounded))
             step(
                 "video", "Frame your surfaces",
-                "The camera follows your movement. The mic times each hit. Both stay on this device unless you pair or export."
+                "The camera follows your movement. The mic times each hit. Pairing sends hit data only. Video and audio stay on this device."
             )
             step(
                 "skew", "Line up the zones",
@@ -254,7 +260,17 @@ struct Welcome: View {
 struct StudioSettings: View {
     @ObservedObject var studio: Studio
     let compact: Bool
-    @State private var page = Page.audio
+    @State private var page: Page
+    @State private var copied = false
+    @State private var scanning = false
+    @State private var resumeLive = false
+    @State private var scannerFailed = false
+    @State private var scannedKey: String?
+    init(studio: Studio, compact: Bool, showConnect: Bool = false) {
+        self.studio = studio
+        self.compact = compact
+        _page = State(initialValue: showConnect ? .connect : .audio)
+    }
     @State private var reset = false
     private enum Page: String, CaseIterable {
         case audio = "Audio"
@@ -313,6 +329,33 @@ struct StudioSettings: View {
         }.background(Color.console.ignoresSafeArea())
             .frame(width: compact ? nil : 770, height: compact ? nil : 708)
             .onAppear { studio.refreshDevices() }
+            #if os(iOS)
+        .sheet(
+            isPresented: $scanning,
+            onDismiss: {
+                if let key = scannedKey {
+                    studio.pairingCode = key
+                    scannedKey = nil
+                    studio.pair()
+                } else if resumeLive && !studio.live {
+                    studio.toggleLive()
+                }
+                resumeLive = false
+            }
+        ) {
+            NavigationStack {
+                PairingScanner { key in
+                    scannedKey = key
+                    scannerFailed = key == nil
+                    scanning = false
+                }
+                .navigationTitle("Scan Mac QR code").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scanning = false } }
+                }
+            }
+        }
+            #endif
             .confirmationDialog(
                 "Reset devices, detection and calibration? Your zones, kits and samples stay saved.",
                 isPresented: $reset, titleVisibility: .visible
@@ -698,46 +741,120 @@ struct StudioSettings: View {
         ).font(.caption).foregroundStyle(dim)
     }
     @ViewBuilder private var connect: some View {
-        group("Mac Sensor Mode") {
-            #if os(macOS)
+        let paired = studio.sensor && studio.linkStatus == "Paired"
+        group(compact ? "Play on Mac" : "iPhone sensor") {
             if studio.sensor {
-                Text(studio.pairingCode).font(.largeTitle.monospacedDigit()).textSelection(.enabled)
-                Text("On iPhone, open Settings → Connect and enter this code.").font(.caption).foregroundStyle(
-                    dim)
+                HStack(spacing: 12) {
+                    Image(systemName: paired ? "checkmark.shield.fill" : "antenna.radiowaves.left.and.right")
+                        .font(.title2).foregroundStyle(paired ? Color.mint : .ember)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(studio.linkStatus).fontWeight(.semibold)
+                        if paired {
+                            Text(
+                                compact
+                                    ? "Hits play through your Mac." : "Receiving authenticated hits from iPhone."
+                            )
+                            .font(.callout).foregroundStyle(dim)
+                        } else if compact {
+                            Text("Sound stays on iPhone until the Mac responds.").font(.callout).foregroundStyle(
+                                dim)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }.padding(.vertical, 12)
+                rule
             }
-            action(studio.sensor ? "Stop receiving" : "Pair an iPhone", "iphone") { studio.pair() }
-            #else
-            TextField(
-                "Six-digit code from Mac",
-                text: Binding(
-                    get: { studio.pairingCode },
-                    set: { studio.pairingCode = String($0.filter { "0123456789".contains($0) }.prefix(6)) })
-            ).keyboardType(.numberPad).textContentType(.oneTimeCode).disabled(
-                studio.sensor
-            ).padding(.vertical, 10)
-            action(studio.sensor ? "Play on iPhone" : "Connect to Mac", "macbook") { studio.pair() }
-                .disabled(!studio.sensor && !SensorLink.valid(studio.pairingCode))
-            #endif
-            if studio.sensor {
-                let paired = studio.linkStatus == "Paired"
-                Label(
-                    studio.linkStatus,
-                    systemImage: paired ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right"
-                )
-                .foregroundStyle(paired ? Color.mint : dim)
-                #if os(iOS)
-                if !paired {
-                    Text("Check the code and Local Network access. Sound stays on iPhone until paired.").font(
-                        .caption
-                    ).foregroundStyle(dim)
+            if compact {
+                if !studio.sensor {
+                    action("Scan Mac QR code", "qrcode.viewfinder") { startScanner() }
+                        .foregroundStyle(Color.ember)
+                    rule
+                    if scannerFailed {
+                        Text("Scanner unavailable. Check camera access or paste the key from your Mac.")
+                            .foregroundStyle(dim).font(.callout).padding(.top, 10)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Or enter the pairing key").foregroundStyle(dim).font(.callout)
+                        Group {
+                            #if RENDER_SNAPSHOTS
+                            // SwiftUI ImageRenderer cannot draw native secure text fields.
+                            Text("32 characters").foregroundStyle(.tertiary).frame(
+                                maxWidth: .infinity, alignment: .leading)
+                            #else
+                            SecureField(
+                                "32 characters",
+                                text: Binding(
+                                    get: { studio.pairingCode },
+                                    set: {
+                                        studio.pairingCode = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                                            .uppercased()
+                                    }
+                                )
+                            )
+                            #endif
+                        }
+                        .textFieldStyle(.plain).font(.body.monospaced()).autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.characters).keyboardType(.asciiCapable)
+                        #endif
+                        .padding(11).background(.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 9))
+                        .accessibilityLabel("Mac pairing key")
+                        if !studio.pairingCode.isEmpty && !SensorLink.valid(studio.pairingCode) {
+                            Text("Use the full key from your Mac, including any leading zeros.")
+                                .font(.caption).foregroundStyle(Color.ember)
+                        }
+                    }.padding(.top, 14).padding(.bottom, 4)
+                }
+                action(studio.sensor ? "Play on iPhone" : "Connect to Mac", studio.sensor ? "iphone" : "macbook")
+                {
+                    studio.pair()
+                }.disabled(!studio.sensor && !SensorLink.valid(studio.pairingCode))
+            } else {
+                #if os(macOS)
+                if studio.sensor && !paired && SensorLink.valid(studio.pairingCode) {
+                    HStack(spacing: 20) {
+                        if let image = pairingImage(studio.pairingCode) {
+                            Image(decorative: image, scale: 1).interpolation(.none).resizable()
+                                .frame(width: 145, height: 145).padding(16).background(
+                                    .white, in: RoundedRectangle(cornerRadius: 10)
+                                )
+                                .accessibilityLabel("Pairing QR code")
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Scan with Couch Drums").fontWeight(.semibold)
+                            Text("On iPhone, open Settings → Connect and tap Scan Mac QR code.")
+                                .foregroundStyle(dim).fixedSize(horizontal: false, vertical: true)
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(studio.pairingCode, forType: .string)
+                                copied = true
+                            } label: {
+                                Label(
+                                    copied ? "Key copied" : "Copy pairing key",
+                                    systemImage: copied ? "checkmark" : "doc.on.doc"
+                                )
+                                .frame(minHeight: 32)
+                            }.buttonStyle(PressStyle()).foregroundStyle(Color.ember)
+                        }
+                        Spacer(minLength: 0)
+                    }.padding(.vertical, 16)
+                    rule
+                }
+                action(studio.sensor ? "Stop receiving" : "Pair an iPhone", "iphone") {
+                    copied = false
+                    studio.pair()
                 }
                 #endif
             }
         }.disabled(studio.busy)
         Text(
-            "Use the same setup on a trusted Wi-Fi network. Allow Local Network on both devices. Only hit data and pairing messages travel."
-        ).font(.caption)
-            .foregroundStyle(dim)
+            paired
+                ? "Only hit data and pairing messages travel over Wi-Fi. Your camera and microphone recordings stay on iPhone."
+                : compact
+                    ? "On your Mac, open Settings → Connect and choose Pair an iPhone. Use the same Wi-Fi network and allow Local Network access on both devices."
+                    : "Keep the QR code and key private. Use the same Wi-Fi network and setup on both devices. Stopping the receiver invalidates this key."
+        )
+        .font(.callout).foregroundStyle(dim).fixedSize(horizontal: false, vertical: true)
         group("CoreMIDI") {
             toggle("Virtual MIDI source", Binding(get: { studio.midiOn }, set: { _ in studio.toggleMIDI() }))
             if studio.midiOn {
@@ -745,7 +862,76 @@ struct StudioSettings: View {
             }
         }
     }
+
+    private func startScanner() {
+        #if os(iOS)
+        Task { @MainActor in
+            guard DataScannerViewController.isSupported, await AVCaptureDevice.requestAccess(for: .video),
+                DataScannerViewController.isAvailable
+            else {
+                scannerFailed = true
+                return
+            }
+            guard !studio.busy && !studio.sensor else { return }
+            scannerFailed = false
+            resumeLive = studio.live
+            if resumeLive { studio.stopLive() }
+            scanning = true
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    private func pairingImage(_ key: String) -> CGImage? {
+        let generator = CIFilter.qrCodeGenerator()
+        generator.message = Data(("CouchDrums2-" + key).utf8)
+        generator.correctionLevel = "M"
+        guard let qr = generator.outputImage else { return nil }
+        return CIContext().createCGImage(qr, from: qr.extent)
+    }
+    #endif
 }
+
+#if os(iOS)
+private struct PairingScanner: UIViewControllerRepresentable {
+    var finish: (String?) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(finish) }
+    func makeUIViewController(context: Context) -> DataScannerViewController {
+        let controller = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])])
+        controller.delegate = context.coordinator
+        do { try controller.startScanning() } catch { DispatchQueue.main.async { finish(nil) } }
+        return controller
+    }
+    func updateUIViewController(_ controller: DataScannerViewController, context: Context) {}
+    static func dismantleUIViewController(_ controller: DataScannerViewController, coordinator: Coordinator) {
+        controller.stopScanning()
+    }
+    @MainActor final class Coordinator: NSObject, DataScannerViewControllerDelegate {
+        private var finish: ((String?) -> Void)?
+        init(_ finish: @escaping (String?) -> Void) { self.finish = finish }
+        func dataScanner(
+            _ scanner: DataScannerViewController, didAdd items: [RecognizedItem], allItems: [RecognizedItem]
+        ) {
+            for case .barcode(let code) in items {
+                guard let text = code.payloadStringValue, text.hasPrefix("CouchDrums2-") else { continue }
+                let key = String(text.dropFirst("CouchDrums2-".count))
+                guard SensorLink.valid(key) else { continue }
+                scanner.stopScanning()
+                finish?(key)
+                finish = nil
+                return
+            }
+        }
+        func dataScanner(
+            _ scanner: DataScannerViewController,
+            becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable
+        ) {
+            finish?(nil)
+            finish = nil
+        }
+    }
+}
+#endif
 
 private struct StudioSwitch: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {

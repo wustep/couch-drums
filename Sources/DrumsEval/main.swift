@@ -6,9 +6,10 @@ let usage = """
     couch-drums-eval fixture MOVIE [LABELS] [--compare] [--matrix] [--pose] [--quantum N] [--delay MS] [--lookahead MS] [--camera]
     couch-drums-eval synthetic [--challenge] [--save DIRECTORY] [--compare] [--matrix] [--camera]
     couch-drums-eval session DIRECTORY [--compare] [--matrix] [--delay MS] [--lookahead MS] [--camera]
-    --model automatic|round4|limbs|regional|flow|temporal|conservative|boosted, --no-prediction, --sweep (CSV, all models and lags)
-    fixture also accepts --split full|dev|heldout|all
-    fixture MOVIE --sweep --split heldout --blocks (paired 2 s block counts)
+    --model automatic|forecast|round5|round4|limbs|regional|flow|temporal|conservative|boosted, --no-prediction, --sweep (CSV, all models and lags)
+    fixture also accepts --split full|dev|validation|all
+    fixture MOVIE --sweep --split validation --blocks (paired 2 s block counts)
+    --sweep --r6   # Round 5 control, short history alone and the shipped automatic model
     --sweep --r5 [--profiles FILE]   # R4, limb detector, automatic and optionally six-shot calibration
     couch-drums-eval fixture MOVIE --audit OUT.csv
     couch-drums-eval landmarks MOVIE
@@ -19,6 +20,7 @@ let usage = """
     couch-drums-eval tapping WEBM LABELS.json
     couch-drums-eval guided-check NEW_DIRECTORY
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
+    couch-drums-eval greatest-hits DIRECTORY   # original Greatest Hits mic WAV and footage
     couch-drums-eval surfaces   # separate synthetic impact experiment
     couch-drums-eval sensor-check   # local Bonjour pairing and 32 quiet test hits
     couch-drums-eval latency [32] [--aggregate]   # uses the mic and plays quiet test clicks
@@ -64,15 +66,15 @@ func fixture(_ path: String, labels: [Hit], before: Double? = nil, videoOnly: Bo
 func report(_ name: String, _ trial: Trial, _ reference: [Hit], audioOnly: Bool = false) {
     let score = Score(reference: reference, predicted: trial.hits)
     print("\n\(name)   \(score.detected) predictions, \(score.matched)/\(score.expected) matches ±35 ms")
-    print(String(format: "P %.3f   R %.3f   F1 %.3f", score.precision, score.recall, score.f1), terminator: "   ")
     if !audioOnly {
         print(
             String(
-                format: "zone %.3f   zoned F1 %.3f   velocity MAE %.1f", score.accuracy, score.zonedF1,
-                score.velocityMAE))
+                format: "Zoned precision %.3f   zoned recall %.3f   zoned F1 %.3f   velocity MAE %.1f",
+                score.zonedPrecision, score.zonedRecall, score.zonedF1, score.velocityMAE))
     } else {
         print("timing only")
     }
+    print(String(format: "Timing P %.3f   R %.3f   F1 %.3f", score.precision, score.recall, score.f1))
     if !audioOnly {
         let chords = score.chords()
         print(
@@ -190,7 +192,9 @@ func enst(_ path: String, _ txt: String) throws {
 }
 do {
     if args.contains("--blocks") {
-        guard args.first == "fixture", args.contains("--sweep"), option("--split") == "heldout" else {
+        guard args.first == "fixture", args.contains("--sweep"),
+            ["validation", "heldout"].contains(option("--split") ?? "")
+        else {
             throw BenchError.invalid
         }
         print("model,lag_ms,block,expected,detected,correct")
@@ -198,6 +202,7 @@ do {
         print(header)
     }
     switch args.first {
+    case "greatest-hits" where args.count == 2: try greatestHits(URL(fileURLWithPath: args[1]))
     case "surfaces": try surfaceCheck()
     case "sensor-check": try sensorCheck()
     case "latency": try hardwareBenchmark()
@@ -212,7 +217,8 @@ do {
             ? args[2] : "eval/labels/couch-drums-labels.json"
         let hits = try JSONDecoder().decode([Hit].self, from: Data(contentsOf: URL(fileURLWithPath: labels)))
         let split = try ChronologicalSplit(reference: hits)
-        let name = training ? "dev" : option("--split") ?? "full"
+        let requested = option("--split") ?? "full"
+        let name = training ? "dev" : (requested == "heldout" ? "validation" : requested)
         let parts =
             name == "all"
             ? ChronologicalSplit.Part.allCases : [ChronologicalSplit.Part(rawValue: name)].compactMap { $0 }

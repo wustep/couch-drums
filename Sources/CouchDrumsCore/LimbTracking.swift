@@ -96,13 +96,13 @@ public struct VisualProfile: Codable, Equatable, Sendable {
     }
 }
 
-@inline(__always) private func dot(_ x: [Float], _ y: [Float], start: Int = 0) -> Float {
+@inline(__always) private func dot(_ x: [Float], _ y: [Float], start: Int = 0, count: Int? = nil) -> Float {
     // Aligned block length (1600). Use independent accumulators so the
     // reduction can be vectorized without reassociation across time slices.
     var result = SIMD8<Float>.zero
     x.withUnsafeBytes { a in
         y.withUnsafeBytes { b in
-            for i in stride(from: 0, to: x.count, by: 8) {
+            for i in stride(from: 0, to: count ?? x.count, by: 8) {
                 let lhs = a.loadUnaligned(fromByteOffset: i * 4, as: SIMD8<Float>.self)
                 let rhs = b.loadUnaligned(fromByteOffset: (i + start) * 4, as: SIMD8<Float>.self)
                 result += lhs * rhs
@@ -112,7 +112,12 @@ public struct VisualProfile: Codable, Equatable, Sendable {
     return result.sum()
 }
 
+extension Instrument {
+    fileprivate var isCymbal: Bool { self == .hiHat || self == .ride || self == .crash1 || self == .crash2 }
+}
+
 struct LimbTracker {
+    private var recurrence = MotionRecurrence()
     private var frames: [(time: Double, fields: [[Float]])] = []
     private(set) var vectors: [[Float]] = []
     private var density = 0.0
@@ -137,6 +142,65 @@ struct LimbTracker {
         let fraction = Double(changed * 7) / Double(frame.pixels.count)
         density += (fraction - density) * (1 - exp(-max(0, dt) / 0.14))
         isolated = density < (isolated ? 0.02 : 0.014)
+    }
+
+    /// A cymbal swing often has less local motion than a pad or pedal.
+    /// Require independent evidence even when the lead voice is weak.
+    static func prune(_ scores: [Float], zones: [Zone]) -> [Int] {
+        let ranked = zones.indices.filter { !zones[$0].cameraOnly }.sorted { scores[$0] > scores[$1] }
+        var selected = [Int]()
+        var hands = 0
+        var feet = 0
+        for i in ranked {
+            let instrument = zones[i].instrument
+            let floor: Float = instrument.isCymbal ? 0.40 : 0.55
+            if !selected.isEmpty && scores[i] < floor { continue }
+            if instrument.isKick {
+                guard feet < 2 else { continue }
+                feet += 1
+            } else {
+                guard hands < 2 else { continue }
+                hands += 1
+            }
+            selected.append(i)
+            if selected.count == 3 { break }
+        }
+        return selected
+    }
+
+    mutating func forecast(_ zones: [Zone], lead: Double, repeating: Bool) -> [Int] {
+        let ms = Float(max(0, min(80, lead * 1000)))
+        let lags: [Float] = [0, 30, 50, 80]
+        let upper = lags.firstIndex { $0 >= ms } ?? 3
+        let lower = max(0, upper - 1)
+        let blend = (ms - lags[lower]) / max(1, lags[upper] - lags[lower])
+        let weights = ForecastWeights.coefficients
+        func score(_ i: Int, _ horizon: Int) -> Float {
+            let head = horizon * Instrument.allCases.count + zones[i].instrument.index
+            let start = head * (ForecastWeights.width + 1)
+            return weights[start] + dot(vectors[i], weights, start: start + 1, count: ForecastWeights.width)
+        }
+        let measured = zones.indices.map { score($0, 0) }
+        let echo =
+            repeating
+            ? recurrence.project(
+                time: frames.last!.time, fields: frames.last!.fields, measured: measured, lead: lead
+            ) : nil
+        let mix: [Float] = [0, 0.15, 0.5, 0.85]
+        let strength = mix[lower] * (1 - blend) + mix[upper] * blend
+        let scores = zones.indices.map { i -> Float in
+            var s = ms == 0 ? measured[i] : score(i, lower) * (1 - blend) + score(i, upper) * blend
+            if let echo {
+                let weight = strength * echo.confidence * (zones[i].instrument.isCymbal ? 1 : 0.75)
+                s += weight * (echo.scores[i] - s)
+            }
+            if let profile = zones[i].visual {
+                let affinity = profile.similarity(vectors[i])
+                if affinity > 0 { s += 0.4 * (affinity - 0.5) }
+            }
+            return s
+        }
+        return Self.prune(scores, zones: zones)
     }
 
     static func rank(_ scores: [Float], zones: [Zone]) -> [Int] {
@@ -241,5 +305,91 @@ struct SparseApproach {
             if let target, !result.contains(target) { result.append(target) }
         }
         return result.isEmpty ? nil : result
+    }
+}
+
+/// A past movement can help resolve a partial stroke in a late frame. Keep
+/// camera evidence only. Never feed a prediction back as a new observation.
+struct MotionRecurrence {
+    private struct Snapshot {
+        let time: Double
+        let signature: [Float]
+        let measured: [Float]
+        let similarities: [Float]
+    }
+    private var history = [Snapshot]()
+
+    mutating func project(
+        time: Double, fields: [[Float]], measured: [Float], lead: Double
+    ) -> (scores: [Float], confidence: Float)? {
+        if let last = history.last,
+            time <= last.time || time - last.time > 0.06 || measured.count != last.measured.count
+        {
+            history.removeAll()
+        }
+        // Bound memory even on high-frame-rate cameras. A short window and
+        // the preceding context must agree about the phase of a repetition.
+        if history.count >= 210 { history.removeFirst() }
+        var signature = [Float]()
+        signature.reserveCapacity(fields.count * 64)
+        for field in fields {
+            for i in stride(from: 0, to: field.count, by: LimbFields.channels) {
+                signature.append(field[i])
+            }
+        }
+        let length = max(0.001, sqrt(dot(signature, signature)))
+        for i in signature.indices { signature[i] /= length }
+        var similarities: [Float] = [1]
+        similarities.reserveCapacity(history.count + 1)
+        for earlier in history.reversed() {
+            similarities.append(dot(signature, earlier.signature))
+        }
+        let now = history.count
+        history.append(Snapshot(time: time, signature: signature, measured: measured, similarities: similarities))
+        guard lead > 0, now >= 32 else { return nil }
+        let dt = (time - history[now - 12].time) / 12
+        guard dt.isFinite, dt >= 0.001 else { return nil }
+        let recent = min(24, max(4, Int((0.20 / dt).rounded())))
+        let older = min(32, max(5, Int((0.267 / dt).rounded())))
+        let window = recent + older
+        guard now > window else { return nil }
+        var best = [(offset: Int, similarity: Float)]()
+        for offset in 1...(now - window) {
+            let period = time - history[now - offset].time
+            if period < 0.23 || period >= 3 { continue }
+            // Do not compare histories straddling a change in frame cadence.
+            let pastPeriod = history[now - window].time - history[now - window - offset].time
+            if abs(pastPeriod - period) > 1.5 * dt { continue }
+            var near: Float = 0
+            var far: Float = 0
+            for i in 0..<recent { near += history[now - i].similarities[offset] }
+            for i in recent..<window { far += history[now - i].similarities[offset] }
+            let similarity = (near / Float(recent) + 0.4 * far / Float(older)) / 1.4
+            if similarity > (best.count < 7 ? 0 : best.last!.similarity) {
+                let index = best.firstIndex { $0.similarity < similarity } ?? best.count
+                best.insert((offset, similarity), at: index)
+                if best.count > 7 { best.removeLast() }
+            }
+        }
+        guard best.count == 7 else { return nil }
+        let affinity = best.reduce(Float.zero) { $0 + $1.similarity } / 7
+        let trust = min(1, max(0, (affinity - 0.75) / 0.08))
+        guard trust > 0 else { return nil }
+        var result = [Float](repeating: 0, count: measured.count)
+        for match in best {
+            var center = now - match.offset
+            let target = history[center].time + min(lead, 0.08)
+            while center + 1 < now, abs(history[center + 1].time - target) < abs(history[center].time - target) {
+                center += 1
+            }
+            guard center > 0, center + 1 < now else { return nil }
+            for i in result.indices {
+                result[i] +=
+                    max(
+                        history[center - 1].measured[i], history[center].measured[i],
+                        history[center + 1].measured[i]) / 7
+            }
+        }
+        return (result, trust)
     }
 }

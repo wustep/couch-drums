@@ -86,4 +86,72 @@ final class TrackingTests: XCTestCase {
         XCTAssertEqual(track.visualExample(zone: 0)?.count, 1600)
         XCTAssertNil(track.visualExample(zone: 99))
     }
+    func testLeadMetricsCountAllEmissionsAndReferences() {
+        let refs = (0..<100).map { Hit(Double($0), "snare", 80) }
+        let extras = (100..<112).map { Hit(Double($0), "snare", 80) }
+        let over = Score(reference: refs, predicted: refs + extras)
+        XCTAssertEqual(over.zonedPrecision, 100.0 / 112)
+        XCTAssertEqual(over.zonedRecall, 1)
+        XCTAssertEqual(over.gateFailures, ["zoned-precision"])
+        let under = Score(reference: refs, predicted: Array(refs.prefix(89)))
+        XCTAssertEqual(under.zonedPrecision, 1)
+        XCTAssertEqual(under.zonedRecall, 0.89)
+        XCTAssertEqual(under.gateFailures, ["zoned-recall"])
+        XCTAssertTrue(Score(reference: refs, predicted: Array(refs.prefix(90))).gateFailures.isEmpty)
+    }
+    func testSecondaryVoicesNeedTheirOwnEvidence() {
+        var zones = Setup.couch.zones
+        var scores: [Float] = [0.54, 0.1, 0.48, 0.37, 0.4, 0.39, 0.34, 0.12, 0.1]
+        XCTAssertEqual(LimbTracker.prune(scores, zones: zones), [0])
+        scores[2] = 0.75
+        scores[5] = 0.40
+        XCTAssertEqual(LimbTracker.prune(scores, zones: zones), [2, 5])
+        scores[1] = 0.55
+        XCTAssertEqual(LimbTracker.prune(scores, zones: zones), [2, 1, 5])
+        scores[3] = 0.67
+        XCTAssertEqual(LimbTracker.prune(scores, zones: zones), [2, 3, 1])
+        zones[2].cameraOnly = true
+        XCTAssertEqual(LimbTracker.prune(scores, zones: zones), [3, 1, 5])
+        for i in zones.indices { zones[i].cameraOnly = true }
+        XCTAssertTrue(LimbTracker.prune(scores, zones: zones).isEmpty)
+    }
+    func testVisualRecurrenceRequiresHistoryAndResetsOnDiscontinuity() {
+        var history = MotionRecurrence()
+        let fields = [[Float](repeating: 1, count: LimbFields.width)]
+        func feed(_ time: Double, _ s: Float = 0.75) -> Float? {
+            history.project(time: time, fields: fields, measured: [s], lead: 0.08)?.scores.first
+        }
+        XCTAssertNil(feed(0))
+        for i in 1...250 { _ = feed(Double(i) / 60) }
+        // A new measurement cannot be its own past neighbor.
+        XCTAssertEqual(feed(251.0 / 60, 0), 0.75)
+        XCTAssertNil(feed(5))
+        XCTAssertNil(feed(4))
+    }
+    func testBothAppsUseTheSweepWinnerOnStartAndSetupChange() throws {
+        let pipeline = Evaluation()
+        XCTAssertEqual(VisionModel.selected, .automatic)
+        XCTAssertEqual(pipeline.model, VisionModel.selected)
+        XCTAssertTrue(pipeline.predict)
+        let live = LiveAnalyzer(.desk)
+        XCTAssertEqual(live.model, pipeline.model)
+        let setup = Setup.couch
+        XCTAssertEqual(setup.lookAhead, 0)
+        XCTAssertFalse(setup.useSurfaceAudio == true)
+        XCTAssertEqual(setup.guardSeconds, 0.032)
+        let generation = live.reset(setup)
+        XCTAssertEqual(live.model, pipeline.model)
+        let sweep = MotionTracker(setup)
+        XCTAssertEqual(sweep.model, pipeline.model)
+        XCTAssertEqual(sweep.predict, pipeline.predict)
+        // Dense, changing frames drive the learned path in both targets.
+        for i in 0..<54 {
+            let time = Double(i) / 60
+            let pixels = (0..<(96 * 54)).map { UInt8(truncatingIfNeeded: $0 * 23 + i * 29) }
+            let frame = GrayFrame(width: 96, height: 54, pixels: pixels, time: time)
+            let (current, result, _) = live.analyze(frame, arrival: time + 0.05)
+            XCTAssertEqual(current, generation)
+            XCTAssertEqual(result.scene, sweep.process(frame, lag: (time + 0.05) - time).scene)
+        }
+    }
 }

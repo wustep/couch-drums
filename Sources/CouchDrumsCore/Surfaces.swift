@@ -94,3 +94,13 @@ public enum ModalImpacts {
         return pcm
     }
 }
+
+extension Setup {
+    /// Used by the opt-in live path and the separate real-microphone benchmark.
+    /// An uncertain impact leaves the camera decision, including silence, intact.
+    public func surfaceRoutes(visual: [Int], signature: SurfaceSignature?) -> [Int] {
+        guard useSurfaceAudio == true, visual.count <= 1, let picked = signature?.classify(zones)
+        else { return visual }
+        return [picked]
+    }
+}

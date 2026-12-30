@@ -1,6 +1,6 @@
 extension VisionModel {
-    /// Use the same causal detector in live capture and replay. Retain the
-    /// discrete Round 4 switch only as a reproducible historical control.
+    /// Use the same causal detector in live capture and replay. The forecast
+    /// uses past visual matches when available, and geometry for isolated tips.
     public static let selected: VisionModel = .automatic
 
     func resolved(horizon: Double) -> VisionModel {

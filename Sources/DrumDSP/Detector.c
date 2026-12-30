@@ -23,9 +23,9 @@ CDOnset cd_detect(CDDetector *d, const float *x, int n, double time, double rate
     if (d->lastEnd && time - d->lastEnd > 0.001) {
         float gap = expf(-(time-d->lastEnd)/0.022);
         d->envelope *= gap;
-        d->treble *= gap;
-        d->priorLevel = d->envelope;
-        d->priorTreble = d->treble;
+        d->treble *= expf(-(time-d->lastEnd)/0.008);
+        d->olderLevel = d->priorLevel = d->envelope;
+        d->olderTreble = d->priorTreble = d->treble;
         d->previous = 0;
     }
     d->lastEnd = time + n/rate;
@@ -42,20 +42,27 @@ CDOnset cd_detect(CDDetector *d, const float *x, int n, double time, double rate
         peak = fmaxf(peak,a);
     }
     float rms = sqrtf(power/n), high = sqrtf(treble/n);
-    // Leave a one-block guard between the attack and its comparison floor.
-    // A leading partial transient must not mask its own next 32 samples.
-    // This only reads history and never delays a first crossing.
-    bool attack = (rms > 2.25f*d->priorLevel && rms > threshold*0.25f)
-               || (high > 2.65f*d->priorTreble && high > threshold*0.17f);
+    // At 32 frames give the ~1.3 ms old floor most of the weight so
+    // an early partial attack cannot mask its tail. Keep a contribution
+    // from the nearer floor to reject sustained rises on short blocks.
+    bool shortBlock = n/rate < 0.001;
+    float slow = shortBlock ? 0.8f*d->olderLevel + 0.2f*d->priorLevel : d->priorLevel;
+    float fast = shortBlock ? 0.8f*d->olderTreble + 0.2f*d->priorTreble : d->priorTreble;
+    bool attack = (rms > 2.25f*slow && rms > threshold*0.25f)
+               || (high > 2.65f*fast && high > threshold*0.17f);
+    d->olderLevel = d->priorLevel;
+    d->olderTreble = d->priorTreble;
     d->priorLevel = d->envelope;
     d->priorTreble = d->treble;
     float decay = expf(-n/(rate*0.022));
     d->envelope = fmaxf(d->envelope*decay,rms);
-    d->treble = fmaxf(d->treble*decay,high);
+    // The attack edge dies away faster than the resonant body. Recover a
+    // quieter follow-up without reducing the slow level floor.
+    d->treble = fmaxf(d->treble*expf(-n/(rate*0.008)),high);
     if (!attack || offset < 0 || time < d->until) return none;
     // A sharp physical transient can be quieter than a bass-heavy echo.
     // Require independent evidence above the calibrated speaker slope.
     if (peak < threshold + reference && edge < 1.5f*threshold + 1.15f*slopeReference) return none;
-    d->until = time + (d->refractory > 0 ? d->refractory : 0.042);
+    d->until = time + (d->refractory > 0 ? d->refractory : 0.032);
     return (CDOnset){time + offset/rate, peak};
 }

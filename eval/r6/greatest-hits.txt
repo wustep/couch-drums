@@ -1,0 +1,29 @@
+2015-09-18-04-24-32-123 · 82 physical targets · first channel · 96 kHz · 64 frames · camera routing
+0 ms · zoned precision 0.1509433962264151 recall 0.2926829268292683 correct 24 emitted 159 matched 82 triggers 159 black/panel/blue ["1/27", "11/41", "12/14"]
+30 ms · zoned precision 0.2578616352201258 recall 0.5 correct 41 emitted 159 matched 82 triggers 159 black/panel/blue ["7/27", "21/41", "13/14"]
+50 ms · zoned precision 0.20754716981132076 recall 0.4024390243902439 correct 33 emitted 159 matched 82 triggers 159 black/panel/blue ["9/27", "11/41", "13/14"]
+80 ms · zoned precision 0.16352201257861634 recall 0.3170731707317073 correct 26 emitted 159 matched 82 triggers 159 black/panel/blue ["13/27", "1/41", "12/14"]
+Independent acoustic calibration · first six detected per target · 5 ms from actual crossing
+2015-09-18-04-24-32-123 labels 82 calibration 18 missed before calibration 0
+Columns ["black", "panel", "blue", "abstain", "missed"]
+black [15, 0, 0, 6, 0] correct 15 of 21
+panel [0, 25, 0, 10, 0] correct 25 of 35
+blue [0, 0, 8, 0, 0] correct 8 of 8
+2015-10-02-11-26-31-178 labels 69 calibration 18 missed before calibration 0
+Columns ["metal", "wood", "cloth", "abstain", "missed"]
+metal [8, 5, 0, 15, 0] correct 8 of 28
+wood [0, 10, 0, 0, 0] correct 10 of 10
+cloth [0, 0, 11, 2, 0] correct 11 of 13
+2015-03-25-00-54-04 labels 51 calibration 12 missed before calibration 0
+Columns ["wood", "paper", "abstain", "missed"]
+wood [17, 0, 0, 0] correct 17 of 17
+paper [0, 15, 7, 0] correct 15 of 22
+Supplemental bins comparison · training intervals excluded · decisions scored at trigger time
+0 ms vision · zoned precision 0.14754098360655737 recall 0.28125 correct 18 emitted 122 targets 64 matched 64
+0 ms calibrated · zoned precision 0.4098360655737705 recall 0.78125 correct 50 emitted 122 targets 64 matched 64
+30 ms vision · zoned precision 0.2459016393442623 recall 0.46875 correct 30 emitted 122 targets 64 matched 64
+30 ms calibrated · zoned precision 0.4344262295081967 recall 0.828125 correct 53 emitted 122 targets 64 matched 64
+50 ms vision · zoned precision 0.20491803278688525 recall 0.390625 correct 25 emitted 122 targets 64 matched 64
+50 ms calibrated · zoned precision 0.4344262295081967 recall 0.828125 correct 53 emitted 122 targets 64 matched 64
+80 ms vision · zoned precision 0.14754098360655737 recall 0.28125 correct 18 emitted 122 targets 64 matched 64
+80 ms calibrated · zoned precision 0.4180327868852459 recall 0.796875 correct 51 emitted 122 targets 64 matched 64

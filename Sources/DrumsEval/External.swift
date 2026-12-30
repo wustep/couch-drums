@@ -15,14 +15,14 @@ func exportVision(_ path: String, to url: URL) throws {
     try JSONEncoder().encode(features).write(to: url, options: .atomic)
 }
 
-func detectPCM(_ pcm: [Float], quantum: Int = 64) -> Trial {
+func detectPCM(_ pcm: [Float], quantum: Int = 64, rate: Double = 48000) -> Trial {
     var detector = OnsetDetector()
     var trial = Trial()
     pcm.withUnsafeBufferPointer { ptr in
         for i in stride(from: 0, to: pcm.count, by: quantum) {
             let block = UnsafeBufferPointer(rebasing: ptr[i..<min(i + quantum, pcm.count)])
             let t = Double(DispatchTime.now().uptimeNanoseconds) * 1e-9
-            if let event = detector.process(block, time: Double(i) / 48000, rate: 48000) {
+            if let event = detector.process(block, time: Double(i) / rate, rate: rate) {
                 trial.hits.append(Hit(event.time, "", Calibration().velocity(event.peak)))
             }
             trial.audioCosts.append(Double(DispatchTime.now().uptimeNanoseconds) * 1e-9 - t)
@@ -51,15 +51,15 @@ func ceiling(_ path: String, routes: URL) throws {
             let i = min(camera.count - 1, max(0, Int(exact ? sample.rounded() : sample.rounded(.down))))
             return camera[i].map { Hit(time, pads[$0].id, 0) }
         }
-        for part in [ChronologicalSplit.Part.full, .heldout] {
+        for part in [ChronologicalSplit.Part.full, .validation] {
             let score = split.score(part, reference: reference, predicted: predictions)
             let group = score.chords()
             print(
                 exact ? "Ideal group times" : "Detected onsets", part.rawValue, score.correctZone, "/",
                 score.matched,
                 String(
-                    format: "P %.4f R %.4f F1 %.4f Zone %.4f ZonedF1 %.4f", score.precision, score.recall,
-                    score.f1, score.accuracy, score.zonedF1),
+                    format: "Zoned precision %.4f recall %.4f F1 %.4f · note F1 %.4f", score.zonedPrecision, score.zonedRecall,
+                    score.zonedF1, score.f1),
                 "chords", group.complete, "/", group.total)
             if !exact {
                 let local = split.select(onset, part)

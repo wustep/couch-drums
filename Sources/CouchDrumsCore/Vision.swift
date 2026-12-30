@@ -466,10 +466,14 @@ public final class MotionTracker {
                 }
             }
         }
-        if model == .automatic || model == .limbs || model == .guided {
+        if [.automatic, .forecast, .round5, .limbs, .guided].contains(model) {
             limbs.advance(frame, previous: prev, zones: zones)
-            if model != .automatic || !limbs.isolated || zones.contains(where: { $0.visual != nil }) {
-                focus = limbs.classify(zones, lead: horizon)
+            if model == .limbs || model == .guided || !limbs.isolated || zones.contains(where: { $0.visual != nil }) {
+                if model == .limbs || model == .round5 {
+                    focus = limbs.classify(zones, lead: horizon)
+                } else {
+                    focus = limbs.forecast(zones, lead: horizon, repeating: model != .forecast)
+                }
             } else if horizon >= 0.02,
                 let path = sparse.project(frame, resting: background, dt: dt, lag: horizon, zones: zones),
                 path.count > 1 || direct.isEmpty

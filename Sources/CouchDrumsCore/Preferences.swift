@@ -69,7 +69,7 @@ extension Setup {
         set { rejectSpeaker = newValue }
     }
     public var guardSeconds: Double {
-        get { retrigger ?? 0.042 }
+        get { retrigger ?? 0.032 }
         set { retrigger = min(0.18, max(0.012, newValue)) }
     }
     public var sensitivity: Double {

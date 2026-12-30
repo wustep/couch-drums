@@ -13,7 +13,7 @@ final class IsolationTests: XCTestCase {
         XCTAssertEqual(dev.expected, 3)
         XCTAssertEqual(dev.chords().complete, 1)
         XCTAssertEqual(dev.detected, 2)
-        let test = split.score(.heldout, reference: refs, predicted: hits)
+        let test = split.score(.validation, reference: refs, predicted: hits)
         XCTAssertEqual(test.expected, 2)
         XCTAssertEqual(test.matched, 1)
         XCTAssertEqual(test.correctZone, 0)
@@ -30,7 +30,7 @@ final class IsolationTests: XCTestCase {
         let labels = try JSONDecoder().decode([Hit].self, from: Data(contentsOf: url))
         let split = try ChronologicalSplit(reference: labels)
         XCTAssertEqual(split.select(labels, .dev).count, 314)
-        XCTAssertEqual(split.select(labels, .heldout).count, 210)
+        XCTAssertEqual(split.select(labels, .validation).count, 210)
         XCTAssertEqual(split.boundary, 38.766667, accuracy: 0.000001)
     }
 

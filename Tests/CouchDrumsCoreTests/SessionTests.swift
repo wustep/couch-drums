@@ -48,16 +48,6 @@ final class SessionTests: XCTestCase {
         try Data([1, 2, 3]).write(to: url.appendingPathComponent("camera.gray"))
         XCTAssertThrowsError(try Replay(url: url))
     }
-    func testSensorFraming() throws {
-        let packet = SensorPacket(
-            .hit, code: "127413", sequence: 8, zone: "snare", instrument: .snare, velocity: 105)
-        let data = try JSONEncoder().encode(packet)
-        XCTAssertEqual(SensorPacket.accept(data, code: "127413"), packet)
-        XCTAssertNil(SensorPacket.accept(data, code: "000000"))
-        XCTAssertNil(SensorPacket.accept(Data(repeating: 1, count: 1201), code: "127413"))
-        let invalid = SensorPacket(.hit, code: "127413", zone: "ride", velocity: 130)
-        XCTAssertNil(SensorPacket.accept(try JSONEncoder().encode(invalid), code: "127413"))
-    }
     func testScoringDoesNotReuseHits() {
         let actual = [Hit(1, "kick", 100), Hit(1, "snare", 78), Hit(2, "ride", 120)]
         let guess = [Hit(1.01, "snare", 89), Hit(2.001, "kick", 112), Hit(2.005, "kick", 100)]

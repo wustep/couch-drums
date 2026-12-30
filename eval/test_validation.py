@@ -46,3 +46,28 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(verify_metrics(dict(row, snare='0/0')))
         self.assertFalse(verify_metrics(dict(row, complete=0)))
         self.assertFalse(verify_metrics(dict(row, detected=300)))
+
+    def test_lead_metrics_are_independent_vetoes(self):
+        from release import ZONES, failures
+        support = [39, 58, 40, 16, 10, 41, 5, 1, 0]
+        row = dict(scene='fixture', expected=210, detected=210, matched=210,
+                   correct=210, complete=24, chords=24)
+        row.update({name: f'{n}/{n}' for name, n in zip(ZONES, support)})
+        self.assertEqual(failures(dict(row, detected=234)), ['zoned-precision'])
+        self.assertEqual(failures(dict(row, detected=188, matched=188, correct=188,
+                                       rightKick='36/58')), ['zoned-recall'])
+        self.assertEqual(failures(dict(row, detected=189, matched=189, correct=189,
+                                       rightKick='37/58')), [])
+
+    def test_default_must_win_complete_comparable_sweeps(self):
+        from release import compare_defaults
+        rows = [dict(scene='fixture', split='validation', quantum=64, trigger='Mic + camera',
+                     predict='1', expected=210, chords=24, raw_onsets=176, onset_f1=.97,
+                     surface_audio=0, lookahead_ms=0, retrigger_ms=32, default_model='automatic',
+                     model=m, lag_ms=lag, correct=200, detected=210)
+                for m in ('automatic', 'round5', 'forecast') for lag in (0, 30, 50, 80)]
+        self.assertIsNone(compare_defaults(rows))
+        self.assertTrue(compare_defaults(rows[:-1]))
+        self.assertTrue(compare_defaults([dict(rows[0], correct=199)] + rows[1:]))
+        self.assertTrue(compare_defaults([dict(rows[0], default_model='round5')] + rows[1:]))
+        self.assertTrue(compare_defaults([dict(rows[0], lookahead_ms=20)] + rows[1:]))

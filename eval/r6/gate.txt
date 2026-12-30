@@ -1,0 +1,37 @@
+Validation · vision only · zero look-ahead
+frames  lag_ms   zoned_precision  zoned_recall  correct  emitted  reference  chords
+    64       0            95.24%        95.24%      200      210        210  21/24
+    64      30            93.30%        92.86%      195      209        210  21/24
+    64      50            91.83%        90.95%      191      208        210  20/24
+    64      80            90.91%        90.48%      190      209        210  19/24
+    32       0            94.81%        95.71%      201      212        210  21/24
+    32      30            92.89%        93.33%      196      211        210  21/24
+    32      50            90.48%        90.48%      190      210        210  20/24
+    32      80            90.00%        90.00%      189      210        210  18/24
+fixture 0 ms minimum
+fixture 30 ms minimum
+fixture 50 ms minimum
+fixture 80 ms minimum
+fixture-32 0 ms minimum
+fixture-32 30 ms minimum
+fixture-32 50 ms minimum
+fixture-32 80 ms minimum
+synthetic-0 30 ms zoned-precision|zoned-recall
+synthetic-0 50 ms zoned-precision|zoned-recall
+synthetic-0 80 ms zoned-precision|zoned-recall|macro|zoned-F1
+synthetic-1 30 ms zoned-precision|zoned-recall
+synthetic-1 50 ms zoned-precision|zoned-recall
+synthetic-1 80 ms zoned-precision|zoned-recall|macro|zoned-F1
+synthetic-2 30 ms zoned-precision|zoned-recall
+synthetic-2 50 ms zoned-precision|zoned-recall
+synthetic-2 80 ms zoned-precision|zoned-recall|zoned-F1
+chords-0 30 ms zoned-precision|zoned-recall|macro|minimum|zoned-F1
+chords-0 50 ms zoned-precision|zoned-recall|macro|minimum|zoned-F1
+chords-0 80 ms zoned-precision|zoned-recall|macro|minimum|chords|note-F1|zoned-F1
+chords-1 30 ms zoned-precision|zoned-recall
+chords-1 50 ms zoned-precision|zoned-recall|macro|zoned-F1
+chords-1 80 ms zoned-precision|zoned-recall|macro|minimum|chords|note-F1|zoned-F1
+chords-2 30 ms zoned-precision|zoned-recall
+chords-2 50 ms zoned-precision|zoned-recall|macro|minimum|chords|zoned-F1
+chords-2 80 ms zoned-precision|zoned-recall|macro|minimum|chords|note-F1|zoned-F1
+RELEASE BLOCKED

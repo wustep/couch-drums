@@ -42,20 +42,30 @@ struct Render {
                 studio.preferences.buffer = 64
                 studio.setup.bleedDelay = 0.004
             } else {
-                // Measured 32-frame trial in eval/r5/audio.txt. No fabricated phone numbers.
+                // Measured 32-frame trial in eval/r6/audio.txt. No fabricated phone numbers.
                 studio.inputName = "MacBook Pro Microphone"
                 studio.outputName = "MacBook Pro Speakers"
                 studio.sessionInput = (26 + 1439) / 48000.0
                 studio.sessionOutput = (60 + 690) / 48000.0
-                studio.latency = (CommandLine.arguments.dropFirst().first.flatMap(Double.init) ?? 2.932750) / 1000
-                studio.acousticPeak = 0.047607792
+                studio.latency = (CommandLine.arguments.dropFirst().first.flatMap(Double.init) ?? 3.585667) / 1000
+                studio.acousticPeak = 0.047397542
             }
-            for view in (phone ? ["live", "landscape", "settings"] : ["live", "settings"]) {
-                let settings = view == "settings"
+            for view
+                in (phone
+                ? ["live", "landscape", "settings", "connect", "paired"]
+                : ["live", "settings", "connect", "paired"])
+            {
+                let connect = view == "connect" || view == "paired"
+                let settings = view == "settings" || connect
+                if connect {
+                    studio.sensor = !phone || view == "paired"
+                    studio.pairingCode = phone ? "" : "0123456789ABCDEF0123456789ABCDEF"
+                    studio.linkStatus = view == "paired" ? "Paired" : "Waiting for iPhone"
+                }
                 let wide = view == "landscape"
                 let canvas = Group {
                     if settings {
-                        StudioSettings(studio: studio, compact: phone)
+                        StudioSettings(studio: studio, compact: phone, showConnect: connect)
                     } else {
                         Console(studio: studio, compact: phone)
                     }
@@ -73,7 +83,7 @@ struct Render {
                 else { throw CocoaError(.fileWriteUnknown) }
                 let url = URL(
                     fileURLWithPath:
-                        "build/screenshots/r5-\(phone ? "ios" : "mac")-\(view).png")
+                        "build/screenshots/r6-\(phone ? "ios" : "mac")-\(view).png")
                 try png.write(to: url)
                 print(url.path)
             }

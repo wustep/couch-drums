@@ -4,7 +4,7 @@ import Vision
 
 /// Capture the original Round 4 choices before any scorer/model changes.
 func audit(_ data: Replay, split: ChronologicalSplit, output: URL) throws {
-    let ref = split.select(data.session.labels, .heldout)
+    let ref = split.select(data.session.labels, .validation)
     let groups = Dictionary(grouping: ref, by: \.time)
     let times = groups.keys.sorted().map { Hit($0, "", 0) }
     var first: [Double]?
@@ -25,9 +25,9 @@ func audit(_ data: Replay, split: ChronologicalSplit, output: URL) throws {
         } else {
             first = replay.onsets
         }
-        let onsets = split.select(replay.onsets.map { Hit($0, "", 0) }, .heldout)
+        let onsets = split.select(replay.onsets.map { Hit($0, "", 0) }, .validation)
         let found = Score(reference: times, predicted: onsets)
-        let notes = split.select(replay.hits, .heldout)
+        let notes = split.select(replay.hits, .validation)
         let counts = Dictionary(grouping: notes, by: \.time)
         let sizes = (0...3).map { n in onsets.filter { (counts[$0.time]?.count ?? 0) == n }.count }
         let score = Score(reference: ref, predicted: notes)

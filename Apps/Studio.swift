@@ -4,55 +4,6 @@ import SwiftUI
 
 private func hostTime() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
 
-/// Runs on the camera delegate queue. A lock protects configuration swaps
-/// only between UI and video. Neither audio callback touches this object.
-private final class Analyzer {
-    private let lock = NSLock()
-    private var tracker: MotionTracker
-    private var lag: Double
-    private var lookAhead: Double
-    private var generation = 0
-    private var learning: Int?
-    private var examples: [(time: Double, vector: [Float])] = []
-    func collect(_ index: Int?) {
-        lock.lock()
-        defer { lock.unlock() }
-        learning = index
-        examples = []
-    }
-    func example(at time: Double) -> [Float]? {
-        lock.lock()
-        defer { lock.unlock() }
-        return examples.last(where: { $0.time <= time && time - $0.time < 0.15 })?.vector
-    }
-    init(_ setup: Setup) {
-        tracker = MotionTracker(setup)
-        lag = setup.lag
-        lookAhead = setup.lookAhead
-    }
-    func reset(_ setup: Setup) -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        tracker = MotionTracker(setup)
-        lag = setup.lag
-        lookAhead = setup.lookAhead
-        examples = []
-        generation += 1
-        return generation
-    }
-    func analyze(_ frame: GrayFrame, arrival: Double) -> (Int, MotionResult, [Zone]) {
-        lock.lock()
-        defer { lock.unlock() }
-        let age = lag > 0 ? lag : max(0, arrival - frame.time)
-        let result = tracker.process(frame, lag: max(0, age - lookAhead))
-        if let learning, let vector = tracker.visualExample(zone: learning) {
-            examples.append((arrival, vector))
-            examples.removeAll { arrival - $0.time > 0.4 }
-        }
-        return (generation, result, tracker.zones)
-    }
-}
-
 final class Studio: ObservableObject {
     struct Flash: Identifiable {
         let id = UUID()
@@ -171,7 +122,7 @@ final class Studio: ObservableObject {
     private var midi: MIDISource?
     private var recorder: SessionRecorder?
     private let audio = DrumAudio()
-    private let analyzer: Analyzer
+    private let analyzer: LiveAnalyzer
     private var generation = 0
     private var timer: DispatchSourceTimer?
     private var claps = ClapCalibration()
@@ -190,6 +141,7 @@ final class Studio: ObservableObject {
             DispatchQueue.main.async {
                 guard let self, self.sensor else { return }
                 self.linkStatus = value
+                if value == "Paired" { self.pairingCode = "" }
                 #if os(iOS)
                 self.configure()
                 #endif
@@ -211,7 +163,7 @@ final class Studio: ObservableObject {
             library = [previewSetup]
             setup = previewSetup
             anchored = previewSetup.zones
-            analyzer = Analyzer(previewSetup)
+            analyzer = LiveAnalyzer(previewSetup)
             return
         }
         let saved = (try? Data(contentsOf: Self.store)).flatMap {
@@ -224,7 +176,7 @@ final class Studio: ObservableObject {
         library = setups
         setup = current
         anchored = current.zones
-        analyzer = Analyzer(current)
+        analyzer = LiveAnalyzer(current)
         preferences = StudioPreferences.restore(UserDefaults.standard.data(forKey: "studio.preferences"))
         observeRoutes()
         if !UserDefaults.standard.bool(forKey: "studio.welcomed") { panel = .welcome }
@@ -515,6 +467,7 @@ final class Studio: ObservableObject {
             network.stop()
             sensor = false
             linkStatus = ""
+            pairingCode = ""
         }
         endLearning()
         padIndex = nil
@@ -913,6 +866,7 @@ final class Studio: ObservableObject {
             network.stop()
             sensor = false
             linkStatus = ""
+            pairingCode = ""
             configure()
             return
         }
@@ -922,7 +876,7 @@ final class Studio: ObservableObject {
             message = error.localizedDescription
             return
         }
-        pairingCode = String(Int.random(in: 100000...999999))
+        pairingCode = SensorLink.invitation()
         network.host(code: pairingCode)
         #else
         guard SensorLink.valid(pairingCode) else { return }

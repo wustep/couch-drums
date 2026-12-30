@@ -13,7 +13,7 @@ public struct Onset {
 public struct OnsetDetector {
     private var state = CDDetector()
     public var threshold: Float
-    public init(threshold: Float = 0.018, refractory: Double = 0.042) {
+    public init(threshold: Float = 0.018, refractory: Double = 0.032) {
         self.threshold = threshold
         state.refractory = min(0.18, max(0.012, refractory))
     }
@@ -164,7 +164,7 @@ public final class DrumAudio {
     private var lastQuantum = DrumAudio.preferredQuantum
     private var lastInput = "", lastOutput = ""
     private var master: Float = 1, clickLevel: Float = 0
-    private var guardTime = 0.042
+    private var guardTime = 0.032
     private var tempo = 0
     public func start(
         input: Bool, quantum: UInt32 = DrumAudio.preferredQuantum, inputUID: String = "", outputUID: String = ""
@@ -378,12 +378,7 @@ public final class DrumAudio {
                 if let signature { observe(captured.time, signature) }
                 continue
             }
-            var indices = activeFocus.zones
-            if indices.count <= 1, setup.useSurfaceAudio == true,
-                let picked = signature?.classify(setup.zones)
-            {
-                indices = [picked]
-            }
+            let indices = setup.surfaceRoutes(visual: activeFocus.zones, signature: signature)
             let peak = cd_splitPeak(captured.peak, Int32(indices.count))
             for i in indices where routes.indices.contains(i) {
                 cd_routeImpact(dsp, routes[i], captured.time, captured.block, peak)

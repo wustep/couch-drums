@@ -1,43 +1,19 @@
 import CoreMIDI
+import CryptoKit
 import Foundation
 import Network
 
-public struct SensorPacket: Codable, Equatable {
-    public enum Kind: String, Codable { case hello, ready, hit }
-    public let version: Int
-    public let kind: Kind
-    public let code: String
-    public let sequence: UInt32
-    public let zone: String
-    public let instrument: Instrument
-    public let velocity: Int
-    public init(
-        _ kind: Kind, code: String, sequence: UInt32 = 0, zone: String = "",
-        instrument: Instrument = .snare, velocity: Int = 0
-    ) {
-        version = 1
-        self.kind = kind
-        self.code = code
-        self.sequence = sequence
-        self.zone = zone
-        self.instrument = instrument
-        self.velocity = velocity
-    }
-    public static func accept(_ data: Data, code: String) -> SensorPacket? {
-        guard data.count <= 1200, let p = try? JSONDecoder().decode(Self.self, from: data),
-            p.version == 1, p.code == code, SensorLink.valid(code),
-            p.kind != .hit || ((1...127).contains(p.velocity) && !p.zone.isEmpty)
-        else { return nil }
-        return p
-    }
-}
-
-/// UDP uses one Bonjour service per Mac. The short code prevents accidental
-/// cross-pairing in the same room. It is not encryption. Use on a trusted LAN.
+/// Bonjour only finds candidate endpoints. An authenticated challenge and
+/// confirmation are required before either endpoint enters the paired state.
 public final class SensorLink {
     public static let service = "_couchdrum._udp"
+    public static func invitation() -> String {
+        SymmetricKey(size: .bits128).withUnsafeBytes { bytes in
+            bytes.map { String(format: "%02X", $0) }.joined()
+        }
+    }
     public static func valid(_ code: String) -> Bool {
-        code.utf8.count == 6 && code.utf8.allSatisfy { (48...57).contains($0) }
+        code.utf8.count == 32 && code.utf8.allSatisfy { (48...57).contains($0) || (65...70).contains($0) }
     }
     // Unique for this process. Bonjour can resolve a same-process service
     // to the scoped Wi-Fi address even though its socket is on localhost.
@@ -54,8 +30,7 @@ public final class SensorLink {
         localRedirect[ObjectIdentifier(c)] ?? c.endpoint
     }
     private var candidates: [NWConnection] = []
-    private var code = ""
-    private var sequence: UInt32 = 0, last: UInt32 = 0
+    private var session: SensorSession?
     private var pulse: DispatchSourceTimer?
     private var heard = 0.0
     private let queue = DispatchQueue(label: "CouchDrums.sensor", qos: .userInteractive)
@@ -84,11 +59,12 @@ public final class SensorLink {
         candidates.removeAll()
         localRedirect.removeAll()
         peer = nil
-        sequence = 0
-        last = 0
+        session = nil
     }
-    private func send(_ packet: SensorPacket, over connection: NWConnection) {
-        guard let bytes = try? JSONEncoder().encode(packet) else { return }
+    private func send(
+        _ kind: SensorPacket.Kind, over connection: NWConnection, zone: Zone? = nil, velocity: Int = 0
+    ) {
+        guard let bytes = session?.seal(kind, zone: zone, velocity: velocity) else { return }
         connection.send(
             content: bytes,
             completion: .contentProcessed { [weak self] err in
@@ -98,22 +74,18 @@ public final class SensorLink {
     public func transmit(zone: Zone, velocity: Int) {
         queue.async {
             guard self.client, let peer = self.peer else { return }
-            self.sequence &+= 1
-            let packet = SensorPacket(
-                .hit, code: self.code, sequence: self.sequence, zone: zone.id,
-                instrument: zone.instrument, velocity: velocity)
-            self.send(packet, over: peer)
+            self.send(.hit, over: peer, zone: zone, velocity: velocity)
         }
     }
     /// A loopback-only listener avoids publishing anything during XCTest.
     public func host(code: String, loopback: Bool = false, ready: ((UInt16) -> Void)? = nil) {
         queue.async { [self] in
             self.reset()
-            guard Self.valid(code) else {
-                self.status("Enter six digits")
+            guard let link = SensorSession(role: .mac, code: code) else {
+                self.status("Invalid pairing key")
                 return
             }
-            self.code = code
+            self.session = link
             do {
                 let params = NWParameters.udp
                 if loopback { params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any) }
@@ -151,12 +123,12 @@ public final class SensorLink {
     public func connect(code: String, localhostPort: UInt16? = nil) {
         queue.async { [self] in
             self.reset()
-            guard Self.valid(code) else {
-                self.status("Enter six digits")
+            guard let link = SensorSession(role: .phone, code: code) else {
+                self.status("Invalid pairing key")
                 return
             }
             self.client = true
-            self.code = code
+            self.session = link
             self.watch()
             self.status("Looking for Mac")
             if let localhostPort, let port = NWEndpoint.Port(rawValue: localhostPort) {
@@ -188,6 +160,9 @@ public final class SensorLink {
             browser.start(queue: self.queue)
         }
     }
+    private func keepAlive(_ c: NWConnection) {
+        if let kind = session?.heartbeat { send(kind, over: c) }
+    }
     private func watch() {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         pulse = timer
@@ -196,12 +171,11 @@ public final class SensorLink {
             guard let self else { return }
             if self.peer != nil && ProcessInfo.processInfo.systemUptime - self.heard > 4 {
                 self.peer = nil
-                self.last = 0
                 self.status("Reconnecting")
             }
             if self.client {
                 for c in self.candidates where c.state == .ready && (self.peer == nil || self.peer === c) {
-                    if !self.resolveLocalService(c) { self.send(SensorPacket(.hello, code: self.code), over: c) }
+                    if !self.resolveLocalService(c) { self.keepAlive(c) }
                 }
             }
         }
@@ -224,6 +198,13 @@ public final class SensorLink {
             return
         }
         candidates.append(c)
+        if !client {
+            // A silent UDP sender must not occupy an admission slot indefinitely.
+            queue.asyncAfter(deadline: .now() + 5) { [weak self, weak c] in
+                guard let self, let c, self.peer !== c else { return }
+                c.cancel()
+            }
+        }
         c.stateUpdateHandler = { [weak self, weak c] state in
             guard let self, let c, self.candidates.contains(where: { $0 === c }) else { return }
             self.trace("Connection \(state)")
@@ -231,13 +212,12 @@ public final class SensorLink {
             case .ready:
                 if self.resolveLocalService(c) { return }
                 self.read(c)
-                if self.client { self.send(SensorPacket(.hello, code: self.code), over: c) }
+                if self.client { self.keepAlive(c) }
             case .failed, .cancelled:
                 self.localRedirect.removeValue(forKey: ObjectIdentifier(c))
                 self.candidates.removeAll { $0 === c }
                 if self.peer === c {
                     self.peer = nil
-                    self.last = 0
                     self.status("Reconnecting")
                 }
             default: break
@@ -253,20 +233,28 @@ public final class SensorLink {
                 return
             }
             defer { if c.state == .ready { self.read(c) } }
-            guard let data, let p = SensorPacket.accept(data, code: self.code),
-                self.peer == nil || self.peer === c
-            else { return }
-            if (p.kind == .hello && self.listener != nil) || (p.kind == .ready && self.client) {
+            guard self.peer == nil || self.peer === c else {
+                if !self.client { c.cancel() }
+                return
+            }
+            guard let data, let packet = self.session?.open(data) else {
+                if !self.client && self.peer !== c { c.cancel() }
+                return
+            }
+            switch packet.kind {
+            case .hello: self.send(.challenge, over: c)
+            case .challenge: self.send(.confirm, over: c)
+            case .confirm, .ready:
                 if self.peer == nil {
                     self.peer = c
                     self.status("Paired")
                 }
                 self.heard = ProcessInfo.processInfo.systemUptime
-                if p.kind == .hello { self.send(SensorPacket(.ready, code: self.code), over: c) }
-            } else if p.kind == .hit && self.listener != nil && self.peer === c && p.sequence > self.last {
+                if packet.kind == .confirm { self.send(.ready, over: c) }
+            case .hit:
+                guard !self.client, self.peer === c else { return }
                 self.heard = ProcessInfo.processInfo.systemUptime
-                self.last = p.sequence
-                self.receive(p)
+                self.receive(packet)
             }
         }
     }

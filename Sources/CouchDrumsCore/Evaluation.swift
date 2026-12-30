@@ -14,6 +14,8 @@ public struct Score {
     public var precision: Double { Double(matched) / Double(max(1, detected)) }
     public var recall: Double { Double(matched) / Double(max(1, expected)) }
     public var f1: Double { 2 * Double(matched) / Double(max(1, expected + detected)) }
+    public var zonedPrecision: Double { Double(correctZone) / Double(max(1, detected)) }
+    public var zonedRecall: Double { Double(correctZone) / Double(max(1, expected)) }
     public var accuracy: Double { Double(correctZone) / Double(max(1, matched)) }
     public var zonedF1: Double { 2 * Double(correctZone) / Double(max(1, expected + detected)) }
     public init(reference: [Hit], predicted: [Hit], tolerance: Double = 0.035) {
@@ -184,7 +186,7 @@ public struct Evaluation {
 /// Cut between *strike groups*. Assign extra predictions to exactly one side
 /// too, before matching. Neither side gets a free ±35 ms boundary window.
 public struct ChronologicalSplit {
-    public enum Part: String, CaseIterable { case full, dev, heldout }
+    public enum Part: String, CaseIterable { case full, dev, validation }
     public let boundary: Double
     public init(reference: [Hit]) throws {
         let sorted = reference.map(\.time).sorted()
@@ -202,7 +204,7 @@ public struct ChronologicalSplit {
         switch part {
         case .full: return hits
         case .dev: return hits.filter { $0.time < boundary }
-        case .heldout: return hits.filter { $0.time >= boundary }
+        case .validation: return hits.filter { $0.time >= boundary }
         }
     }
     public func score(_ part: Part, reference: [Hit], predicted: [Hit]) -> Score {
@@ -247,6 +249,8 @@ extension Score {
     /// without chords cannot certify polyphony on its own.
     public var gateFailures: [String] {
         var reasons = [String]()
+        if zonedPrecision < 0.90 { reasons.append("zoned-precision") }
+        if zonedRecall < 0.90 { reasons.append("zoned-recall") }
         if macro < 0.75 { reasons.append("macro") }
         if minimum < 0.4 { reasons.append("minimum") }
         if let completion, completion < 0.5 { reasons.append("chords") }
