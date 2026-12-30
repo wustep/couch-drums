@@ -1,0 +1,1061 @@
+import AVFoundation
+import CouchDrumsCore
+import SwiftUI
+
+private func hostTime() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
+
+final class Studio: ObservableObject {
+    struct Flash: Identifiable {
+        let id = UUID()
+        var zone: String
+        var name: String
+        var velocity: Int
+        var time: Double
+        var instrument: Instrument
+    }
+    enum Panel: String, Identifiable {
+        case sound, setup, settings, welcome
+        var id: String { rawValue }
+    }
+    @Published var setup: Setup {
+        didSet {
+            if oldValue.trigger != setup.trigger || oldValue.zones != setup.zones || oldValue.lag != setup.lag
+                || oldValue.anchor != setup.anchor
+                || oldValue.id != setup.id || oldValue.lookAhead != setup.lookAhead
+            {
+                anchored = setup.zones
+                generation = analyzer.reset(setup)
+            }
+            if oldValue.lookAhead != setup.lookAhead || oldValue.useSurfaceAudio != setup.useSurfaceAudio {
+                latency = nil
+            }
+            if !testingLatency { configure() }
+            saveSoon()
+        }
+    }
+    @Published private(set) var library: [Setup]
+    @Published private(set) var anchored: [Zone]
+    @Published var panel: Panel?
+    @Published var selected = 0
+    @Published var live = false
+    @Published var videoReady = false
+    @Published var aspect = 16.0 / 9
+    @Published var preferences = StudioPreferences() {
+        didSet {
+            guard !preview, oldValue != preferences else { return }
+            UserDefaults.standard.set(try? JSONEncoder().encode(preferences), forKey: "studio.preferences")
+            if preferences.routeDiffers(from: oldValue) && (audio.running || live) {
+                let resume = live
+                let clicking = metronome
+                stopLive()
+                if resume { toggleLive() }
+                if clicking { setMetronome(true) }
+            } else if preferences.cameraID != oldValue.cameraID && live && videoReady {
+                stopLive()
+                toggleLive()
+            } else {
+                updateClick()
+            }
+        }
+    }
+    @Published var tutorial: WalkthroughStep?
+    private var watchdog = FrameWatchdog()
+    @Published var metronome = false
+    @Published var countingIn = false
+    @Published var privacy: AVMediaType?
+    @Published var cameraFallback = false
+    @Published var padIndex: Int?
+    @Published var learningZone: Int?
+    @Published var reviewZone: Int?
+    @Published var guideTaps = 0
+    var guideZones: [Int] { setup.zones.indices.filter { !setup.zones[$0].cameraOnly } }
+    var canLearn: Bool { canRecord && setup.trigger == .fused && !cameraFallback && !guideZones.isEmpty }
+    private var surfaceGuide = SurfaceGuide()
+    @Published var inputs: [SoundDevice] = []
+    @Published var outputs: [SoundDevice] = []
+    @Published var inputName = "System input"
+    @Published var outputName = "System output"
+    @Published var sessionInput: Double?
+    @Published var sessionOutput: Double?
+    var previewImage: CGImage?
+    var snapshotTime: Double?
+    var preview = false
+    private var calibration = PadCalibration()
+    private var epoch = UUID()
+    private var observers: [NSObjectProtocol] = []
+    #if os(macOS)
+    private var monitor: RouteMonitor?
+    private var deviceMonitor: RouteMonitor?
+    #else
+    private var activeSessionRoute: [String] = []
+    private func routeSignature() -> [String] {
+        let audio = AVAudioSession.sharedInstance()
+        let route = audio.currentRoute
+        return (route.inputs + route.outputs).map(\.uid) + [
+            String(audio.sampleRate), String(audio.ioBufferDuration),
+        ]
+    }
+    #endif
+    @Published var cameraLabel = ""
+    @Published var message: String?
+    @Published var editing = false
+    @Published var drawing = false
+    @Published var vertices: [Point] = []
+    @Published var history: [Flash] = []
+    @Published var latency: Double?
+    @Published var bufferInterval: Double?
+    @Published var acousticPeak: Double?
+    #if os(macOS)
+    @Published var hardware: HardwareLatency?
+    #endif
+    @Published var cameraAge: Double?
+    @Published var prompt = ""
+    @Published var lastTake: URL?
+    @Published var guiding = false
+    @Published var checking = false
+    @Published var promptZone: Int?
+    @Published var progress: PromptScore?
+    @Published var checkResult: PromptScore?
+    @Published var savedLabels: Int?
+    @Published var exportingMovie = false
+    @Published var freePlaying = false
+    private var checkPattern: GuidedPattern?
+    private var checkStart: Double = 0
+    private var responses = [Hit]()
+    private var dropsAtStart = 0
+    @Published var calibrating = false
+    @Published var testingEcho = false
+    @Published var testingLatency = false
+    private var probeCalibration: ProbeCalibration?
+    @Published var sensor = false
+    @Published var linkStatus = ""
+    @Published var pairingCode = ""
+    @Published var midiOn = false
+    @Published var availableDevices: [AVCaptureDevice] = []
+    private var midi: MIDISource?
+    private var recorder: SessionRecorder?
+    private let audio = DrumAudio()
+    private let analyzer: LiveAnalyzer
+    private var generation = 0
+    private var timer: DispatchSourceTimer?
+    private var claps = ClapCalibration()
+    private var onset: Double?
+    private var lastClap = -1.0
+    private var visualPeak = 0.0
+    private var visualTime = 0.0
+    private var lastAge = 0.0
+    private var lastPrompt = 0.0
+    private var lastFocus: Focus?
+    private var saveJob: DispatchWorkItem?
+    private let disk = DispatchQueue(label: "CouchDrums.library", qos: .utility)
+    private static let store = URL.applicationSupportDirectory.appending(path: "CouchDrums/library.json")
+    private lazy var network = SensorLink(
+        status: { [weak self] value in
+            DispatchQueue.main.async {
+                guard let self, self.sensor else { return }
+                self.linkStatus = value
+                if value == "Paired" { self.pairingCode = "" }
+                #if os(iOS)
+                self.configure()
+                #endif
+            }
+        },
+        receive: { [weak self] packet in
+            DispatchQueue.main.async { self?.playRemote(packet) }
+        })
+    lazy var camera = DrumCamera { [weak self] frame, arrival in
+        guard let self else { return }
+        let (revision, motion, zones) = self.analyzer.analyze(frame, arrival: arrival)
+        DispatchQueue.main.async { [weak self] in
+            self?.received(frame, arrival: arrival, revision: revision, motion: motion, zones: zones)
+        }
+    }
+    init(previewSetup: Setup? = nil) {
+        if let previewSetup {
+            preview = true
+            library = [previewSetup]
+            setup = previewSetup
+            anchored = previewSetup.zones
+            analyzer = LiveAnalyzer(previewSetup)
+            return
+        }
+        let saved = (try? Data(contentsOf: Self.store)).flatMap {
+            try? JSONDecoder().decode([Setup].self, from: $0)
+        }
+        let valid = saved?.filter { (try? $0.validate()) != nil } ?? []
+        let setups = valid.isEmpty ? [Setup.couch, Setup.starter, Setup.desk] : valid
+        let preferred = UserDefaults.standard.string(forKey: "selectedSetup")
+        let current = setups.first { $0.id.uuidString == preferred } ?? setups[0]
+        library = setups
+        setup = current
+        anchored = current.zones
+        analyzer = LiveAnalyzer(current)
+        preferences = StudioPreferences.restore(UserDefaults.standard.data(forKey: "studio.preferences"))
+        observeRoutes()
+        if !UserDefaults.standard.bool(forKey: "studio.welcomed") { panel = .welcome }
+        do { try audio.load(current) } catch { message = error.localizedDescription }
+        configure()
+    }
+    var zone: Zone { setup.zones[max(0, min(selected, setup.zones.count - 1))] }
+    var quanta: String { "\(audio.backend) · \(audio.frames) frames · \(Int(audio.outputRate)) Hz" }
+    var isCalibrating: Bool { calibrating || padIndex != nil || learningZone != nil || reviewZone != nil }
+    var busy: Bool { checking || guiding || isCalibrating || testingEcho || testingLatency }
+    var canRecord: Bool { live && videoReady && (audio.hasInput || preview) && !busy && !sensor && !editing }
+    var roundTrip: RoundTrip? {
+        RoundTrip(input: sessionInput, output: sessionOutput, scheduling: latency)
+    }
+
+    func refreshDevices() {
+        guard !preview else { return }
+        availableDevices = DrumCamera.devices
+        #if os(macOS)
+        inputs = SoundDevice.list(input: true)
+        outputs = SoundDevice.list(input: false)
+        func name(_ devices: [SoundDevice], _ input: Bool, _ uid: String) -> String {
+            let resolved = SoundDevice.resolve(
+                uid: uid, available: devices, system: SoundDevice.system(input: input))
+            return devices.first { $0.object == resolved }?.title ?? "Unavailable"
+        }
+        inputName = name(inputs, true, preferences.inputUID)
+        outputName = name(outputs, false, preferences.outputUID)
+        #else
+        let route = AVAudioSession.sharedInstance().currentRoute
+        inputName = route.inputs.first?.portName ?? "System microphone"
+        outputName = route.outputs.first?.portName ?? "System speaker"
+        #endif
+    }
+    private func observeRoutes() {
+        func observe(
+            _ name: Notification.Name, object: Any? = nil, action: @escaping (Studio, Notification) -> Void
+        ) {
+            observers.append(
+                NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) {
+                    [weak self] note in
+                    if let self { action(self, note) }
+                })
+        }
+        observe(AVCaptureDevice.wasConnectedNotification) { s, _ in s.refreshDevices() }
+        observe(AVCaptureDevice.wasDisconnectedNotification) { s, notification in
+            s.refreshDevices()
+            guard s.live, let disconnected = notification.object as? AVCaptureDevice,
+                s.camera.session.inputs.compactMap({ ($0 as? AVCaptureDeviceInput)?.device.uniqueID }).contains(
+                    disconnected.uniqueID)
+            else { return }
+            s.interrupt("Camera disconnected. Choose a camera in Settings or play the pads.")
+        }
+        for name in [AVCaptureSession.runtimeErrorNotification, AVCaptureSession.wasInterruptedNotification] {
+            observe(name, object: camera.session) { s, _ in
+                if s.live { s.interrupt("Camera paused. Tap Go live to reconnect when it’s available.") }
+            }
+        }
+        #if os(macOS)
+        monitor = RouteMonitor { [weak self] in
+            guard let self else { return }
+            self.refreshDevices()
+            guard self.audio.running else { return }
+            let mic = self.audio.hasInput ? SoundDevice.object(uid: self.preferences.inputUID, input: true) : nil
+            let out = SoundDevice.object(uid: self.preferences.outputUID, input: false)
+            if self.audio.activeDevices != [mic, out].compactMap({ $0 }) {
+                self.interrupt("The audio route changed. Check Audio in Settings, then tap Go live.")
+            }
+        }
+        #else
+        observe(AVAudioSession.interruptionNotification) { s, n in
+            if n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                == AVAudioSession.InterruptionType.began.rawValue
+            {
+                s.interrupt("Audio interrupted. Tap Go live to resume.")
+            }
+        }
+        observe(AVAudioSession.routeChangeNotification) { s, n in
+            s.refreshDevices()
+            guard let code = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                let reason = AVAudioSession.RouteChangeReason(rawValue: code)
+            else { return }
+            guard !s.activeSessionRoute.isEmpty, s.routeSignature() != s.activeSessionRoute else { return }
+            if [
+                .newDeviceAvailable, .oldDeviceUnavailable, .noSuitableRouteForCategory,
+                .routeConfigurationChange, .override,
+            ].contains(reason) {
+                s.interrupt("Audio route changed. Tap Go live to reconnect and check calibration.")
+            }
+        }
+        observe(AVAudioSession.mediaServicesWereResetNotification) { s, _ in
+            s.interrupt("Audio services restarted. Tap Go live to reconnect.")
+        }
+        #endif
+    }
+    deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
+    private func interrupt(_ text: String) {
+        guard live || audio.running || metronome || sensor else { return }
+        stopLive()
+        message = text
+    }
+    func privacySettings() {
+        #if os(macOS)
+        let key = privacy == .audio ? "Microphone" : "Camera"
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + key) {
+            NSWorkspace.shared.open(url)
+        }
+        #else
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        #endif
+        privacy = nil
+    }
+    func finishIntro(live: Bool) {
+        UserDefaults.standard.set(true, forKey: "studio.welcomed")
+        panel = nil
+        if live {
+            tutorial = .alignment
+            if !self.live { toggleLive() } else if !audio.hasInput { tutorial = nil }
+        }
+    }
+    func resetPreferences() {
+        stopLive()
+        if midiOn { toggleMIDI() }
+        preferences = StudioPreferences()
+        setup.resetControls()
+        refreshDevices()
+    }
+    func setMetronome(_ enabled: Bool) {
+        guard !countingIn else { return }
+        do {
+            if enabled && !audio.running { try beginAudio(input: false) }
+            metronome = enabled
+            updateClick()
+        } catch { message = error.localizedDescription }
+    }
+    private func updateClick() {
+        let enabled = (metronome || countingIn) && !checking && !isCalibrating && !testingLatency && !testingEcho
+        audio.controls(preferences, metronome: enabled)
+    }
+
+    func startPolling() {
+        guard timer == nil else { return }
+        let source = DispatchSource.makeTimerSource(queue: .main)
+        source.schedule(deadline: .now(), repeating: .milliseconds(2), leeway: .microseconds(400))
+        source.setEventHandler { [weak self] in self?.poll() }
+        timer = source
+        source.resume()
+    }
+    private func configure() {
+        #if os(iOS)
+        let muted = (sensor && linkStatus == "Paired") || isCalibrating
+        #else
+        let muted = isCalibrating
+        #endif
+        updateClick()
+        var active = setup
+        if cameraFallback { active.trigger = .camera }
+        audio.configure(active, muted: muted, calibrating: isCalibrating)
+        let assist = !isCalibrating && !testingEcho && !testingLatency && setup.useSurfaceAudio == true && setup.learnedSurfaces >= 2
+        audio.captureSurfaces(active.trigger == .fused && (learningZone != nil || assist))
+        if isCalibrating {
+            audio.focus([padIndex ?? selected])
+        } else if let lastFocus {
+            audio.focus(lastFocus.filter { setup.zones.indices.contains($0) && !setup.zones[$0].cameraOnly })
+        }
+    }
+    private func beginAudio(input: Bool) throws {
+        if audio.running && audio.hasInput == input { return }
+        #if os(macOS)
+        deviceMonitor = nil
+        #else
+        activeSessionRoute = []
+        #endif
+        try audio.start(
+            input: input, quantum: preferences.buffer, inputUID: preferences.inputUID,
+            outputUID: preferences.outputUID)
+        latency = nil
+        bufferInterval = nil
+        acousticPeak = nil
+        #if os(macOS)
+        hardware = audio.hardwareLatency
+        sessionInput = hardware?.input.hardware
+        sessionOutput = hardware?.output.hardware
+        let token = epoch
+        deviceMonitor = RouteMonitor(devices: audio.activeDevices) { [weak self] in
+            guard let self, self.epoch == token else { return }
+            self.interrupt("The audio device changed format or disconnected. Tap Go live to reconnect.")
+        }
+        #else
+        activeSessionRoute = routeSignature()
+        let route = AVAudioSession.sharedInstance()
+        sessionInput = input ? route.inputLatency : nil
+        sessionOutput = input ? route.outputLatency : nil
+        #endif
+        startPolling()
+        configure()
+    }
+    func tap(_ index: Int, velocity: Int = 100) {
+        guard !busy, setup.zones.indices.contains(index) else { return }
+        do {
+            if !audio.running { try beginAudio(input: false) }
+            audio.play(index, velocity: velocity, time: hostTime())
+        } catch { message = error.localizedDescription }
+    }
+    func select(_ index: Int) {
+        guard !busy else { return }
+        selected = index
+        panel = .sound
+    }
+    private func playRemote(_ packet: SensorPacket) {
+        guard sensor, audio.running, !isCalibrating, !testingEcho, !testingLatency else { return }
+        if !audio.playRemote(packet, setup: setup, time: hostTime()) {
+            linkStatus = "Check the Mac zone assignments"
+        } else if linkStatus != "Paired" {
+            linkStatus = "Paired"
+        }
+    }
+    func toggleLive() {
+        if live {
+            stopLive()
+            return
+        }
+        #if os(macOS)
+        // Do not arm a second microphone while receiving phone hits.
+        if sensor { pair() }
+        #endif
+        live = true
+        privacy = nil
+        epoch = UUID()
+        let token = epoch
+        Task { @MainActor [weak self] in
+            guard let self, self.epoch == token else { return }
+            let video = await AVCaptureDevice.requestAccess(for: .video)
+            guard self.epoch == token else { return }
+            let mic =
+                video && self.setup.trigger == .fused ? await AVCaptureDevice.requestAccess(for: .audio) : false
+            guard self.epoch == token else { return }
+            let plan = CapturePlan.resolve(video: video, mic: mic, requested: self.setup.trigger)
+            guard plan != .pads else {
+                self.stopLive()
+                self.privacy = .video
+                self.message = "Camera access is off. Enable it in Settings or keep playing the pads."
+                return
+            }
+            do {
+                if !mic { self.tutorial = nil }
+                self.cameraFallback = !mic && self.setup.trigger == .fused
+                try self.beginAudio(input: plan == .fused)
+                if self.cameraFallback {
+                    self.privacy = .audio
+                    self.message =
+                        "Microphone access is off. Camera-only play is available. Enable the mic for faster triggers and recording."
+                }
+                self.startCamera()
+            } catch {
+                self.stopLive()
+                self.message = error.localizedDescription
+            }
+        }
+    }
+    private func startCamera() {
+        let token = epoch
+        watchdog.start(at: hostTime())
+        generation = analyzer.reset(setup)
+        videoReady = false
+        availableDevices = DrumCamera.devices
+        camera.start(device: preferences.cameraID) { [weak self] label in
+            DispatchQueue.main.async {
+                guard let self, self.live, self.epoch == token else { return }
+                self.cameraLabel = label
+                if !self.camera.session.isRunning {
+                    self.stopLive()
+                    self.message = label
+                }
+            }
+        }
+    }
+    func stopLive() {
+        epoch = UUID()
+        watchdog.stop()
+        tutorial = nil
+        #if os(macOS)
+        deviceMonitor = nil
+        #else
+        activeSessionRoute = []
+        #endif
+        if guiding || checking { finishTake() }
+        if sensor {
+            network.stop()
+            sensor = false
+            linkStatus = ""
+            pairingCode = ""
+        }
+        endLearning()
+        padIndex = nil
+        cameraFallback = false
+        metronome = false
+        sessionInput = nil
+        sessionOutput = nil
+        #if os(macOS)
+        hardware = nil
+        #endif
+        live = false
+        testingLatency = false
+        testingEcho = false
+        probeCalibration = nil
+        acousticPeak = nil
+        videoReady = false
+        calibrating = false
+        timer?.cancel()
+        timer = nil
+        camera.stop()
+        audio.stop()
+        latency = nil
+        bufferInterval = nil
+        cameraAge = nil
+        lastFocus = nil
+        prompt = ""
+        generation = analyzer.reset(setup)
+        configure()
+    }
+    func shutdown() {
+        stopLive()
+        network.stop()
+        timer?.cancel()
+        timer = nil
+        saveJob?.cancel()
+        let snapshot = library
+        disk.sync { try? Self.write(snapshot) }
+    }
+    func setTrigger(_ trigger: Trigger) {
+        let restore = live
+        if restore { stopLive() }
+        setup.trigger = trigger
+        if restore { toggleLive() }
+    }
+    private func received(_ frame: GrayFrame, arrival: Double, revision: Int, motion: MotionResult, zones: [Zone])
+    {
+        guard live, generation == revision else { return }
+        watchdog.received(at: arrival)
+        if !videoReady || aspect != Double(frame.width) / Double(frame.height) {
+            if videoReady {
+                // A session has a single frame shape. Finalize the old take
+                // before appending the first differently oriented buffer.
+                if guiding || checking { finishTake() }
+                if isCalibrating { cancelCalibration() }
+                lastFocus = nil
+            }
+            videoReady = true
+            aspect = Double(frame.width) / Double(frame.height)
+        }
+        if arrival - lastAge > 0.35 {
+            cameraAge = max(0, arrival - frame.time)
+            lastAge = arrival
+        }
+        if !editing && anchored != zones { anchored = zones }
+        if !editing && !isCalibrating && !testingLatency && !testingEcho {
+            audio.observe(motion, at: arrival)
+            if lastFocus != motion.scene {
+                lastFocus = motion.scene
+                audio.focus(motion.scene, at: arrival)
+            }
+            for strike in motion.strikes
+            where setup.zones.indices.contains(strike.zone)
+                && (cameraFallback || setup.trigger == .camera || setup.zones[strike.zone].cameraOnly)
+            {
+                audio.play(strike.zone, velocity: strike.velocity, time: frame.time)
+            }
+        }
+        if calibrating, let onset, arrival >= onset && arrival - onset < 0.32, motion.energy > visualPeak {
+            visualPeak = motion.energy
+            visualTime = arrival
+        }
+        if let recorder {
+            do { try recorder.append(frame, arrival: arrival) } catch { endFailedRecording(error) }
+        }
+    }
+    private func poll() {
+        if live && watchdog.stalled(at: hostTime()) {
+            interrupt("No camera frames arrived. Check your camera, then tap Go live.")
+            return
+        }
+        if countingIn {
+            let beats = audio.beatsRemaining
+            if beats == 0 {
+                countingIn = false
+                updateClick()
+                if recorder == nil { recordTake() }
+            } else {
+                // Arm one beat before the first cue. The last count click
+                // precedes the first label window even at the fastest tempo.
+                if beats == 1 && recorder == nil { recordTake() }
+                let next = "Count in · " + String(beats)
+                if prompt != next { prompt = next }
+            }
+        }
+        if learningZone != nil || setup.useSurfaceAudio == true {
+            audio.processSurfaces(setup, now: hostTime(), learning: learningZone != nil) { time, sound in
+                self.learn(time, sound)
+            }
+        }
+        while let event = audio.poll() {
+            if learningZone != nil || reviewZone != nil { continue }
+            guard setup.zones.indices.contains(event.zone) else { continue }
+            let verified = !testingLatency || probeCalibration?.matches(event.input - audio.probeTime) == true
+            if verified && event.mic && event.latency >= 0 && event.latency < 1 {
+                latency = event.latency
+                bufferInterval = event.output - event.inputBlock
+            }
+            if testingLatency || testingEcho || countingIn { continue }
+            if let i = padIndex, setup.zones.indices.contains(i) {
+                guard event.mic, event.zone == i else { continue }
+                if var result = calibration.observe(event.peak) {
+                    result.curve = setup.zones[i].calibration.curve
+                    setup.zones[i].calibration = result
+                    cancelCalibration()
+                    if tutorial == .pad { tutorial = nil }
+                    message = "Saved the velocity range for " + setup.zones[i].name + "."
+                } else {
+                    padPrompt(i)
+                }
+                continue
+            }
+            if calibrating {
+                if event.mic && event.input - lastClap > 0.55 {
+                    onset = event.input
+                    lastClap = event.input
+                    visualPeak = 0
+                }
+                continue
+            }
+            let zone = setup.zones[event.zone]
+            let flash = Flash(
+                zone: zone.id, name: zone.name, velocity: event.velocity,
+                time: hostTime(), instrument: setup.sound.mix(for: zone).instrument)
+            history = Array((history + [flash]).suffix(32))
+            if checking, event.input >= checkStart {
+                responses.append(Hit(event.input - checkStart, zone.id, event.velocity))
+            }
+            recorder?.append(event, zone: zone.id)
+            midi?.send(note: setup.sound.mix(for: zone).instrument.note, velocity: event.velocity)
+            #if os(iOS)
+            if sensor && linkStatus == "Paired" { network.transmit(zone: zone, velocity: event.velocity) }
+            #endif
+        }
+        if calibrating, let onset, hostTime() - onset > 0.33 {
+            if visualPeak > 1 { claps.add(audio: onset, visualArrival: visualTime) }
+            self.onset = nil
+            if claps.count >= 3, let estimate = claps.estimate {
+                setup.lag = estimate
+                calibrating = false
+                configure()
+                prompt = ""
+                if tutorial == .alignment {
+                    tutorial = .speaker
+                } else {
+                    message = String(format: "Camera lead set to %.1f ms", estimate * 1000)
+                }
+            } else {
+                prompt = "Clap over a zone · \(claps.count)/3"
+            }
+        }
+        if let recorder {
+            audio.drain { recorder.append(time: $0, pcm: $1, reference: $2, slope: $3) }
+            updatePractice(recorder.pattern, elapsed: hostTime() - recorder.start)
+        } else if let checkPattern {
+            updatePractice(checkPattern, elapsed: hostTime() - checkStart)
+        }
+    }
+
+    private func updatePractice(_ pattern: GuidedPattern, elapsed: Double) {
+        if elapsed >= pattern.duration {
+            finishTake()
+            return
+        }
+        guard !countingIn, elapsed - lastPrompt > 0.025 else { return }
+        lastPrompt = elapsed
+        if checking {
+            let score = PromptScore(pattern: pattern, responses: responses, elapsed: elapsed)
+            if score != progress { progress = score }
+        }
+        let text: String
+        if let start = pattern.freePlayStart, elapsed >= start {
+            if !freePlaying {
+                freePlaying = true
+                promptZone = nil
+            }
+            text = "Free play · \(Int(ceil(pattern.duration - elapsed)))s left"
+        } else if let i = pattern.index(at: elapsed) {
+            let cue = pattern.prompts[i]
+            let index = setup.zones.firstIndex { $0.id == cue.zone }
+            if promptZone != index { promptZone = index }
+            let name = index.map { setup.zones[$0].name } ?? cue.zone
+            let action = cue.time - elapsed < 0.075 ? "Tap" : "Ready"
+            text = "\(action) · \(name) · \(i % pattern.repetitions + 1)/\(pattern.repetitions)"
+        } else {
+            if promptZone != nil { promptZone = nil }
+            text = checking ? "Checking hits…" : "Free play next"
+        }
+        if text != prompt { prompt = text }
+    }
+
+    func dismissResult() {
+        checkResult = nil
+        savedLabels = nil
+    }
+
+    func beginCheck() {
+        guard canRecord else { return }
+        dismissResult()
+        panel = nil
+        tutorial = nil
+        responses.removeAll()
+        checking = true
+        let pattern = GuidedPattern(playtest: setup, quick: true)
+        checkPattern = pattern
+        checkStart = hostTime()
+        lastPrompt = -1
+        configure()
+        updatePractice(pattern, elapsed: 0)
+    }
+
+    func reanchor() {
+        setup.zones = anchored
+        generation = analyzer.reset(setup)
+    }
+    func startSurfaceGuide() {
+        guard canLearn, let first = guideZones.first else { return }
+        selected = guideZones.first { setup.zones[$0].visual?.isScene != true } ?? first
+        learnSurface()
+    }
+    func continueGuide(retry: Bool = false) {
+        guard let current = learningZone ?? reviewZone else { return }
+        let next = retry ? current : guideZones.first { $0 > current }
+        cancelCalibration()
+        guard let next else { return }
+        selected = next
+        learnSurface()
+    }
+    func learnSurface() {
+        guard canLearn, setup.zones.indices.contains(selected), !zone.cameraOnly,
+            (16000...192000).contains(audio.rate)
+        else { return }
+        endLearning()
+        tutorial = nil
+        learningZone = selected
+        analyzer.collect(selected)
+        prompt = ""
+        configure()
+        panel = nil
+    }
+    private func endLearning() {
+        learningZone = nil
+        reviewZone = nil
+        guideTaps = 0
+        analyzer.collect(nil)
+        surfaceGuide = SurfaceGuide()
+    }
+    private func learn(_ time: Double, _ signature: SurfaceSignature) {
+        guard let i = learningZone, setup.zones.indices.contains(i) else { return }
+        surfaceGuide.observe(time: time, signature: signature, vector: analyzer.example(at: time + setup.lookAhead))
+        if !surfaceGuide.complete {
+            guideTaps = surfaceGuide.count
+            return
+        }
+        var learned = setup.zones[i]
+        surfaceGuide.apply(to: &learned)
+        endLearning()
+        prompt = ""
+        reviewZone = i
+        guideTaps = 6
+        setup.zones[i] = learned
+    }
+    func forgetSurface() {
+        var edited = setup
+        edited.zones[selected].forgetGuide()
+        if edited.learnedSurfaces < 2 { edited.useSurfaceAudio = nil }
+        setup = edited
+    }
+    func calibratePad() {
+        guard canRecord, setup.zones.indices.contains(selected) else { return }
+        padIndex = selected
+        calibration = PadCalibration()
+        padPrompt(selected)
+        configure()
+        panel = nil
+    }
+    private func padPrompt(_ i: Int) {
+        prompt =
+            setup.zones[i].name + (calibration.peaks.count < 2 ? " · Soft " : " · Firm ")
+            + String(calibration.peaks.count % 2 + 1) + "/2"
+    }
+    func cancelCalibration() {
+        endLearning()
+        padIndex = nil
+        calibrating = false
+        onset = nil
+        prompt = ""
+        configure()
+    }
+    func calibrate() {
+        guard canRecord else { return }
+        claps = ClapCalibration()
+        onset = nil
+        lastClap = -1
+        calibrating.toggle()
+        prompt = calibrating ? "Clap over a zone · 0/3" : ""
+        configure()
+        panel = nil
+    }
+    func testLatency() {
+        guard canRecord, !testingLatency, !testingEcho else { return }
+        testingLatency = true
+        audio.captureSurfaces(false)
+        updateClick()
+        let token = epoch
+        latency = nil
+        bufferInterval = nil
+        acousticPeak = nil
+        probeCalibration = nil
+        var test = Setup.desk
+        test.trigger = .camera
+        test.lookAhead = setup.lookAhead
+        test.zones[0].calibration = Calibration(soft: 0.001, hard: 0.025)
+        var mix = Mix(.snare)
+        mix.level = 0.18
+        test.sounds[0].channels[test.zones[0].id] = mix
+        audio.configure(test)
+        audio.probe()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) { [weak self] in
+            guard let self, self.epoch == token, self.testingLatency else { return }
+            guard let echo = self.audio.echo, let calibration = ProbeCalibration(returns: [echo]) else {
+                self.finishLatencyTest()
+                return
+            }
+            self.acousticPeak = calibration.peakDelay
+            self.probeCalibration = calibration
+            test.threshold = calibration.threshold
+            self.audio.configure(test)
+            self.audio.probe(trigger: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                if self?.epoch == token { self?.finishLatencyTest() }
+            }
+        }
+    }
+    private func finishLatencyTest() {
+        guard testingLatency else { return }
+        testingLatency = false
+        probeCalibration = nil
+        configure()
+        if latency == nil {
+            message = "No verified click response. Try a quiet room and audible speaker volume."
+        }
+    }
+    func testEcho() {
+        guard canRecord else { return }
+        let token = epoch
+        testingEcho = true
+        configure()
+        acousticPeak = nil
+        audio.probe()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.epoch == token, self.testingEcho else { return }
+            self.testingEcho = false
+            self.configure()
+            if let echo = self.audio.echo {
+                self.acousticPeak = echo.delay
+                self.setup.bleedDelay = echo.delay
+                self.setup.bleedGain = min(2, max(0.02, echo.gain * 1.55))
+                if self.tutorial == .speaker { self.tutorial = .pad }
+            } else {
+                self.message = "No click returned. Check the mic and speaker volume."
+            }
+        }
+    }
+    func beginTake() {
+        guard canRecord else { return }
+        dismissResult()
+        tutorial = nil
+        panel = nil
+        guiding = true
+        configure()
+        if preferences.countIn {
+            countingIn = true
+            audio.countIn(4, continuous: metronome)
+            updateClick()
+        } else {
+            recordTake()
+        }
+    }
+    private func recordTake() {
+        prompt = ""
+        do {
+            let stamp = Date().ISO8601Format().replacingOccurrences(of: ":", with: "-")
+            let name = "Playtest-\(stamp)-\(UUID().uuidString.prefix(6)).drumsession"
+            let url = URL.documentsDirectory.appending(path: "Couch Drums").appending(
+                path: name, directoryHint: .isDirectory)
+            recorder = try SessionRecorder(
+                at: url, setup: setup, rate: audio.rate, start: hostTime(), quantum: audio.inputFrames,
+                tempo: preferences.countIn ? preferences.bpm : nil, playtest: true)
+            dropsAtStart = audio.dropped
+            audio.record(true)
+            guiding = true
+            lastPrompt = -1
+        } catch { endFailedRecording(error) }
+    }
+    private func endFailedRecording(_ error: Error) {
+        defer { configure() }
+        if countingIn {
+            audio.countIn(0)
+            countingIn = false
+            updateClick()
+        }
+        audio.record(false)
+        recorder = nil
+        guiding = false
+        promptZone = nil
+        freePlaying = false
+        prompt = ""
+        message = error.localizedDescription
+    }
+    func finishTake() {
+        defer { configure() }
+        promptZone = nil
+        prompt = ""
+        freePlaying = false
+        if let pattern = checkPattern {
+            let score = PromptScore(pattern: pattern, responses: responses, elapsed: hostTime() - checkStart)
+            if score.prompts > 0 { checkResult = score }
+            checking = false
+            checkPattern = nil
+            progress = nil
+            responses.removeAll()
+            return
+        }
+        if countingIn {
+            audio.countIn(0)
+            countingIn = false
+            updateClick()
+            guiding = false
+            prompt = ""
+        }
+        guard let take = recorder else { return }
+        audio.record(false)
+        audio.drain { take.append(time: $0, pcm: $1, reference: $2, slope: $3) }
+        guiding = false
+        prompt = ""
+        recorder = nil
+        do {
+            let missed = max(0, audio.dropped - dropsAtStart)
+            let session = try take.finish(missedQueueWrites: missed)
+            lastTake = take.url
+            savedLabels = session.labels.count
+            exportingMovie = true
+            let folder = take.url
+            Task { @MainActor [weak self] in
+                do {
+                    try await ReviewMovie.export(in: folder)
+                } catch {
+                    if self?.lastTake == folder && self?.savedLabels != nil {
+                        self?.message = "The raw camera, mic and event files were saved. Could not make Review.mov. " + error.localizedDescription
+                    }
+                }
+                if self?.lastTake == folder { self?.exportingMovie = false }
+            }
+            if missed > 0 {
+                message = "Saved a partial take. The audio queue dropped \(missed) writes."
+            }
+        } catch { endFailedRecording(error) }
+    }
+    func pair() {
+        if sensor {
+            network.stop()
+            sensor = false
+            linkStatus = ""
+            pairingCode = ""
+            configure()
+            return
+        }
+        #if os(macOS)
+        if live { stopLive() }
+        do { try beginAudio(input: false) } catch {
+            message = error.localizedDescription
+            return
+        }
+        pairingCode = SensorLink.invitation()
+        network.host(code: pairingCode)
+        #else
+        guard SensorLink.valid(pairingCode) else { return }
+        network.connect(code: pairingCode)
+        if !live { toggleLive() }
+        #endif
+        sensor = true
+        configure()
+    }
+    func toggleMIDI() {
+        do {
+            midi = midi == nil ? try MIDISource() : nil
+            midiOn = midi != nil
+        } catch { message = error.localizedDescription }
+    }
+
+    func finishPolygon() {
+        guard vertices.count >= 3 else { return }
+        let zone = Zone(name: "Pad \(setup.zones.count+1)", instrument: .snare, points: vertices)
+        setup.zones.append(zone)
+        vertices = []
+        drawing = false
+        select(setup.zones.count - 1)
+    }
+    func deleteZone() {
+        guard setup.zones.count > 1 else { return }
+        var copy = setup
+        for i in copy.sounds.indices { copy.sounds[i].channels[zone.id] = nil }
+        copy.zones.remove(at: selected)
+        selected = 0
+        setup = copy
+        panel = nil
+    }
+    func choose(_ new: Setup) {
+        dismissResult()
+        do {
+            try new.validate()
+            try audio.load(new)
+            let restart = live && setup.trigger != new.trigger
+            if restart { stopLive() }
+            lastFocus = nil
+            selected = 0
+            vertices = []
+            drawing = false
+            history = []
+            setup = new
+            if restart { toggleLive() }
+        } catch { message = error.localizedDescription }
+    }
+    func importSample(_ bytes: Data) throws {
+        var copy = setup
+        var mix = setup.sound.mix(for: zone)
+        let key = UUID().uuidString
+        copy.samples[key] = bytes
+        mix.sample = key
+        copy.sounds[copy.activeSound].channels[zone.id] = mix
+        try audio.load(copy)
+        setup = copy
+    }
+    private static func write(_ setups: [Setup]) throws {
+        try FileManager.default.createDirectory(
+            at: store.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(setups).write(to: store, options: .atomic)
+    }
+    private func saveSoon() {
+        guard !preview else { return }
+        if let i = library.firstIndex(where: { $0.id == setup.id }) {
+            library[i] = setup
+        } else {
+            library.append(setup)
+        }
+        UserDefaults.standard.set(setup.id.uuidString, forKey: "selectedSetup")
+        saveJob?.cancel()
+        let snapshot = library
+        let job = DispatchWorkItem { [weak self] in
+            do { try Self.write(snapshot) } catch {
+                DispatchQueue.main.async { self?.message = error.localizedDescription }
+            }
+        }
+        saveJob = job
+        disk.asyncAfter(deadline: .now() + 0.3, execute: job)
+    }
+}

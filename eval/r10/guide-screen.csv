@@ -1,0 +1,19 @@
+scene,shift,geometry,guide_observation,decision,rectangles
+room01,0.0,pass,paper sheet and exposed desktop,include,"[[0.39, 0.07, 0.39, 0.39], [0.16, 0.1, 0.22, 0.42]]"
+room02,0.00312,pass,carpet and side of cabinet,include,"[[0.14, 0.42, 0.34, 0.56], [0.45, 0.05, 0.32, 0.58]]"
+room03,0.00312,n/a,indistinguishable plastic in one pile,ambiguous,[]
+room04,0.0,n/a,bin and liner share rim and inside surface,ambiguous,[]
+room05,0.0,pass,bottle and stapler,include,"[[0.4, 0.01, 0.15, 0.42], [0.16, 0.4, 0.25, 0.25]]"
+room06,0.0,pass,chair cushion and near wooden arm,include,"[[0.46, 0.44, 0.3, 0.42], [0.28, 0.24, 0.18, 0.44]]"
+room07,0.0,n/a,glass prompts hit both ceramic cup and glass tray,ambiguous,[]
+room08,0.0,fail,glass partition and post,geometry,"[[0.24, 0.16, 0.17, 0.36], [0.42, 0.06, 0.1, 0.56]]"
+room09,0.0,n/a,paper prompts on red bag and carton face,ambiguous,[]
+room10,0.0,n/a,metal prompts on fridge and floor grille,ambiguous,[]
+room11,0.0,pass,blue seat and connected wooden frame,include,"[[0.16, 0.21, 0.44, 0.54], [0.62, 0.04, 0.23, 0.88]]"
+room12,0.0,n/a,multiple separate plastic feet on folded tripod,ambiguous,[]
+room13,0.00312,pass,carpet and left chair leg,include,"[[0.34, 0.65, 0.24, 0.26], [0.3, 0.14, 0.12, 0.5]]"
+room14,0.0,pass,metal mailbox strip and sill,include,"[[0.26, 0.11, 0.35, 0.27], [0.27, 0.41, 0.32, 0.46]]"
+room15,0.0,pass,upholstery and right chair stile,include,"[[0.16, 0.32, 0.38, 0.45], [0.59, 0.19, 0.16, 0.55]]"
+room16,0.0,pass,padded back and top rail,include,"[[0.39, 0.47, 0.32, 0.4], [0.21, 0.01, 0.42, 0.35]]"
+room17,0.0,n/a,glass strikes on both sides of double doors,ambiguous,[]
+room18,0.0,fail,cup and desk around cup,geometry,"[[0.63, 0.23, 0.19, 0.32], [0.55, 0.27, 0.42, 0.48]]"

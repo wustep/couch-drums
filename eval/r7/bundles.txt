@@ -1,0 +1,6 @@
+Mac signature verified · ad hoc · arm64 · iOS Simulator 27.2
+SceneMotion.swift SHA-256 413517c223af9e9c668002be2348fffeb1c231981fef74b8749c45d78f11af42
+CouchDrums arm64 · SceneMotion, SurfaceGuide, LiveAnalyzer and sensor v2 present
+CouchDrumsIOS x86_64 · SceneMotion, SurfaceGuide, LiveAnalyzer and sensor v2 present
+CouchDrumsIOS arm64 · SceneMotion, SurfaceGuide, LiveAnalyzer and sensor v2 present
+couch-drums-eval arm64 · SceneMotion, SurfaceGuide, LiveAnalyzer and sensor v2 present

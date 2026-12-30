@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.wustep.couchdrums.eval</string>
+<key>NSMicrophoneUsageDescription</key><string>Time acoustic probe clicks and the corresponding drum response. No audio is saved.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Verify Couch Drums sensor discovery and paired hit delivery on the local network.</string>
+<key>NSBonjourServices</key><array><string>_couchdrum._udp</string></array>
+</dict></plist>

@@ -1,0 +1,287 @@
+import CouchDrumsCore
+import Dispatch
+import Foundation
+
+let usage = """
+    couch-drums-eval fixture MOVIE [LABELS] [--compare] [--matrix] [--pose] [--quantum N] [--delay MS] [--lookahead MS] [--camera]
+    couch-drums-eval synthetic [--challenge] [--save DIRECTORY] [--compare] [--matrix] [--camera]
+    couch-drums-eval session DIRECTORY [--compare] [--matrix] [--delay MS] [--lookahead MS] [--camera]
+    --model automatic|round6|forecast|round5|round4|limbs|regional|flow|temporal|conservative|boosted, --no-prediction, --sweep (CSV, all models and lags)
+    fixture also accepts --split full|dev|validation|all
+    fixture MOVIE --sweep --split validation --blocks (paired 2 s block counts)
+    --sweep --r7 [--visual-guide]   # shipped automatic model, one causal row per delay
+    --sweep --r7 --r9 [--starter] [--visual-guide] [--lookahead MS]   # onset and playback metrics
+    --sweep --r6   # historical visual controls
+    --sweep --r5 [--profiles FILE]   # R4, limb detector, automatic and optionally six-shot calibration
+    couch-drums-eval fixture MOVIE --audit OUT.csv
+    couch-drums-eval landmarks MOVIE
+    couch-drums-eval fields MOVIE OUT.f32
+    couch-drums-eval training MOVIE FEATURES.json
+    couch-drums-eval vision-trace MOVIE OUT.json
+    couch-drums-eval ceiling MOVIE ROUTES.json
+    couch-drums-eval tapping WEBM LABELS.json
+    couch-drums-eval guided-check NEW_DIRECTORY
+    couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
+    couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control|home|indoor|continuous [DIRECTORY]
+    couch-drums-eval greatest-hits DIRECTORY   # original Greatest Hits mic WAV and footage
+    couch-drums-eval surfaces   # separate synthetic impact experiment
+    couch-drums-eval sensor-check   # local Bonjour pairing and 32 quiet test hits
+    couch-drums-eval latency [32] [--aggregate]   # uses the mic and plays quiet test clicks
+    """
+let args = Array(CommandLine.arguments.dropFirst())
+func option(_ name: String) -> String? {
+    guard let index = args.firstIndex(of: name), index + 1 < args.count else { return nil }
+    return args[index + 1]
+}
+func ffmpeg(_ path: String, _ output: [String]) throws -> Data {
+    let process = Process()
+    let pipe = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", path] + output + ["-"]
+    process.standardOutput = pipe
+    try process.run()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0, !data.isEmpty else { throw BenchError.invalid }
+    return data
+}
+func audio(_ path: String, limit: [String] = []) throws -> [Float] {
+    try ffmpeg(path, limit + ["-map", "0:a:0", "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le"])
+        .withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+}
+func fixture(_ path: String, labels: [Hit], before: Double? = nil, videoOnly: Bool = false) throws -> Replay {
+    let limit = before.map { ["-t", String($0)] } ?? []
+    let frames = try ffmpeg(
+        path,
+        limit + [
+            "-an", "-vf", "crop=1534:718:0:0,scale=320:150:flags=area",
+            "-pix_fmt", "gray", "-f", "rawvideo",
+        ])
+    var s = Session(setup: .couch, rate: 48000)
+    s.width = 320
+    s.height = 150
+    s.source = "fixture"
+    s.frameTimes = (0..<(frames.count / 48000)).map { Double($0) / 60 }
+    s.labels = labels
+    return try Replay(session: s, frames: frames, mic: videoOnly ? [] : audio(path, limit: limit))
+}
+
+func report(_ name: String, _ trial: Trial, _ reference: [Hit], audioOnly: Bool = false) {
+    let score = Score(reference: reference, predicted: trial.hits)
+    print("\n\(name)   \(score.detected) predictions, \(score.matched)/\(score.expected) matches ±35 ms")
+    if !audioOnly {
+        print(
+            String(
+                format: "Zoned precision %.3f   zoned recall %.3f   zoned F1 %.3f   velocity MAE %.1f",
+                score.zonedPrecision, score.zonedRecall, score.zonedF1, score.velocityMAE))
+    } else {
+        print("timing only")
+    }
+    print(String(format: "Timing P %.3f   R %.3f   F1 %.3f", score.precision, score.recall, score.f1))
+    if !audioOnly {
+        let chords = score.chords()
+        print(
+            String(format: "Macro %.3f · min %.3f", score.macro, score.minimum), "· chords", chords.complete, "/",
+            chords.total, "· legacy thresholds", score.gateFailures)
+        let names = Instrument.allCases.map(\.rawValue)
+        print(
+            (names + Set(score.perZone.keys).subtracting(names).sorted()).map { $0 + " " + score.detail($0) }
+                .joined(separator: "  "))
+    }
+    let signed = score.errors.reduce(0, +) / Double(max(1, score.matched))
+    print("Absolute error", summarize(score.errors.map(abs)), String(format: "  bias %+.2f ms", signed * 1000))
+    if !trial.videoCosts.isEmpty { print("Video/frame", summarize(trial.videoCosts)) }
+    if !trial.audioCosts.isEmpty { print("Audio/buffer", summarize(trial.audioCosts)) }
+    if args.contains("--matrix") && !audioOnly { printMatrix(score) }
+    if !trial.poseCosts.isEmpty {
+        print("Vision hand pose", summarize(trial.poseCosts), "frames with landmarks", trial.poseFrames)
+    }
+}
+func evaluate(_ data: Replay, split: ChronologicalSplit? = nil, parts: [ChronologicalSplit.Part] = [.full]) throws
+{
+    var data = data
+    let source = data.session.source
+    let labels = data.session.labels
+    let override = option("--delay").flatMap(Double.init)
+    let delay = (override ?? data.session.setup.lag * 1000) / 1000
+    guard delay.isFinite, (0...2).contains(delay) else { throw BenchError.invalid }
+    if let ms = Double(option("--lookahead") ?? "") {
+        data.session.setup.lookAhead = max(0, min(0.15, ms * 0.001))
+    }
+    if args.contains("--camera") { data.session.setup.trigger = .camera }
+    var pipeline = Evaluation(delay: delay)
+    pipeline.quantum = option("--quantum").flatMap(Int.init) ?? data.session.quantum ?? 64
+    guard (1...64).contains(pipeline.quantum) else { throw BenchError.invalid }
+    pipeline.useArrivalTimes = override == nil && data.session.frameArrivals != nil
+    if args.contains("--sweep") {
+        return try sweep(data, pipeline: pipeline, split: split, parts: parts)
+    }
+    if let name = option("--model") {
+        guard let model = VisionModel(rawValue: name) else { throw BenchError.invalid }
+        pipeline.model = model
+    }
+    pipeline.predict = !args.contains("--no-prediction")
+    func describe(_ name: String, _ trial: Trial, _ labels: [Hit]) {
+        for part in parts {
+            var selected = trial
+            selected.hits = split?.select(trial.hits, part) ?? trial.hits
+            report(
+                "\(name) · \(pipeline.model.rawValue) · \(part.rawValue)", selected,
+                split?.select(labels, part) ?? labels)
+        }
+    }
+    let timing = pipeline.useArrivalTimes ? "recorded frame arrival" : "\(Int(delay*1000)) ms camera delay"
+    if !data.session.output.isEmpty {
+        var original = Trial()
+        original.hits = data.session.output
+        describe("Recorded live output", original, labels)
+    }
+    let main = try pipeline.run(data)
+    describe(
+        "\(source) · \(data.session.setup.trigger.rawValue) · \(timing) · \(pipeline.quantum) frames", main,
+        labels)
+    if args.contains("--compare") {
+        var other = pipeline
+        other.quantum = pipeline.quantum == 32 ? 64 : 32
+        describe("\(other.quantum)-frame input", try other.run(data), labels)
+        if !data.speaker.isEmpty {
+            var raw = pipeline
+            raw.rejectBleed = false
+            describe("Without speaker reference", try raw.run(data), labels)
+        }
+        var late = pipeline
+        late.useArrivalTimes = false
+        late.delay = 0.05
+        late.predict = false
+        describe("50 ms camera delay, no prediction", try late.run(data), labels)
+        late.predict = true
+        describe("50 ms camera delay, prediction", try late.run(data), labels)
+        var deferred = data
+        deferred.session.setup.lookAhead = 0.02
+        describe("20 ms look-ahead", try pipeline.run(deferred), labels)
+        data.session.setup.trigger = .camera
+        describe("Camera alone", try pipeline.run(data), labels)
+    }
+    if args.contains("--pose") {
+        data.session.setup.trigger = .fused
+        pipeline.poseEvery = 10
+        describe("Hybrid · Vision every 10th frame", try pipeline.run(data), labels)
+    }
+}
+
+func enst(_ path: String, _ txt: String) throws {
+    if args.contains("--video") && option("--video") == nil { throw BenchError.invalid }
+    let take = try ENSTRecording(
+        audio: URL(fileURLWithPath: path), annotation: URL(fileURLWithPath: txt),
+        video: option("--video").map { URL(fileURLWithPath: $0) })
+    let hits = take.hits
+    let pcm = try audio(take.audio.path)
+    guard let last = hits.last, last.time <= Double(pcm.count) / 48000 + 0.035 else { throw BenchError.invalid }
+    if let video = take.video {
+        let sample = try ffmpeg(
+            video.path,
+            [
+                "-map", "0:v:0", "-an", "-frames:v", "1", "-vf", "scale=16:16", "-pix_fmt", "gray", "-f",
+                "rawvideo",
+            ])
+        guard sample.count == 256 else { throw BenchError.invalid }
+        print("Decoded first video frame ·", video.lastPathComponent)
+    }
+    print(
+        hits.count, "events ·", Set(hits.map(\.time)).count, "distinct times ·",
+        Set(hits.map(\.zone)).sorted().joined(separator: ", "))
+    let trial = detectPCM(pcm)
+    report("ENST-Drums", trial, hits, audioOnly: true)
+}
+do {
+    if args.contains("--blocks") {
+        guard args.first == "fixture", args.contains("--sweep"),
+            ["validation", "heldout"].contains(option("--split") ?? "")
+        else {
+            throw BenchError.invalid
+        }
+        print("model,lag_ms,block,expected,detected,correct")
+    } else if args.contains("--sweep") {
+        print(header)
+    }
+    switch args.first {
+    case "scenes" where (2...3).contains(args.count):
+        let root = args.count == 3 ? args[2] : "build/eval-media/vis-data"
+        if args[1] == "continuous" {
+            try continuousReplay(root: root)
+        } else {
+            try sceneSweep(args[1], root: root)
+        }
+    case "greatest-hits" where args.count == 2: try greatestHits(URL(fileURLWithPath: args[1]))
+    case "surfaces": try surfaceCheck()
+    case "sensor-check": try sensorCheck()
+    case "latency": try hardwareBenchmark()
+    case "vision-trace" where args.count == 3: try exportVision(args[1], to: URL(fileURLWithPath: args[2]))
+    case "ceiling" where args.count == 3: try ceiling(args[1], routes: URL(fileURLWithPath: args[2]))
+    case "tapping" where args.count == 3: try tapping(args[1], labels: URL(fileURLWithPath: args[2]))
+    case "fixture", "training", "landmarks", "fields":
+        guard args.count >= 2 else { throw BenchError.invalid }
+        let training = args.first != "fixture"
+        let labels =
+            !training && args.count > 2 && !args[2].hasPrefix("--")
+            ? args[2] : "eval/labels/couch-drums-labels.json"
+        let hits = try JSONDecoder().decode([Hit].self, from: Data(contentsOf: URL(fileURLWithPath: labels)))
+        let split = try ChronologicalSplit(reference: hits)
+        let requested = option("--split") ?? "full"
+        let name = training ? "dev" : (requested == "heldout" ? "validation" : requested)
+        let parts =
+            name == "all"
+            ? ChronologicalSplit.Part.allCases : [ChronologicalSplit.Part(rawValue: name)].compactMap { $0 }
+        guard !parts.isEmpty else { throw BenchError.invalid }
+        let data = try fixture(
+            args[1], labels: split.select(hits, name == "dev" ? .dev : .full),
+            before: name == "dev" ? split.boundary : nil, videoOnly: training)
+        if args.first == "fields" && args.count == 3 {
+            try exportFields(data, to: URL(fileURLWithPath: args[2]))
+        } else if args.first == "landmarks" {
+            try landmarkCheck(data)
+        } else if let output = option("--audit") {
+            try audit(data, split: split, output: URL(fileURLWithPath: output))
+        } else if training {
+            guard args.count == 3 else { throw BenchError.invalid }
+            try exportTraining(data, boundary: split.boundary, path: args[2])
+        } else {
+            try evaluate(data, split: split, parts: parts)
+        }
+    case "guided-check" where args.count == 2:
+        let url = URL(fileURLWithPath: args[1])
+        let taps = try Synthetic.recordGuided(at: url)
+        let replay = try Replay(url: url)
+        let labels = replay.session.labels
+        let observed = try Evaluation().run(replay)
+        guard labels.count == 24, taps.map(\.zone) == labels.map(\.zone),
+            zip(taps, labels).allSatisfy({ abs($0.time - $1.time) <= 0.0041 }),
+            replay.session.output.map(\.zone) == taps.map(\.zone), observed.hits.map(\.zone) == taps.map(\.zone)
+        else { throw BenchError.invalid }
+        print("Verified 24 generated taps, prompt labels, scheduled notes and replay ·", url.path)
+        try evaluate(replay)
+    case "session" where args.count >= 2:
+        let replay = try Replay(url: URL(fileURLWithPath: args[1]))
+        if let play = replay.session.playtest {
+            print("Playtest · \(play.score.prompts) prompts · \(play.missedQueueWrites) missed queue writes")
+            if play.freePlayStart != nil { print("Unlabelled free play excluded from scoring.") }
+        }
+        try evaluate(replay.promptedSection())
+    case "synthetic":
+        for i in 0..<3 {
+            let scene = try Synthetic.scene(i, challenge: args.contains("--challenge"))
+            if let out = option("--save") {
+                try scene.save(
+                    at: URL(fileURLWithPath: out).appendingPathComponent(
+                        (args.contains("--challenge") ? "chords-" : "scene-") + "\(i).drumsession"))
+            }
+            try evaluate(scene)
+        }
+    case "enst" where args.count >= 3: try enst(args[1], args[2])
+    case nil, "help", "--help": print(usage)
+    default: throw BenchError.invalid
+    }
+} catch {
+    FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+    exit(1)
+}

@@ -1,0 +1,7 @@
+# Additional confirmation split
+
+The first guide-only candidate spent the seven regression rooms. It suppressed six soft cloth strikes. Use the nine original takes for development and regression from that point. Keep their original ledger unchanged. Check the revised detector separately on the six remaining compatible [familiar indoor takes](../r10/home.json) using the same continuous protocol. None of these six were used for choosing this revision.
+
+Exclude recording prefixes shared with the original nine (carton and panel), and recordings with explicitly tagged third-material or other unscored published hits after calibration (storeroom, shelf and wall). Keep every original play mark, including R10's manual resolutions. Do not discard a take for incomplete calibration or poor scores. The six recordings were known from previous rounds. This is a check on the detector revision, not a claim about unseen rooms.
+
+Use the original recordings and file hashes. Review the remaining unclassified marks and independently survey the suffix for unmarked peaks with source frames and waveform before inference. Require positive identification of a surface for a target. Mark plausible offscreen impacts without an identifiable target as `other`. In particular the cropped poster sequence makes the count of physical contacts uncertain. These receive no kit credit. Friction strokes and their secondary impulses remain negatives, including the chair slats and armrest rubs.

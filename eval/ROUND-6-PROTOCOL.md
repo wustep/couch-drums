@@ -1,0 +1,9 @@
+# Round 6 evaluation protocol
+
+The 210-strike suffix is **validation**. It informed architecture, duration, detector and cutoff comparisons. Fit coefficients on the 314 development strikes only, using cropped luma and dev contact labels. The new regressors use instrument identity to select a local motion model. Share the two crashes because only Crash 2 is represented in development. Freeze these choices before the separate Greatest Hits run. No timing map, absolute frame number, note sequence, audio feature or amplitude can select a voice.
+
+Report correctly timed and zoned notes divided by all emitted notes and by all references. Use the unchanged ±35 ms nearest matching without replacement. Retain the per-zone, chord, timing F1 and zoned F1 gates. Require both new measures to reach 90% in each row. Keep the 28 existing cases and add all four 32-frame Mac validation cases. Use the automatic default, vision routing, zero look-ahead and 32 ms retrigger guard. Compare with identical detected onsets for the historical visual scorer and the short forecast without recurrence.
+
+The independent test uses the 96 kHz left channel of the original mic WAV and a 30000/1001 fps camera. Freeze the three visible surface polygons and score all emissions within [0,44) and [47.4,56.8) s of the bins take, including silence. The 82 targets use the authors’ time marks and human-reviewed physical locations. Do not use this take to select the model, thresholds, sync or calibration settings. This is a small transfer test with single taps in runs, separate from the release gate.
+
+For acoustic calibration use three independent recordings. Each setup gets six matched detector crossings per surface in chronological order and tests on later annotated impacts. Count misses, wrong decisions and abstentions separately. Keep the production 5 ms window, all thresholds and ambiguity rules unchanged. Never apply this experiment to the Couch Drums fixture.

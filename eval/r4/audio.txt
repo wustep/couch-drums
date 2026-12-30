@@ -1,0 +1,100 @@
+System input MacBook Pro Microphone output MacBook Pro Speakers frames before 512 512
+Separate devices · AUHAL · no VoiceProcessingIO unit
+AVCapture microphone mode (context only) active standard preferred standard
+HAL voice activity detection (independent of voice processing) 0
+AUHAL device 72 transport bltn
+AUHAL device 77 transport bltn
+AUHAL requested 32 HAL input/output [32, 32]
+Input 48000.0 Hz, output 48000.0 Hz, render quantum 32 frames
+Input device 26 + stream 1439 + safety 48 frames at 48000.0 Hz (30.521 ms hardware, 1.000 ms safety)
+Output device 60 + stream 690 + safety 48 frames at 48000.0 Hz (15.625 ms hardware, 1.000 ms safety)
+Both directions · hardware 46.146 ms · safety 2.000 ms · combined 48.146 ms
+Measured speaker → mic acoustic return peak (separate) median 47.601000 ms  p95 47.609500 ms  n=5
+Calibrated mic threshold 0.007600878
+Probe output → detected mic threshold median 46.376125 ms  p95 46.605417 ms  n=12
+Thresholds within 10 ms of acoustic peak 12 of 12
+DSP scheduling · mic onset timestamp → first sample output buffer median 3.144583 ms  p95 3.394500 ms  n=12 drops 0
+  input timestamp → detector enqueue median 1.365958 ms  p95 1.614542 ms  n=12
+  enqueue → voice scheduling median 0.099167 ms  p95 0.103000 ms  n=12
+  scheduling → output timestamp median 1.673583 ms  p95 1.677792 ms  n=12
+  input block timestamp → output timestamp median 3.457083 ms  p95 3.457125 ms  n=12
+  threshold offsets in input frames [25, 24, 3, 24, 15, 23, 26, 6, 16, 3, 5, 15]
+Estimated total IO round trip · DSP + device + stream median 49.290417 ms  p95 49.540333 ms  n=12
+HAL safety margins are reflected in callback timestamps. Do not add them or the acoustic peak again.
+Default routes and buffers restored true frames after 512 512
+
+System input MacBook Pro Microphone output MacBook Pro Speakers frames before 512 512
+Private aggregate · AUHAL · no VoiceProcessingIO unit
+AVCapture microphone mode (context only) active standard preferred standard
+HAL voice activity detection (independent of voice processing) 0
+AUHAL device 141 transport grup
+AUHAL device 141 transport grup
+AUHAL requested 32 HAL input/output [32, 32]
+Input 48000.0 Hz, output 48000.0 Hz, render quantum 32 frames
+Input device 33 + stream 1439 + safety 48 frames at 48000.0 Hz (30.667 ms hardware, 1.000 ms safety)
+Output device 60 + stream 690 + safety 48 frames at 48000.0 Hz (15.625 ms hardware, 1.000 ms safety)
+Both directions · hardware 46.292 ms · safety 2.000 ms · combined 48.292 ms
+Measured speaker → mic acoustic return peak (separate) median 47.542125 ms  p95 47.750125 ms  n=5
+Calibrated mic threshold 0.009205667
+Probe output → detected mic threshold median 46.750000 ms  p95 46.979208 ms  n=12
+Thresholds within 10 ms of acoustic peak 12 of 12
+DSP scheduling · mic onset timestamp → first sample output buffer median 3.687500 ms  p95 3.916667 ms  n=12 drops 0
+  input timestamp → detector enqueue median 1.364708 ms  p95 1.600375 ms  n=12
+  enqueue → voice scheduling median 0.665292 ms  p95 0.673917 ms  n=12
+  scheduling → output timestamp median 1.653500 ms  p95 1.656208 ms  n=12
+  input block timestamp → output timestamp median 4.000000 ms  p95 4.000000 ms  n=12
+  threshold offsets in input frames [26, 26, 5, 6, 4, 26, 26, 15, 27, 4, 16, 5]
+Estimated total IO round trip · DSP + device + stream median 49.979167 ms  p95 50.208333 ms  n=12
+HAL safety margins are reflected in callback timestamps. Do not add them or the acoustic peak again.
+Destroy private aggregate OSStatus 0
+Default routes and buffers restored true frames after 512 512
+
+System input MacBook Pro Microphone output MacBook Pro Speakers frames before 512 512
+Separate devices · AUHAL · no VoiceProcessingIO unit
+AVCapture microphone mode (context only) active standard preferred standard
+HAL voice activity detection (independent of voice processing) 0
+AUHAL device 72 transport bltn
+AUHAL device 77 transport bltn
+AUHAL requested 64 HAL input/output [64, 64]
+Input 48000.0 Hz, output 48000.0 Hz, render quantum 64 frames
+Input device 26 + stream 1439 + safety 48 frames at 48000.0 Hz (30.521 ms hardware, 1.000 ms safety)
+Output device 60 + stream 690 + safety 48 frames at 48000.0 Hz (15.625 ms hardware, 1.000 ms safety)
+Both directions · hardware 46.146 ms · safety 2.000 ms · combined 48.146 ms
+Measured speaker → mic acoustic return peak (separate) median 47.606458 ms  p95 47.607625 ms  n=5
+Calibrated mic threshold 0.009201151
+Probe output → detected mic threshold median 46.607792 ms  p95 46.628542 ms  n=12
+Thresholds within 10 ms of acoustic peak 12 of 12
+DSP scheduling · mic onset timestamp → first sample output buffer median 5.558750 ms  p95 5.600458 ms  n=12 drops 0
+  input timestamp → detector enqueue median 2.204333 ms  p95 2.268375 ms  n=12
+  enqueue → voice scheduling median 1.012333 ms  p95 1.016417 ms  n=12
+  scheduling → output timestamp median 2.342375 ms  p95 2.344500 ms  n=12
+  input block timestamp → output timestamp median 5.704625 ms  p95 5.704792 ms  n=12
+  threshold offsets in input frames [16, 5, 4, 16, 15, 15, 5, 15, 16, 6, 5, 7]
+Estimated total IO round trip · DSP + device + stream median 51.704583 ms  p95 51.746292 ms  n=12
+HAL safety margins are reflected in callback timestamps. Do not add them or the acoustic peak again.
+Default routes and buffers restored true frames after 512 512
+
+System input MacBook Pro Microphone output MacBook Pro Speakers frames before 512 512
+Separate devices · AUHAL · no VoiceProcessingIO unit
+AVCapture microphone mode (context only) active standard preferred standard
+HAL voice activity detection (independent of voice processing) 0
+AUHAL device 72 transport bltn
+AUHAL device 77 transport bltn
+AUHAL requested 32 HAL input/output [32, 32]
+Input 48000.0 Hz, output 48000.0 Hz, render quantum 32 frames
+Input device 26 + stream 1439 + safety 48 frames at 48000.0 Hz (30.521 ms hardware, 1.000 ms safety)
+Output device 60 + stream 690 + safety 48 frames at 48000.0 Hz (15.625 ms hardware, 1.000 ms safety)
+Both directions · hardware 46.146 ms · safety 2.000 ms · combined 48.146 ms
+Measured speaker → mic acoustic return peak (separate) median 47.599250 ms  p95 47.603833 ms  n=5
+Calibrated mic threshold 0.0078035784
+Probe output → detected mic threshold median 46.391500 ms  p95 46.412292 ms  n=12
+Thresholds within 10 ms of acoustic peak 12 of 12
+DSP scheduling · mic onset timestamp → first sample output buffer median 3.629500 ms  p95 3.775167 ms  n=12 drops 0
+  input timestamp → detector enqueue median 1.530083 ms  p95 1.681333 ms  n=12
+  enqueue → voice scheduling median 0.420167 ms  p95 0.422458 ms  n=12
+  scheduling → output timestamp median 1.676708 ms  p95 1.679042 ms  n=12
+  input block timestamp → output timestamp median 3.775208 ms  p95 3.775375 ms  n=12
+  threshold offsets in input frames [9, 9, 8, 18, 0, 8, 0, 7, 8, 0, 0, 6]
+Estimated total IO round trip · DSP + device + stream median 49.775333 ms  p95 49.921000 ms  n=12
+HAL safety margins are reflected in callback timestamps. Do not add them or the acoustic peak again.
+Default routes and buffers restored true frames after 512 512

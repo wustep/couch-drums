@@ -1,0 +1,17 @@
+part,scene,kind,time,reference,prediction,crossing,nearest_ms,shift,judgment,note
+indoor,room01,extra,42.2248125,,,42.2248125,426.1,0.0,omission,Downstroke onto uncovered desktop beside paper. Large isolated impulse.
+indoor,room01,extra,42.63826041666667,,,42.63826041666667,839.6,0.0,omission,Another contact and lift on the uncovered desktop with a smaller sharp impulse.
+indoor,room01,extra,43.09198958333333,,,43.09198958333333,1293.3,0.0,omission,Separate swing onto the same desktop with a loud decaying impact.
+indoor,room02,zone,21.22727,metal,carpet,21.227010416666666,0.0,0.0,unclear,Blurred stick crosses metal base toward carpet. Tip hard to resolve at contact.
+indoor,room02,extra,26.01771875,,,26.01771875,592.0,0.0,scrape,Hand moves along cabinet face during broad sustained noise. No distinct visible swing.
+indoor,room02,extra,26.566,,,26.566,1140.2,0.0,scrape,Cabinet stroke reverses direction. Sustained broadband sound before and after.
+indoor,room05,zone,29.187584,metal,glass,29.187333333333335,0.0,0.0,unclear,Tip appears just beyond stapler near bottle base. Several small objects meet there.
+indoor,room05,extra,27.280697916666664,,,27.280697916666664,88.5,0.0,retrigger,Second impulse 89 ms after glass hit with stick still close to bottle.
+indoor,room11,zone,19.381781,cloth,wood,19.38146875,0.0,0.0,route,Stick tip in the middle of blue cushion. Hand and shaft cross wood to the right.
+indoor,room11,extra,16.92440625,,,16.92440625,-588.5,0.0,unclear,Soft impulse at the front seam during sweeping stick motion. Tip briefly out of view.
+indoor,room11,extra,26.045208333333335,,,26.045208333333335,1753.1,0.0,omission,Sharp attack coincident with a separate downswing on right wooden rail.
+indoor,room11,extra,26.58807291666667,,,26.58807291666667,2295.9,0.0,omission,Second isolated sharp attack and lift at the same rail.
+indoor,room14,extra,23.117812500000003,,,23.117812500000003,244.4,0.0,scrape,Lateral motion on sill with background rubbing. No separate downstroke visible.
+indoor,room14,extra,25.576052083333334,,,25.576052083333334,36.6,0.0,retrigger,Second ring 37 ms into the mailbox hit. Stick remains by the slot.
+indoor,room15,zone,21.311417,cloth,wood,21.311354166666668,0.0,0.0,unclear,Cloth label but tip appears on the narrow seam beside the wooden stile.
+indoor,room16,extra,30.881364583333333,,,30.881364583333333,663.3,0.0,omission,Downstroke and rebound on upholstery with a distinct isolated attack.

@@ -1,0 +1,6 @@
+Detected onsets full 477 / 503 P 0.9527 R 0.9599 F1 0.9563 Zone 0.9483 ZonedF1 0.9068 chords 84 / 89
+Optimistic timing coverage 511 of 524 F1 bound with clairvoyant multiplicity and precision 1 0.9874396135265701
+Detected onsets heldout 170 / 192 P 0.8889 R 0.9143 F1 0.9014 Zone 0.8854 ZonedF1 0.7981 chords 19 / 24
+Optimistic timing coverage 197 of 210 F1 bound with clairvoyant multiplicity and precision 1 0.9680589680589681
+Ideal group times full 481 / 519 P 0.9235 R 0.9905 F1 0.9558 Zone 0.9268 ZonedF1 0.8858 chords 83 / 89
+Ideal group times heldout 175 / 205 P 0.8613 R 0.9762 F1 0.9152 Zone 0.8537 ZonedF1 0.7812 chords 18 / 24

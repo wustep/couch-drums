@@ -1,0 +1,11 @@
+
+Paper taps · Mic + camera   320 predictions, 285/329 matches ±35 ms
+P 0.891   R 0.866   F1 0.878   timing only
+Absolute error median 2.687500 ms  p95 27.020833 ms  n=285   bias -0.56 ms
+Video/frame median 0.097459 ms  p95 0.129458 ms  n=1000
+Audio/buffer median 0.000084 ms  p95 0.000125 ms  n=30000
+
+Paper taps · Camera only   38 predictions, 17/329 matches ±35 ms
+P 0.447   R 0.052   F1 0.093   timing only
+Absolute error median 15.000000 ms  p95 25.000000 ms  n=17   bias -6.18 ms
+Video/frame median 0.097875 ms  p95 0.129000 ms  n=1000

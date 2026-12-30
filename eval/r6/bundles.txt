@@ -1,0 +1,6 @@
+Mac signature verified · ad hoc · arm64 · iOS Simulator 27.2
+Generated Swift SHA-256 dd872e5004c32648e0536c4eb341d8709a9098cdc434ba78eb8039253211550c
+CouchDrums arm64 · complete forecast payload, LiveAnalyzer and sensor v2 present
+CouchDrumsIOS x86_64 · complete forecast payload, LiveAnalyzer and sensor v2 present
+CouchDrumsIOS arm64 · complete forecast payload, LiveAnalyzer and sensor v2 present
+couch-drums-eval arm64 · complete forecast payload, LiveAnalyzer and sensor v2 present

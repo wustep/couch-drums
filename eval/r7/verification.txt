@@ -1,0 +1,21 @@
+Round 7 freeze cf73ed2b6f9ea9c235590bcfdc397040045d10ed
+swift test --parallel --num-workers 5 --scratch-path build/r7/debug
+Debug exit 0, 73/73 XCTest cases
+swift test -c release
+Executed 73 tests, with 0 failures (0 unexpected) in 5.592 (5.598) seconds
+python3 -m unittest discover -s eval -p 'test_*.py'
+9/9 passed
+bash scripts/build.sh
+** BUILD SUCCEEDED ** [13.793 sec]
+** BUILD SUCCEEDED ** [12.882 sec]
+python3 eval/check_bundles.py verified all slices, see bundles.txt
+CoreSimulator version mismatch and CoreDevice plug-in warning. No phone or simulator launch verified.
+bash scripts/release-check.sh
+45/45 SHA-256 checks passed
+dev.csv 224 rows a2f0fd274aa0b6b5c4deab04878434fdcc99f03cc94fb66c738eef462f306d99
+sealed.csv 224 rows 287001f1c0d60fd247d6e22655077148219d888829a711b3f38d3f229ac5ea51
+synthetic.csv 192 rows f91affe661576e2a503edd631f6002c056091a636edecdc664c4f1343016b11a
+fixture.csv 4 rows 674fab8b59a52455866c7976d5ba954f77c8e105b4935e3df17e91a21bdea68b
+fixture-32.csv 4 rows e1ea4cdd61250f1dedf1b0c9beb5b784e184af3fe4735e04f60dc7cca0e84f78
+Release check exit 1. 176/208 performance rows failed. Archived gate output matches byte-for-byte.
+Apple Vision decoded exactly one QR in build/screenshots/r6-mac-connect.png, matching the fixed scripts/Render.swift demo invitation.

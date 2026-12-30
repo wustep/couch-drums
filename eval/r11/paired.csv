@@ -1,0 +1,11 @@
+part,mode,won,tied,lost,net_notes,precision_pp,precision_low,precision_high,recall_pp,recall_low,recall_high
+dev,vision,0,2,0,0,8.549,3.309,10.587,0.0,0.0,0.0
+dev,assisted,0,2,0,0,8.891,3.676,10.587,0.0,0.0,0.0
+regression,vision,0,7,0,0,5.164,0.744,12.821,0.0,0.0,0.0
+regression,assisted,0,7,0,0,5.265,0.744,13.107,0.0,0.0,0.0
+all,vision,0,9,0,0,6.169,1.647,11.562,0.0,0.0,0.0
+all,assisted,0,9,0,0,6.331,1.716,11.802,0.0,0.0,0.0
+confirm,vision,0,4,2,-4,2.627,-0.772,5.19,-2.632,-6.299,0.0
+confirm,assisted,0,4,2,-3,3.278,-0.173,5.755,-1.974,-5.185,0.0
+combined,vision,0,13,2,-4,4.299,1.229,7.228,-1.653,-3.876,0.0
+combined,assisted,0,13,2,-3,4.759,1.734,7.661,-1.24,-3.182,0.0

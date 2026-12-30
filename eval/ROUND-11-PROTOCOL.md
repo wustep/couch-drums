@@ -1,0 +1,15 @@
+# Round 11 continuous replay protocol
+
+Use all nine [indoor recordings](r10/indoor.json) and the [27 source hashes](r10/play.sha256) from R10. Keep both rectangles, guide opportunities, source clocks and all 43 published play hits. Warm the detector and tracker from sample zero. Learn from the prefix only. Score a single half-open interval from the **end of the last guide prompt** (midpoint to the next mark) through the last microphone sample. Include every gap, scratch, unclassified mark, quiet tail and emission. Also report the two exact movie excerpts separately, with both original and extended labels. No padding, sliding clocks or resynchronization.
+
+Use rooms 01 and 02 as development. Hold rooms 05, 06, 11, 13, 14, 15 and 16 out of detector selection. All were seen in R10. This is a paired regression check, not a new blind sample. R10's 68 training clips exclude all nine long-recording prefixes. Keep dense Couch validation separate, with the existing chronological cut, isolated six-tap visual guides from development and every validation note.
+
+## Review fixed before paired scoring
+
+Review the full suffix waveforms and frames separately from inference. Inspect every source mark, unmarked attacks found in a 2 ms peak survey and the two R10 demo logs. Look for a distinct approach, impulse and withdrawal. Keep explicit scratch tags as negatives even with a sharp start. Treat a sustained drag or a rebound without another swing as one gesture. Retain the R10 target material convention even outside the original box (including the vent in room13). Keep all original labels, including disputed ones.
+
+[Review ledger](r11/review.csv) supplements the original play hits. It includes all remaining unclassified marks, third-material strikes and extra review decisions. Unlisted explicit scratches and the rest of the recording are negative. Times for unmarked events are read from the source waveform to the nearest millisecond. Only rows marked `hit` add a target reference. A hit on a third object (`other`) is a physical impact but has no correct kit voice. Count any emitted voice there against kit precision and report physical timing separately. No credit for abstention on a required hit. Do not use any review decision or label in inference. Source and adaptations credit [Owens et al., Greatest Hits, CC BY 4.0](r9/README.md).
+
+## Pairing
+
+Archive R10 at `8c1feae54538c1ce1853a5f1c6970ee482655124` with the same evaluation harness as R11. Use native defaults at 64 frames, zero added camera lag and zero look-ahead. Report both vision and assisted indoor routing, and vision only for dense Couch. Match one-to-one within ±35 ms at mic crossing using the shared Score. Count wrong routes separately from unmatched emissions. Report correct / emitted / reference, pooled precision and recall, timing, calibration and complete chords. Judge gains on held rooms with both modes and check for lost strikes, incomplete guides and dense regression. Include individual takes and uncertainty. Keep recordings, plots, movies and local tools under ignored build directories.

@@ -1,0 +1,75 @@
+Run A
+AUHAL requested 32 HAL input/output [32, 32]
+Input 48000.0 Hz, output 48000.0 Hz, render quantum 32 frames
+Input device 26 + stream 1439 + safety 48 frames at 48000.0 Hz (30.521 ms hardware, 1.000 ms safety)
+Output device 60 + stream 690 + safety 48 frames at 48000.0 Hz (15.625 ms hardware, 1.000 ms safety)
+Both directions · hardware 46.146 ms · safety 2.000 ms · combined 48.146 ms
+Measured speaker → mic acoustic return peak (separate) median 47.393875 ms  p95 47.601333 ms  n=5
+Calibrated mic threshold 0.0075844293
+Probe output → detected mic threshold median 46.415083 ms  p95 46.602542 ms  n=12
+Thresholds within 10 ms of acoustic peak 12 of 12
+DSP scheduling · mic onset timestamp → first sample output buffer median 2.939083 ms  p95 2.939333 ms  n=12 drops 0
+  input timestamp → detector enqueue median 1.240250 ms  p95 1.244750 ms  n=12
+  enqueue → voice scheduling median 0.019167 ms  p95 0.024042 ms  n=12
+  scheduling → output timestamp median 1.676667 ms  p95 1.678083 ms  n=12
+  input block timestamp → output timestamp median 3.376667 ms  p95 3.376875 ms  n=12
+  threshold offsets in input frames [21, 31, 21, 1, 23, 21, 31, 21, 23, 22, 21, 31]
+Estimated total IO round trip · DSP + device + stream median 49.084917 ms  p95 49.085167 ms  n=12
+HAL safety margins are reflected in callback timestamps. Do not add them or the acoustic peak again.
+
+Run B
+AUHAL requested 32 HAL input/output [32, 32]
+Input 48000.0 Hz, output 48000.0 Hz, render quantum 32 frames
+Input device 26 + stream 1439 + safety 48 frames at 48000.0 Hz (30.521 ms hardware, 1.000 ms safety)
+Output device 60 + stream 690 + safety 48 frames at 48000.0 Hz (15.625 ms hardware, 1.000 ms safety)
+Both directions · hardware 46.146 ms · safety 2.000 ms · combined 48.146 ms
+Measured speaker → mic acoustic return peak (separate) median 47.597958 ms  p95 47.601792 ms  n=5
+Calibrated mic threshold 0.009596457
+Probe output → detected mic threshold median 46.602417 ms  p95 46.643667 ms  n=12
+Thresholds within 10 ms of acoustic peak 12 of 12
+DSP scheduling · mic onset timestamp → first sample output buffer median 3.397625 ms  p95 3.543500 ms  n=12 drops 0
+  input timestamp → detector enqueue median 1.534542 ms  p95 1.681083 ms  n=12
+  enqueue → voice scheduling median 0.188792 ms  p95 0.191833 ms  n=12
+  scheduling → output timestamp median 1.675583 ms  p95 1.676708 ms  n=12
+  input block timestamp → output timestamp median 3.543458 ms  p95 3.543667 ms  n=12
+  threshold offsets in input frames [9, 0, 7, 0, 8, 8, 7, 7, 9, 0, 0, 8]
+Estimated total IO round trip · DSP + device + stream median 49.543458 ms  p95 49.689333 ms  n=12
+HAL safety margins are reflected in callback timestamps. Do not add them or the acoustic peak again.
+
+Run C
+AUHAL requested 32 HAL input/output [32, 32]
+Input 48000.0 Hz, output 48000.0 Hz, render quantum 32 frames
+Input device 26 + stream 1439 + safety 48 frames at 48000.0 Hz (30.521 ms hardware, 1.000 ms safety)
+Output device 60 + stream 690 + safety 48 frames at 48000.0 Hz (15.625 ms hardware, 1.000 ms safety)
+Both directions · hardware 46.146 ms · safety 2.000 ms · combined 48.146 ms
+Measured speaker → mic acoustic return peak (separate) median 47.586250 ms  p95 47.594458 ms  n=5
+Calibrated mic threshold 0.009429002
+Probe output → detected mic threshold median 46.423542 ms  p95 46.610917 ms  n=12
+Thresholds within 10 ms of acoustic peak 12 of 12
+DSP scheduling · mic onset timestamp → first sample output buffer median 3.597250 ms  p95 3.618500 ms  n=12 drops 0
+  input timestamp → detector enqueue median 1.639333 ms  p95 1.661958 ms  n=12
+  enqueue → voice scheduling median 0.284250 ms  p95 0.286667 ms  n=12
+  scheduling → output timestamp median 1.675250 ms  p95 1.677458 ms  n=12
+  input block timestamp → output timestamp median 3.639042 ms  p95 3.639458 ms  n=12
+  threshold offsets in input frames [2, 11, 12, 1, 12, 2, 3, 0, 2, 12, 11, 1]
+Estimated total IO round trip · DSP + device + stream median 49.743083 ms  p95 49.764333 ms  n=12
+HAL safety margins are reflected in callback timestamps. Do not add them or the acoustic peak again.
+
+Run D
+AUHAL requested 64 HAL input/output [64, 64]
+Input 48000.0 Hz, output 48000.0 Hz, render quantum 64 frames
+Input device 26 + stream 1439 + safety 48 frames at 48000.0 Hz (30.521 ms hardware, 1.000 ms safety)
+Output device 60 + stream 690 + safety 48 frames at 48000.0 Hz (15.625 ms hardware, 1.000 ms safety)
+Both directions · hardware 46.146 ms · safety 2.000 ms · combined 48.146 ms
+Measured speaker → mic acoustic return peak (separate) median 47.396667 ms  p95 47.602083 ms  n=5
+Calibrated mic threshold 0.009574799
+Probe output → detected mic threshold median 46.601708 ms  p95 46.622875 ms  n=12
+Thresholds within 10 ms of acoustic peak 12 of 12
+DSP scheduling · mic onset timestamp → first sample output buffer median 5.583792 ms  p95 5.625292 ms  n=12 drops 0
+  input timestamp → detector enqueue median 2.242375 ms  p95 2.284875 ms  n=12
+  enqueue → voice scheduling median 0.996542 ms  p95 1.002167 ms  n=12
+  scheduling → output timestamp median 2.340375 ms  p95 2.343792 ms  n=12
+  input block timestamp → output timestamp median 5.689625 ms  p95 5.689958 ms  n=12
+  threshold offsets in input frames [4, 3, 4, 15, 4, 15, 14, 14, 3, 14, 15, 5]
+Estimated total IO round trip · DSP + device + stream median 51.729625 ms  p95 51.771125 ms  n=12
+HAL safety margins are reflected in callback timestamps. Do not add them or the acoustic peak again.
