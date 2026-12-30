@@ -348,7 +348,7 @@ struct LiveStage: View {
         _ ctx: inout GraphicsContext, size: CGSize,
         now: Double = CMClockGetTime(CMClockGetHostTimeClock()).seconds
     ) {
-        let target = studio.learningZone ?? studio.reviewZone
+        let target = studio.learningZone ?? studio.reviewZone ?? studio.promptZone
         guard target != nil || studio.preferences.overlays || studio.editing else { return }
         func xy(_ p: Point) -> CGPoint {
             CGPoint(x: p.reflected(studio.preferences.mirrored).x * size.width, y: p.y * size.height)

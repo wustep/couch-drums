@@ -270,10 +270,10 @@ struct StudioSettings: View {
     @State private var resumeLive = false
     @State private var scannerFailed = false
     @State private var scannedKey: String?
-    init(studio: Studio, compact: Bool, showConnect: Bool = false) {
+    init(studio: Studio, compact: Bool, showConnect: Bool = false, showPractice: Bool = false) {
         self.studio = studio
         self.compact = compact
-        _page = State(initialValue: showConnect ? .connect : .audio)
+        _page = State(initialValue: showConnect ? .connect : showPractice ? .practice : .audio)
     }
     @State private var reset = false
     private enum Page: String, CaseIterable {
@@ -730,7 +730,18 @@ struct StudioSettings: View {
                         get: { Double(studio.preferences.bpm) },
                         set: { studio.preferences.bpm = Int($0.rounded()) }), 30...300,
                     "\(studio.preferences.bpm) BPM")
-                Stepper("Tempo", value: $studio.preferences.bpm, in: 30...300).labelsHidden()
+                HStack(spacing: 0) {
+                    ForEach([-1, 1], id: \.self) { step in
+                        Button {
+                            studio.preferences.bpm += step
+                        } label: {
+                            Image(systemName: step == 1 ? "plus" : "minus")
+                                .frame(width: compact ? 44 : 32, height: compact ? 44 : 32)
+                                .contentShape(Rectangle())
+                        }.accessibilityLabel(step == 1 ? "Increase tempo" : "Decrease tempo")
+                            .disabled(!(30...300).contains(studio.preferences.bpm + step))
+                    }
+                }.buttonStyle(PressStyle()).background(Color.white.opacity(0.06), in: Capsule())
             }
             rule
             slider(
@@ -739,18 +750,23 @@ struct StudioSettings: View {
             rule
             toggle("Four-beat count-in", $studio.preferences.countIn)
         }.disabled(studio.busy)
-        group("Guided recording") {
-            action(studio.guiding ? "Finish take" : "Start guided take", "record.circle") {
-                if studio.guiding { studio.finishTake() } else { studio.beginTake() }
-            }
-            .disabled(!studio.guiding && !studio.canRecord)
+        group("Playtest") {
+            action("Quick check", "checkmark.circle") { studio.beginCheck() }.disabled(!studio.canRecord)
+            rule
+            action("Record taps and free play", "record.circle") { studio.beginTake() }.disabled(!studio.canRecord)
             if let url = studio.lastTake {
+                rule
+                #if os(macOS)
+                action("Show last take in Finder", "folder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                #else
                 ShareLink(item: url) { Label("Share last take", systemImage: "square.and.arrow.up") }
+                    .disabled(studio.exportingMovie)
+                #endif
             }
         }
-        Text(
-            "Go live with the mic. Follow eight taps per prompt. Camera frames, mic audio and suggested labels are saved in Documents."
-        ).font(.caption).foregroundStyle(dim)
+        Text("Go live with the mic. Quick check scores two taps per zone without saving. Record saves six taps per zone and 30 seconds of free play with camera, mic and suggested labels. " +
+             (compact ? "Find takes in Files under On My iPhone, then Couch Drums." : "Find takes in Documents / Couch Drums."))
+            .font(.caption).foregroundStyle(dim)
     }
     @ViewBuilder private var connect: some View {
         let paired = studio.sensor && studio.linkStatus == "Paired"

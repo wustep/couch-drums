@@ -15,6 +15,7 @@ public struct Session: Codable {
     public var output: [Hit] = []
     public var prompts: [Hit] = []
     public var source = "guided"
+    public var playtest: PlaytestMetadata?
     public init(setup: Setup, rate: Double) {
         self.setup = setup
         self.rate = rate
@@ -31,6 +32,12 @@ public struct Session: Codable {
         guard session.rate > 0, session.rate <= 384000, (1...4096).contains(session.width),
             (1...4096).contains(session.height), session.frameTimes == session.frameTimes.sorted()
         else { throw CocoaError(.fileReadCorruptFile) }
+        if let info = session.playtest {
+            guard info.duration.isFinite, info.duration >= 0,
+                info.freePlayStart.map({ $0 > 0 && $0 <= info.duration && $0 * session.rate < Double(Int.max) })
+                    ?? true
+            else { throw CocoaError(.fileReadCorruptFile) }
+        }
         if let arrivals = session.frameArrivals {
             guard arrivals.count == session.frameTimes.count, arrivals == arrivals.sorted(),
                 zip(session.frameTimes, arrivals).allSatisfy({ $1 >= $0 })
@@ -42,9 +49,36 @@ public struct Session: Codable {
 
 public struct GuidedPattern {
     public let prompts: [Hit]
-    public var duration: Double { (prompts.last?.time ?? 0) + 0.8 }
-    private let radius: Double
+    public let freePlayStart: Double?
+    public let repetitions: Int
+    public var duration: Double { freePlayStart.map { $0 + 30 } ?? ((prompts.last?.time ?? 0) + 0.8) }
+    let radius: Double
+
+    /// Every physical zone gets the same number of prompts, even when two
+    /// zones share a drum sound. Leave extra time when changing targets.
+    public init(playtest setup: Setup, quick: Bool, tempo: Int? = nil) {
+        let zones = setup.zones.sorted {
+            ($0.center.x, $0.center.y) < ($1.center.x, $1.center.y)
+        }
+        repetitions = quick ? 2 : 6
+        let spacing = tempo.map { 60 / Double(max(30, min(300, $0))) } ?? (quick ? 0.95 : 0.8)
+        let lead = tempo == nil ? 1.5 : spacing
+        radius = min(0.34, spacing * 0.43)
+        var steps = [Hit]()
+        for (i, zone) in zones.enumerated() {
+            for _ in 0..<repetitions {
+                let change = tempo == nil ? Double(i) * 0.45 : 0
+                steps.append(Hit(lead + Double(steps.count) * spacing + change, zone.id, 0))
+            }
+        }
+        prompts = steps
+        freePlayStart = quick ? nil : (steps.last?.time ?? 0) + 0.8
+    }
+
+    // Preserve the legacy 24-hit fixture for earlier CLI checks.
     public init(_ setup: Setup, tempo: Int? = nil) {
+        freePlayStart = nil
+        repetitions = 8
         let spacing = tempo.map { 60 / Double(max(30, min(300, $0))) } ?? 0.7
         let lead = tempo == nil ? 1.5 : spacing
         radius = min(0.27, spacing * 0.43)
@@ -98,7 +132,11 @@ public final class SessionRecorder {
     private var session: Session
     private var mic: [Float] = [], speaker: [Float] = [], slopes: [Float] = []
     private let frames: FileHandle
-    public init(at url: URL, setup: Setup, rate: Double, start: Double, quantum: Int = 64, tempo: Int? = nil)
+    private var events = [RecordedStrike]()
+    public init(
+        at url: URL, setup: Setup, rate: Double, start: Double, quantum: Int = 64, tempo: Int? = nil,
+        playtest: Bool = false
+    )
         throws
     {
         self.url = url
@@ -106,7 +144,10 @@ public final class SessionRecorder {
         session = Session(setup: setup, rate: rate)
         session.quantum = max(1, min(64, quantum))
         session.frameArrivals = []
-        pattern = GuidedPattern(setup, tempo: tempo)
+        pattern =
+            playtest
+            ? GuidedPattern(playtest: setup, quick: false, tempo: tempo) : GuidedPattern(setup, tempo: tempo)
+        if playtest { session.source = "playtest" }
         session.prompts = pattern.prompts
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         let file = url.appendingPathComponent("camera.gray")
@@ -152,10 +193,32 @@ public final class SessionRecorder {
     public func append(_ hit: Hit) {
         if hit.time >= start { session.output.append(Hit(hit.time - start, hit.zone, hit.velocity)) }
     }
-    public func finish() throws -> Session {
+    public func append(_ event: Played, zone: String) {
+        guard event.input >= start else { return }
+        append(Hit(event.output, zone, event.velocity))
+        events.append(
+            RecordedStrike(
+                zone: zone, input: event.input - start, output: event.output - start,
+                microphone: event.mic, velocity: event.velocity, peak: event.peak))
+    }
+
+    public func finish(missedQueueWrites: Int = 0) throws -> Session {
         try frames.close()
         guard !session.frameTimes.isEmpty, !mic.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         session.labels = pattern.labels(mic: mic, rate: session.rate)
+        if let free = pattern.freePlayStart {
+            let duration = Double(mic.count) / session.rate
+            session.prompts.removeAll { $0.time + pattern.radius > duration }
+            let completed = session.prompts
+            session.labels.removeAll { hit in
+                !completed.contains { $0.zone == hit.zone && abs($0.time - hit.time) <= pattern.radius }
+            }
+            let responses = events.map { Hit($0.input, $0.zone, $0.velocity) }
+            session.playtest = PlaytestMetadata(
+                duration: duration, freePlayStart: duration > free ? free : nil,
+                missedQueueWrites: missedQueueWrites, events: events,
+                score: PromptScore(pattern: pattern, responses: responses, elapsed: duration))
+        }
         try mic.withUnsafeBytes { try Data($0).write(to: url.appendingPathComponent("mic.f32")) }
         try speaker.withUnsafeBytes { try Data($0).write(to: url.appendingPathComponent("speaker.f32")) }
         if slopes.contains(where: \.isFinite) {

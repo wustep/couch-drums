@@ -112,6 +112,17 @@ final class Studio: ObservableObject {
     @Published var prompt = ""
     @Published var lastTake: URL?
     @Published var guiding = false
+    @Published var checking = false
+    @Published var promptZone: Int?
+    @Published var progress: PromptScore?
+    @Published var checkResult: PromptScore?
+    @Published var savedLabels: Int?
+    @Published var exportingMovie = false
+    @Published var freePlaying = false
+    private var checkPattern: GuidedPattern?
+    private var checkStart: Double = 0
+    private var responses = [Hit]()
+    private var dropsAtStart = 0
     @Published var calibrating = false
     @Published var testingEcho = false
     @Published var testingLatency = false
@@ -188,7 +199,7 @@ final class Studio: ObservableObject {
     var zone: Zone { setup.zones[max(0, min(selected, setup.zones.count - 1))] }
     var quanta: String { "\(audio.backend) · \(audio.frames) frames · \(Int(audio.outputRate)) Hz" }
     var isCalibrating: Bool { calibrating || padIndex != nil || learningZone != nil || reviewZone != nil }
-    var busy: Bool { guiding || isCalibrating || testingEcho || testingLatency }
+    var busy: Bool { checking || guiding || isCalibrating || testingEcho || testingLatency }
     var canRecord: Bool { live && videoReady && (audio.hasInput || preview) && !busy && !sensor && !editing }
     var roundTrip: RoundTrip? {
         RoundTrip(input: sessionInput, output: sessionOutput, scheduling: latency)
@@ -315,7 +326,7 @@ final class Studio: ObservableObject {
         } catch { message = error.localizedDescription }
     }
     private func updateClick() {
-        let enabled = (metronome || countingIn) && !isCalibrating && !testingLatency && !testingEcho
+        let enabled = (metronome || countingIn) && !checking && !isCalibrating && !testingLatency && !testingEcho
         audio.controls(preferences, metronome: enabled)
     }
 
@@ -337,7 +348,7 @@ final class Studio: ObservableObject {
         var active = setup
         if cameraFallback { active.trigger = .camera }
         audio.configure(active, muted: muted)
-        let assist = !busy && setup.useSurfaceAudio == true && setup.learnedSurfaces >= 2
+        let assist = !isCalibrating && !testingEcho && !testingLatency && setup.useSurfaceAudio == true && setup.learnedSurfaces >= 2
         audio.captureSurfaces(active.trigger == .fused && (learningZone != nil || assist))
         if isCalibrating {
             audio.focus([padIndex ?? selected])
@@ -377,13 +388,14 @@ final class Studio: ObservableObject {
         configure()
     }
     func tap(_ index: Int, velocity: Int = 100) {
-        guard !testingLatency, !isCalibrating, !testingEcho, setup.zones.indices.contains(index) else { return }
+        guard !busy, setup.zones.indices.contains(index) else { return }
         do {
             if !audio.running { try beginAudio(input: false) }
             audio.play(index, velocity: velocity, time: hostTime())
         } catch { message = error.localizedDescription }
     }
     func select(_ index: Int) {
+        guard !busy else { return }
         selected = index
         panel = .sound
     }
@@ -464,7 +476,7 @@ final class Studio: ObservableObject {
         #else
         activeSessionRoute = []
         #endif
-        if guiding { finishTake() }
+        if guiding || checking { finishTake() }
         if sensor {
             network.stop()
             sensor = false
@@ -522,7 +534,7 @@ final class Studio: ObservableObject {
             if videoReady {
                 // A session has a single frame shape. Finalize the old take
                 // before appending the first differently oriented buffer.
-                if guiding { finishTake() }
+                if guiding || checking { finishTake() }
                 if isCalibrating { cancelCalibration() }
                 lastFocus = nil
             }
@@ -613,7 +625,10 @@ final class Studio: ObservableObject {
                 zone: zone.id, name: zone.name, velocity: event.velocity,
                 time: hostTime(), instrument: setup.sound.mix(for: zone).instrument)
             history = Array((history + [flash]).suffix(32))
-            recorder?.append(Hit(event.output, zone.id, event.velocity))
+            if checking, event.input >= checkStart {
+                responses.append(Hit(event.input - checkStart, zone.id, event.velocity))
+            }
+            recorder?.append(event, zone: zone.id)
             midi?.send(note: setup.sound.mix(for: zone).instrument.note, velocity: event.velocity)
             #if os(iOS)
             if sensor && linkStatus == "Paired" { network.transmit(zone: zone, velocity: event.velocity) }
@@ -638,21 +653,64 @@ final class Studio: ObservableObject {
         }
         if let recorder {
             audio.drain { recorder.append(time: $0, pcm: $1, reference: $2, slope: $3) }
-            let elapsed = hostTime() - recorder.start
-            if elapsed >= recorder.pattern.duration {
-                finishTake()
-            } else if !countingIn && elapsed - lastPrompt > 0.04 {
-                lastPrompt = elapsed
-                if let i = recorder.pattern.index(at: elapsed) {
-                    let step = recorder.pattern.prompts[i]
-                    let name = setup.zones.first { $0.id == step.zone }?.name ?? step.zone
-                    let cue = step.time - elapsed < 0.09 ? "●" : "○"
-                    let text = "\(cue)  \(name)  \(i%8+1)/8"
-                    if text != prompt { prompt = text }
-                }
-            }
+            updatePractice(recorder.pattern, elapsed: hostTime() - recorder.start)
+        } else if let checkPattern {
+            updatePractice(checkPattern, elapsed: hostTime() - checkStart)
         }
     }
+
+    private func updatePractice(_ pattern: GuidedPattern, elapsed: Double) {
+        if elapsed >= pattern.duration {
+            finishTake()
+            return
+        }
+        guard !countingIn, elapsed - lastPrompt > 0.025 else { return }
+        lastPrompt = elapsed
+        if checking {
+            let score = PromptScore(pattern: pattern, responses: responses, elapsed: elapsed)
+            if score != progress { progress = score }
+        }
+        let text: String
+        if let start = pattern.freePlayStart, elapsed >= start {
+            if !freePlaying {
+                freePlaying = true
+                promptZone = nil
+            }
+            text = "Free play · \(Int(ceil(pattern.duration - elapsed)))s left"
+        } else if let i = pattern.index(at: elapsed) {
+            let cue = pattern.prompts[i]
+            let index = setup.zones.firstIndex { $0.id == cue.zone }
+            if promptZone != index { promptZone = index }
+            let name = index.map { setup.zones[$0].name } ?? cue.zone
+            let action = cue.time - elapsed < 0.075 ? "Tap" : "Ready"
+            text = "\(action) · \(name) · \(i % pattern.repetitions + 1)/\(pattern.repetitions)"
+        } else {
+            if promptZone != nil { promptZone = nil }
+            text = checking ? "Checking hits…" : "Free play next"
+        }
+        if text != prompt { prompt = text }
+    }
+
+    func dismissResult() {
+        checkResult = nil
+        savedLabels = nil
+    }
+
+    func beginCheck() {
+        guard canRecord else { return }
+        dismissResult()
+        panel = nil
+        tutorial = nil
+        responses.removeAll()
+        checking = true
+        let pattern = GuidedPattern(playtest: setup, quick: true)
+        checkPattern = pattern
+        checkStart = hostTime()
+        lastPrompt = -1
+        configure()
+        updatePractice(pattern, elapsed: 0)
+    }
+
     func reanchor() {
         setup.zones = anchored
         generation = analyzer.reset(setup)
@@ -809,6 +867,8 @@ final class Studio: ObservableObject {
     }
     func beginTake() {
         guard canRecord else { return }
+        dismissResult()
+        tutorial = nil
         panel = nil
         guiding = true
         configure()
@@ -823,12 +883,14 @@ final class Studio: ObservableObject {
     private func recordTake() {
         prompt = ""
         do {
-            let name = "Take-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(6)).drumsession"
+            let stamp = Date().ISO8601Format().replacingOccurrences(of: ":", with: "-")
+            let name = "Playtest-\(stamp)-\(UUID().uuidString.prefix(6)).drumsession"
             let url = URL.documentsDirectory.appending(path: "Couch Drums").appending(
                 path: name, directoryHint: .isDirectory)
             recorder = try SessionRecorder(
                 at: url, setup: setup, rate: audio.rate, start: hostTime(), quantum: audio.inputFrames,
-                tempo: preferences.countIn ? preferences.bpm : nil)
+                tempo: preferences.countIn ? preferences.bpm : nil, playtest: true)
+            dropsAtStart = audio.dropped
             audio.record(true)
             guiding = true
             lastPrompt = -1
@@ -844,11 +906,25 @@ final class Studio: ObservableObject {
         audio.record(false)
         recorder = nil
         guiding = false
+        promptZone = nil
+        freePlaying = false
         prompt = ""
         message = error.localizedDescription
     }
     func finishTake() {
         defer { configure() }
+        promptZone = nil
+        prompt = ""
+        freePlaying = false
+        if let pattern = checkPattern {
+            let score = PromptScore(pattern: pattern, responses: responses, elapsed: hostTime() - checkStart)
+            if score.prompts > 0 { checkResult = score }
+            checking = false
+            checkPattern = nil
+            progress = nil
+            responses.removeAll()
+            return
+        }
         if countingIn {
             audio.countIn(0)
             countingIn = false
@@ -863,10 +939,25 @@ final class Studio: ObservableObject {
         prompt = ""
         recorder = nil
         do {
-            let session = try take.finish()
+            let missed = max(0, audio.dropped - dropsAtStart)
+            let session = try take.finish(missedQueueWrites: missed)
             lastTake = take.url
-            message =
-                "Saved \(session.labels.count) guided labels in Documents/Couch Drums/\(take.url.lastPathComponent)"
+            savedLabels = session.labels.count
+            exportingMovie = true
+            let folder = take.url
+            Task { @MainActor [weak self] in
+                do {
+                    try await ReviewMovie.export(in: folder)
+                } catch {
+                    if self?.lastTake == folder && self?.savedLabels != nil {
+                        self?.message = "The raw camera, mic and event files were saved. Could not make Review.mov. " + error.localizedDescription
+                    }
+                }
+                if self?.lastTake == folder { self?.exportingMovie = false }
+            }
+            if missed > 0 {
+                message = "Saved a partial take. The audio queue dropped \(missed) writes."
+            }
         } catch { endFailedRecording(error) }
     }
     func pair() {
@@ -919,6 +1010,7 @@ final class Studio: ObservableObject {
         panel = nil
     }
     func choose(_ new: Setup) {
+        dismissResult()
         do {
             try new.validate()
             try audio.load(new)

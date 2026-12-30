@@ -52,13 +52,32 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "guide", "landscape", "settings", "connect", "paired"]
-                : ["live", "guide", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "record", "free", "saved", "practice", "guide", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "record", "free", "saved", "practice", "guide", "settings", "connect", "paired"])
             {
                 studio.learningZone = view == "guide" ? setup.zones.firstIndex { $0.id == "snare" } : nil
                 studio.guideTaps = view == "guide" ? 3 : 0
                 let connect = view == "connect" || view == "paired"
-                let settings = view == "settings" || connect
+                let settings = view == "settings" || view == "practice" || connect
+                // Synthetic responses are only used to lay out preview states.
+                let demo = GuidedPattern(playtest: setup, quick: true)
+                var replies = Array(demo.prompts.dropLast(2))
+                replies[3].zone = demo.prompts[0].zone
+                replies.append(Hit(replies[1].time + 0.08, replies[1].zone, 60))
+                studio.checking = view == "check"
+                studio.progress = studio.checking
+                    ? PromptScore(pattern: demo, responses: replies, elapsed: demo.prompts[7].time) : nil
+                studio.checkResult = view == "result"
+                    ? PromptScore(pattern: demo, responses: replies, elapsed: demo.duration) : nil
+                studio.guiding = view == "record" || view == "free"
+                studio.freePlaying = view == "free"
+                studio.savedLabels = view == "saved" ? 51 : nil
+                studio.lastTake = view == "saved" ? URL(fileURLWithPath: "/preview.drumsession") : nil
+                studio.promptZone = view == "record" || studio.checking
+                    ? setup.zones.firstIndex { $0.id == demo.prompts[7].zone } : nil
+                if let i = studio.promptZone {
+                    studio.prompt = "Tap · \(setup.zones[i].name) · \(studio.checking ? "2/2" : "2/6")"
+                } else { studio.prompt = studio.freePlaying ? "Free play · 24s left" : "" }
                 if connect {
                     studio.sensor = !phone || view == "paired"
                     studio.pairingCode = phone ? "" : "0123456789ABCDEF0123456789ABCDEF"
@@ -67,7 +86,7 @@ struct Render {
                 let wide = view == "landscape"
                 let canvas = Group {
                     if settings {
-                        StudioSettings(studio: studio, compact: phone, showConnect: connect)
+                        StudioSettings(studio: studio, compact: phone, showConnect: connect, showPractice: view == "practice")
                     } else {
                         Console(studio: studio, compact: phone)
                     }
@@ -85,7 +104,7 @@ struct Render {
                 else { throw CocoaError(.fileWriteUnknown) }
                 let url = URL(
                     fileURLWithPath:
-                        "build/screenshots/r9-\(phone ? "ios" : "mac")-\(view).png")
+                        "build/screenshots/r10-\(phone ? "ios" : "mac")-\(view).png")
                 try png.write(to: url)
                 print(url.path)
             }

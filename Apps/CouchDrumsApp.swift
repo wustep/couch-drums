@@ -109,7 +109,7 @@ struct Console: View {
             if compact {
                 HStack(spacing: 10) {
                     setupButton.frame(maxWidth: 94)
-                    sounds
+                    sounds.disabled(studio.guiding || studio.checking)
                 }
             }
             if video && !studio.editing { cameraBar }
@@ -144,16 +144,83 @@ struct Console: View {
             editBar
         } else if let i = studio.learningZone ?? studio.reviewZone {
             guide(i)
+        } else if let score = studio.progress ?? studio.checkResult {
+            accuracy(score)
+        } else if studio.guiding || studio.savedLabels != nil {
+            recording
         } else if let step = studio.tutorial, studio.canRecord {
             coach(step)
         } else {
             meter
         }
     }
+    private var dismiss: some View {
+        Button { studio.dismissResult() } label: {
+            Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+        }.buttonStyle(PressStyle()).accessibilityLabel("Dismiss results")
+    }
+
+    private func accuracy(_ score: PromptScore) -> some View {
+        func metric(_ label: String, _ count: Int, _ total: Int) -> some View {
+            let percent = total > 0 ? "\(Int((100 * Double(count) / Double(total)).rounded()))%" : "—"
+            return VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(.caption).foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(percent).font(.system(size: compact ? 19 : 23, weight: .bold, design: .rounded))
+                    Text("\(count)/\(total)").font(.caption).foregroundStyle(.secondary)
+                }.monospacedDigit()
+            }.accessibilityElement(children: .combine)
+        }
+        return HStack(spacing: compact ? 10 : 24) {
+            metric("Hits", score.hits, score.prompts)
+            metric("Right zone", score.correct, score.hits)
+            Spacer(minLength: 0)
+            Text("\(score.extras) extra").font(.subheadline.monospacedDigit())
+                .foregroundStyle(score.extras > 0 ? Color.ember : .secondary)
+            if !studio.checking { dismiss }
+        }.lineLimit(1).minimumScaleFactor(0.75)
+            .padding(.leading, 14).padding(.trailing, studio.checking ? 14 : 2).padding(.vertical, 7)
+            .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var recording: some View {
+        HStack(spacing: 8) {
+            Image(systemName: studio.guiding ? "record.circle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(studio.guiding ? Color.ember : Color.mint)
+            VStack(alignment: .leading, spacing: 2) {
+                if studio.guiding {
+                    Text("Recording camera and mic").font(.subheadline.bold())
+                    Text(studio.freePlaying ? "Play freely. Finish to save early." : "Six taps per zone, then 30s of free play")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Saved · \(studio.savedLabels ?? 0) suggested labels").font(.subheadline.bold())
+                    Text(studio.exportingMovie ? "Preparing Review.mov…" :
+                         compact ? "Files / On My iPhone / Couch Drums" : "Documents / Couch Drums")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }.lineLimit(2).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            if !studio.guiding, let url = studio.lastTake {
+                if compact {
+                    ShareLink(item: url) { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
+                        .accessibilityLabel("Share recording folder").disabled(studio.exportingMovie)
+                } else {
+                    #if os(macOS)
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                        .buttonStyle(.bordered)
+                    #endif
+                }
+                dismiss
+            }
+        }.frame(minHeight: 44).padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 5)
+            .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
+    }
+
     @ViewBuilder private var prompt: some View {
-        if !studio.prompt.isEmpty {
+        if !studio.prompt.isEmpty && !studio.guiding && !studio.checking {
             VStack {
-                Text(studio.prompt).font(.headline.monospacedDigit()).foregroundStyle(.white)
+                Text(studio.prompt).font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+                    .foregroundStyle(.white)
                     .padding(.horizontal, 16).padding(.vertical, 10).background(
                         .black.opacity(0.83), in: Capsule())
                 Spacer()
@@ -172,7 +239,8 @@ struct Console: View {
                     }
                     prompt
                 }
-                if studio.editing || studio.isCalibrating || studio.tutorial != nil { footer }
+                if studio.editing || studio.isCalibrating || studio.tutorial != nil || studio.guiding
+                    || studio.checking || studio.checkResult != nil || studio.savedLabels != nil { footer }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             VStack(spacing: 9) {
                 HStack(spacing: 6) {
@@ -189,9 +257,9 @@ struct Console: View {
                     } label: {
                         Image(systemName: "gearshape").frame(width: 44, height: 44).background(
                             Color.shell, in: Circle())
-                    }.accessibilityLabel("Studio settings")
+                    }.disabled(studio.guiding || studio.checking).accessibilityLabel("Studio settings")
                 }.buttonStyle(PressStyle()).font(.system(size: 17, weight: .medium))
-                sounds
+                sounds.disabled(studio.guiding || studio.checking)
                 Spacer(minLength: 0)
                 if studio.sensor {
                     Label(studio.linkStatus, systemImage: "iphone.radiowaves.left.and.right").font(.caption)
@@ -199,7 +267,7 @@ struct Console: View {
                 }
                 meter
                 Spacer(minLength: 0)
-                HStack(spacing: 6) { transportActions }
+                HStack(spacing: 6) { transportActions(wide: true) }
                 liveButton(wide: true)
             }.frame(width: min(264, max(220, width * 0.305)))
         }.padding(.horizontal, 12).padding(.vertical, 8)
@@ -261,18 +329,43 @@ struct Console: View {
                 .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
         }
     }
-    private var cameraBar: some View {
+    @ViewBuilder private var cameraBar: some View {
+        if studio.guiding || studio.checking {
+            HStack(spacing: 8) {
+                Image(systemName: studio.guiding ? "record.circle.fill" : "checkmark.circle")
+                    .foregroundStyle(studio.guiding ? Color.ember : .mint)
+                Text(studio.guiding ? "Recording" : "Quick check")
+                    .font(.subheadline).foregroundStyle(.secondary).fixedSize()
+                Spacer(minLength: 0)
+                Text(studio.prompt)
+                    .font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+                    .foregroundStyle(studio.prompt.hasPrefix("Tap ·") ? Color.ember : .primary)
+                if !compact { Spacer() }
+            }.padding(.horizontal, 8).frame(minHeight: compact ? 44 : 32)
+        } else { cameraControls }
+    }
+    private var cameraControls: some View {
         HStack(spacing: 8) {
-            Circle().fill(Color.mint).frame(width: 7, height: 7)
-            Text(studio.cameraFallback ? "Camera only" : studio.cameraLabel).lineLimit(1)
-                .font(.system(size: 13, weight: .medium))
-            Spacer(minLength: 0)
+            if !compact || !studio.canLearn || studio.tutorial != nil {
+                Circle().fill(Color.mint).frame(width: 7, height: 7)
+                Text(studio.cameraFallback ? "Camera only" : studio.cameraLabel)
+                    .lineLimit(1).font(.system(size: 13, weight: .medium))
+            }
+            if !compact { Spacer(minLength: 0) }
             if studio.canLearn && studio.tutorial == nil {
                 Button { studio.startSurfaceGuide() } label: {
                     Label("Learn zones", systemImage: "hand.tap").font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color.ember).frame(minHeight: compact ? 44 : 32)
                 }.buttonStyle(PressStyle()).fixedSize()
             }
+            if studio.canRecord && studio.tutorial == nil {
+                Button { studio.beginCheck() } label: {
+                    Label("Quick check", systemImage: "checkmark.circle")
+                        .font(.system(size: 13, weight: .semibold)).frame(minHeight: compact ? 44 : 32)
+                }.buttonStyle(PressStyle()).help("Two taps per zone. No recording.")
+                    .accessibilityHint("Tap when prompted. No recording is saved.")
+            }
+            if compact { Spacer(minLength: 0) }
             if let age = studio.cameraAge, !compact {
                 Label(String(format: "%.0f ms", age * 1000), systemImage: "video")
                     .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
@@ -315,7 +408,7 @@ struct Console: View {
                 Divider().frame(height: 21).padding(.horizontal, 3)
                 setupButton
                 Spacer(minLength: 0)
-                sounds
+                sounds.disabled(studio.guiding || studio.checking)
             }
             if studio.sensor {
                 Image(systemName: "iphone.radiowaves.left.and.right")
@@ -342,7 +435,7 @@ struct Console: View {
                 Image(systemName: "gearshape").font(.system(size: 18, weight: .medium))
                     .frame(width: compact ? 44 : 38, height: compact ? 44 : 38)
                     .background(Color.shell, in: Circle())
-            }.buttonStyle(PressStyle()).accessibilityLabel("Audio, camera and sensor settings").help(
+            }.buttonStyle(PressStyle()).disabled(studio.guiding || studio.checking).accessibilityLabel("Audio, camera and sensor settings").help(
                 "Studio settings")
         }
     }
@@ -496,7 +589,7 @@ struct Console: View {
         HStack(spacing: compact ? 8 : 10) {
             liveButton(wide: false)
             Spacer(minLength: 0)
-            transportActions
+            transportActions(wide: false)
         }
     }
     private func liveButton(wide: Bool) -> some View {
@@ -513,7 +606,7 @@ struct Console: View {
                 Capsule().strokeBorder(.white.opacity(0.14)))
         }.buttonStyle(PressStyle()).keyboardShortcut(.space, modifiers: [])
     }
-    @ViewBuilder private var transportActions: some View {
+    @ViewBuilder private func transportActions(wide: Bool) -> some View {
         transportButton("\(studio.preferences.bpm) BPM", "metronome", studio.metronome) {
             studio.setMetronome(!studio.metronome)
         }.disabled(studio.busy)
@@ -528,22 +621,28 @@ struct Console: View {
         transportButton("Re-anchor", "scope", false) { studio.reanchor() }.disabled(
             !studio.videoReady || studio.busy)
         transportButton(
-            studio.guiding ? "Finish" : "Guide", studio.guiding ? "stop.circle" : "record.circle",
-            studio.guiding
+            studio.checking ? "End check" : studio.guiding ? "Finish" : "Record",
+            studio.guiding || studio.checking ? "stop.circle.fill" : "record.circle",
+            studio.guiding || studio.checking, showText: !wide && studio.live
         ) {
-            if studio.guiding { studio.finishTake() } else { studio.beginTake() }
-        }.disabled(!studio.guiding && !studio.canRecord)
+            if studio.guiding || studio.checking { studio.finishTake() } else { studio.beginTake() }
+        }.disabled(!studio.guiding && !studio.checking && !studio.canRecord)
+            .accessibilityHint(studio.busy ? "End this activity" : "Save prompted taps and free play with camera and microphone")
     }
     private func transportButton(
-        _ text: String, _ icon: String, _ active: Bool,
+        _ text: String, _ icon: String, _ active: Bool, showText: Bool = false,
         _ action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 7) {
                 Image(systemName: icon).font(.system(size: 18, weight: .medium))
-                if !compact { Text(text).font(.system(size: 14, weight: .medium)) }
+                if !compact || showText {
+                    Text(compact && studio.checking ? "End" : text)
+                        .font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
+                }
             }.foregroundStyle(active ? Color.ember : Color.primary)
-                .padding(.horizontal, compact ? 0 : 17).frame(minWidth: 48, minHeight: 48)
+                .padding(.horizontal, compact ? (showText ? 9 : 0) : 17)
+                .frame(minWidth: compact ? 44 : 48, minHeight: 48)
                 .background(Color.shell, in: Capsule())
         }.buttonStyle(PressStyle()).accessibilityLabel(text).help(text)
     }

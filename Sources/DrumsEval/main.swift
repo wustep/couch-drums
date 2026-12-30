@@ -255,7 +255,13 @@ do {
         else { throw BenchError.invalid }
         print("Verified 24 generated taps, prompt labels, scheduled notes and replay ·", url.path)
         try evaluate(replay)
-    case "session" where args.count >= 2: try evaluate(Replay(url: URL(fileURLWithPath: args[1])))
+    case "session" where args.count >= 2:
+        let replay = try Replay(url: URL(fileURLWithPath: args[1]))
+        if let play = replay.session.playtest {
+            print("Playtest · \(play.score.prompts) prompts · \(play.missedQueueWrites) missed queue writes")
+            if play.freePlayStart != nil { print("Unlabelled free play excluded from scoring.") }
+        }
+        try evaluate(replay.promptedSection())
     case "synthetic":
         for i in 0..<3 {
             let scene = try Synthetic.scene(i, challenge: args.contains("--challenge"))
