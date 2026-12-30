@@ -10,6 +10,7 @@ let usage = """
     fixture also accepts --split full|dev|validation|all
     fixture MOVIE --sweep --split validation --blocks (paired 2 s block counts)
     --sweep --r7 [--visual-guide]   # shipped automatic model, one causal row per delay
+    --sweep --r7 --r9 [--starter] [--visual-guide] [--lookahead MS]   # onset and playback metrics
     --sweep --r6   # historical visual controls
     --sweep --r5 [--profiles FILE]   # R4, limb detector, automatic and optionally six-shot calibration
     couch-drums-eval fixture MOVIE --audit OUT.csv
@@ -21,7 +22,7 @@ let usage = """
     couch-drums-eval tapping WEBM LABELS.json
     couch-drums-eval guided-check NEW_DIRECTORY
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
-    couch-drums-eval scenes dev|sealed|fresh|synthetic [DIRECTORY]
+    couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control [DIRECTORY]
     couch-drums-eval greatest-hits DIRECTORY   # original Greatest Hits mic WAV and footage
     couch-drums-eval surfaces   # separate synthetic impact experiment
     couch-drums-eval sensor-check   # local Bonjour pairing and 32 quiet test hits

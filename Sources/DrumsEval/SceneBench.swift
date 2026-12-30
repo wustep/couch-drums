@@ -101,11 +101,16 @@ private struct SceneRun {
             let hi = min(replay.speaker.count, end - delay + Int(rate * 0.004))
             if lo < hi { bound = (replay.speaker[lo..<hi].map(abs).max() ?? 0) * setup.bleedGain }
         }
+        #if ROUND7
+        return SurfaceSignature(samples: Array(replay.mic[start..<end]), rate: rate)
+        #else
         return SurfaceSignature(samples: Array(replay.mic[start..<end]), rate: rate, monitorBound: bound)
+        #endif
     }
 
-    func learn(onsets: [Double], delay: Double) -> (Setup, [Int]) {
+    func learn(onsets: [Double], delay: Double, wait: Double = 0) -> (Setup, [Int]) {
         var setup = training.session.setup
+        setup.lookAhead = wait
         let camera = LiveAnalyzer(setup)
         var guides = setup.zones.map { _ in SurfaceGuide() }
         var frame = 0
@@ -115,15 +120,15 @@ private struct SceneRun {
                 let sound = signature(training, at: t)
             else { continue }
             // Begin collecting before this zone's first tap. The example is
-            // taken only from a frame delivered by the actual crossing.
+            // taken only from a frame delivered by the decision deadline.
             camera.collect(prompt.zone)
             while frame < training.session.frameTimes.count {
                 let arrival = training.session.frameTimes[frame] + delay
-                if arrival > t { break }
+                if arrival > t + wait { break }
                 _ = camera.analyze(training.frame(frame), arrival: arrival)
                 frame += 1
             }
-            guides[prompt.zone].observe(time: t, signature: sound, vector: camera.example(at: t))
+            guides[prompt.zone].observe(time: t, signature: sound, vector: camera.example(at: t + wait))
         }
         for i in guides.indices { guides[i].apply(to: &setup.zones[i]) }
         return (setup, guides.map(\.count))
@@ -139,77 +144,104 @@ private struct SceneRun {
         return hits
     }
 
-    func run() throws {
-        for quantum in [64, 32] { try run(quantum: quantum) }
+    func run(comparison: Bool = false) throws {
+        for quantum in [64, 32] { try run(quantum: quantum, comparison: comparison) }
     }
 
-    private func run(quantum: Int) throws {
+    private func run(quantum: Int, comparison: Bool) throws {
         var detector = Evaluation()
         detector.quantum = quantum
         let guideOnsets = try detector.run(training).onsets
         var raw: [Double]?
+        let waits = comparison && quantum == 64 && split != "synthetic" ? [0, 10, 20, 30] : [0]
         for ms in [0, 30, 50, 80] {
-            let delay = Double(ms) / 1000
-            var engine = Evaluation(delay: delay)
-            engine.quantum = quantum
-            let (setup, accepted) = learn(onsets: guideOnsets, delay: delay)
-            var calibrated = play
-            calibrated.session.setup = setup
-            for i in setup.zones.indices { calibrated.session.setup.zones[i].acoustic = nil }
-            guard engine.model == .selected, engine.predict, setup.lookAhead == 0,
-                setup.trigger == .fused, setup.useSurfaceAudio != true,
-                setup.zones.allSatisfy({ !$0.cameraOnly })
-            else { throw BenchError.invalid }
-            let vision = try engine.run(calibrated)
-            let cold = try engine.run(play)
-            engine.model = .round6
-            let old = try engine.run(play)
-            guard old.onsets == cold.onsets, cold.onsets == vision.onsets, raw == nil || raw == vision.onsets
-            else { throw BenchError.invalid }
-            raw = vision.onsets
-            let times = vision.onsets.filter(reviewed)
-            let unique = Set(reference.map(\.time)).map { Hit($0, "", 0) }
-            let onset = Score(reference: unique, predicted: times.map { Hit($0, "", 0) })
-            var optIn = setup
-            optIn.useSurfaceAudio = true
-            let modes = [
-                ("round6", old.hits), ("cold", cold.hits), ("vision", vision.hits),
-                ("assisted", assisted(vision, setup: optIn)),
-            ]
-            for (mode, events) in modes {
-                let score = Score(reference: reference, predicted: events.filter { reviewed($0.time) })
-                let chord = score.chords()
-                let meta = [
-                    split, name, mode, String(ms), mode == "round6" ? "round6" : VisionModel.selected.rawValue,
-                    String(engine.quantum), String(Int(setup.lookAhead * 1000)),
-                    String(Int((setup.guardSeconds * 1000).rounded())),
-                    mode == "assisted" ? "5" : "0",
-                ]
-                let counts = [
-                    score.expected, score.detected, score.matched, score.correctZone, chord.complete, chord.total,
-                    onset.expected, onset.detected, onset.matched,
-                ].map(String.init)
-                let rates = [
-                    score.zonedPrecision, score.zonedRecall, score.macro, score.minimum, score.f1, score.zonedF1,
-                ].map { String(format: "%.7f", $0) }
-                let trained = mode == "vision" || mode == "assisted"
-                let detail = [
-                    setup.zones.map { $0.id + "=" + score.detail($0.id) }.joined(separator: "|"),
-                    trained ? accepted.map(String.init).joined(separator: "|") : "",
-                    String(trained ? setup.zones.filter { $0.visual != nil }.count : 0),
-                    String(mode == "assisted" ? setup.learnedSurfaces : 0),
-                ]
-                print((meta + counts + rates + detail).joined(separator: ","))
+            for ahead in waits {
+                let wait = Double(ahead) / 1000
+                let delay = Double(ms) / 1000
+                var engine = Evaluation(delay: delay)
+                engine.quantum = quantum
+                let (setup, accepted) = learn(onsets: guideOnsets, delay: delay, wait: wait)
+                var calibrated = play
+                calibrated.session.setup = setup
+                for i in setup.zones.indices { calibrated.session.setup.zones[i].acoustic = nil }
+                guard engine.model == .selected, engine.predict, setup.lookAhead == wait,
+                    setup.trigger == .fused, setup.useSurfaceAudio != true,
+                    setup.zones.allSatisfy({ !$0.cameraOnly })
+                else { throw BenchError.invalid }
+                let vision = try engine.run(calibrated)
+                var modes = [(String, [Hit])]()
+                if !comparison {
+                    let cold = try engine.run(play)
+                    engine.model = .round6
+                    let old = try engine.run(play)
+                    guard old.onsets == cold.onsets, cold.onsets == vision.onsets else {
+                        throw BenchError.invalid
+                    }
+                    modes += [("round6", old.hits), ("cold", cold.hits)]
+                }
+                guard raw == nil || raw == vision.onsets
+                else { throw BenchError.invalid }
+                raw = vision.onsets
+                let times = vision.onsets.filter(reviewed)
+                let unique = Set(reference.map(\.time)).map { Hit($0, "", 0) }
+                let onset = Score(reference: unique, predicted: times.map { Hit($0, "", 0) })
+                var optIn = setup
+                optIn.useSurfaceAudio = true
+                // Keep identical crossing timestamps for both modes, including
+                // boundary windows. Count late playback separately below.
+                let routed = zip(vision.onsets, vision.proposals).flatMap { time, focus in
+                    focus.zones.map { Hit(time, setup.zones[$0].id, 0) }
+                }
+                modes += [("vision", routed), ("assisted", assisted(vision, setup: optIn))]
+                for (mode, events) in modes {
+                    let score = Score(reference: reference, predicted: events.filter { reviewed($0.time) })
+                    let chord = score.chords()
+                    let meta = [
+                        split, name, mode, String(ms),
+                        mode == "round6" ? "round6" : VisionModel.selected.rawValue,
+                        String(engine.quantum), String(Int(setup.lookAhead * 1000)),
+                        String(Int((setup.guardSeconds * 1000).rounded())),
+                        mode == "assisted" ? "5" : "0",
+                    ]
+                    let counts = [
+                        score.expected, score.detected, score.matched, score.correctZone, chord.complete,
+                        chord.total,
+                        onset.expected, onset.detected, onset.matched,
+                    ].map(String.init)
+                    let rates = [
+                        score.zonedPrecision, score.zonedRecall, score.macro, score.minimum, score.f1,
+                        score.zonedF1,
+                    ].map { String(format: "%.7f", $0) }
+                    let trained = mode == "vision" || mode == "assisted"
+                    let detail = [
+                        setup.zones.map { $0.id + "=" + score.detail($0.id) }.joined(separator: "|"),
+                        trained ? accepted.map(String.init).joined(separator: "|") : "",
+                        String(trained ? setup.zones.filter { $0.visual != nil }.count : 0),
+                        String(mode == "assisted" ? setup.learnedSurfaces : 0),
+                    ]
+                    var fields = meta + counts + rates + detail
+                    if comparison {
+                        let latency = max(wait, mode == "assisted" ? 0.005 : 0)
+                        let playback = events.filter { reviewed($0.time) }.map {
+                            Hit($0.time + latency, $0.zone, 0)
+                        }
+                        let played = Score(reference: reference, predicted: playback)
+                        fields += [String(played.correctZone), String(played.matched)]
+                    }
+                    print(fields.joined(separator: ","))
+                }
             }
         }
     }
 }
 
 func sceneSweep(_ part: String, root: String) throws {
+    let comparison = ["fixed", "blind", "control"].contains(part)
     print(
         "split,scene,mode,lag_ms,model,quantum,lookahead_ms,retrigger_ms,attack_ms,expected,detected,matched,correct,complete,chords,groups,triggers,onsets_matched,zoned_precision,zoned_recall,macro,minimum,f1,zoned_f1,zones,accepted,visual_profiles,audio_profiles"
+            + (comparison ? ",playback_correct,playback_matched" : "")
     )
-    if part == "synthetic" {
+    if part == "synthetic" || part == "control" {
         for variant in 0..<3 {
             let guide = try Synthetic.scene(variant, guide: true)
             let prompts = guide.session.setup.zones.indices.map { i in
@@ -221,18 +253,28 @@ func sceneSweep(_ part: String, root: String) throws {
                 let labels = take.session.labels
                 take.session.labels = []
                 try SceneRun(
-                    name: take.session.source, split: part, prompts: prompts, reference: labels,
+                    name: take.session.source, split: "synthetic", prompts: prompts, reference: labels,
                     ranges: [0..<Double.infinity], training: guide, play: take
-                ).run()
+                ).run(comparison: comparison)
             }
         }
     } else {
-        guard ["dev", "sealed", "fresh"].contains(part) else { throw BenchError.invalid }
-        let url = URL(fileURLWithPath: part == "fresh" ? "eval/r8/scenes.json" : "eval/scenes.json")
-        let records = try JSONDecoder().decode([Recording].self, from: Data(contentsOf: url))
+        guard ["dev", "sealed", "fresh", "fixed", "blind"].contains(part) else { throw BenchError.invalid }
+        let paths: [String]
+        switch part {
+        case "fixed": paths = ["eval/scenes.json", "eval/r8/scenes.json"]
+        case "blind": paths = ["eval/r9/blind.json"]
+        case "fresh": paths = ["eval/r8/scenes.json"]
+        default: paths = ["eval/scenes.json"]
+        }
+        let records = try paths.flatMap { path in
+            try JSONDecoder().decode([Recording].self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        }
         let name = ProcessInfo.processInfo.environment["COUCH_SCENE"]
-        let selected = records.filter { $0.split == part && (name == nil || name == $0.name) }
+        let selected = records.filter {
+            (part == "fixed" || $0.split == part) && (name == nil || name == $0.name)
+        }
         guard !selected.isEmpty else { throw BenchError.invalid }
-        for record in selected { try record.decode(root).run() }
+        for record in selected { try record.decode(root).run(comparison: comparison) }
     }
 }

@@ -6,6 +6,22 @@ import Foundation
 func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, parts: [ChronologicalSplit.Part])
     throws
 {
+    var data = data
+    let r9 = args.contains("--r9")
+    if r9 && (split == nil || !args.contains("--r7") || data.session.setup.trigger != .fused) {
+        throw BenchError.invalid
+    }
+    if args.contains("--starter") {
+        guard r9 else { throw BenchError.invalid }
+        let wait = data.session.setup.lookAhead
+        data.session.setup = .starter
+        data.session.setup.lookAhead = wait
+        data.session.source = "starter"
+        // Pool adjacent contacts before learning or replay. Never remove a
+        // label, including both members of a chord if their areas coincide.
+        let adjacent = ["leftKick": "rightKick", "crash1": "rackTom", "crash2": "floorTom", "ride": "floorTom"]
+        data.session.labels = data.session.labels.map { Hit($0.time, adjacent[$0.zone] ?? $0.zone, $0.velocity) }
+    }
     let labels = data.session.labels
     var pipeline = pipeline
     pipeline.useArrivalTimes = false
@@ -39,7 +55,8 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
                 if raw == nil { raw = try pipeline.run(take).onsets }
                 accepted = try couchGuide(
                     &take, dev: split.select(labels, .dev),
-                    onsets: raw!.filter { $0 < split.boundary }, lag: Double(ms) / 1000)
+                    onsets: raw!.filter { $0 + take.session.setup.lookAhead < split.boundary },
+                    lag: Double(ms) / 1000)
             }
             if model == .guided, let profiles {
                 for (i, zone) in data.session.setup.zones.enumerated() {
@@ -57,9 +74,17 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
                 if let raw, raw != trial.onsets { throw BenchError.invalid }
                 raw = trial.onsets
                 for part in parts {
+                    var events = trial.hits
+                    if r9 {
+                        let crossings = zip(trial.onsets, trial.proposals).flatMap { t, focus in
+                            Array(repeating: t, count: focus.zones.count)
+                        }
+                        guard crossings.count == events.count else { throw BenchError.invalid }
+                        for i in events.indices { events[i].time = crossings[i] }
+                    }
                     let score =
-                        split?.score(part, reference: labels, predicted: trial.hits)
-                        ?? Score(reference: labels, predicted: trial.hits)
+                        split?.score(part, reference: labels, predicted: events)
+                        ?? Score(reference: labels, predicted: events)
                     if args.contains("--blocks") {
                         guard let split, part == .validation, let end = data.session.frameTimes.last else {
                             throw BenchError.invalid
@@ -81,6 +106,7 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
 
 let header =
     "scene,split,trigger,quantum,model,lag_ms,predict,expected,detected,matched,correct,zoned_precision,zoned_recall,precision,recall,f1,zone,zoned_f1,velocity_mae,complete,chords,pairs,triples,leftKick,rightKick,snare,rackTom,floorTom,hiHat,ride,crash1,crash2,macro,minimum,completion,raw_onsets,onset_f1,gate_failures,video_p50_ms,video_p95_ms,audio_p95_ms,lookahead_ms,default_model,surface_audio,retrigger_ms,accepted,visual_profiles,audio_profiles,groups,onsets_matched"
+    + (args.contains("--r9") ? ",no_onset,missing_voice,wrong_zone,playback_correct,playback_matched" : "")
 
 private func row(
     _ data: Replay, _ pipeline: Evaluation, _ part: ChronologicalSplit.Part, _ score: Score, _ trial: Trial,
@@ -119,7 +145,20 @@ private func row(
         String(setup.zones.filter { $0.visual?.isScene == true }.count),
         String(setup.learnedSurfaces), String(onset.expected), String(onset.matched),
     ]
-    let fields = info + totals + metrics + chords + detail + costs + settings
+    var fields = info + totals + metrics + chords + detail + costs + settings
+    if args.contains("--r9") {
+        let missed = Set(onset.pairs.filter { $0.prediction == nil }.map { $0.reference.time })
+        let noOnset = score.pairs.filter { $0.prediction == nil && missed.contains($0.reference.time) }.count
+        let wait = setup.lookAhead
+        let events = score.pairs.compactMap(\.prediction) + score.extras
+        let playback = Score(
+            reference: score.pairs.map(\.reference),
+            predicted: events.map { Hit($0.time + wait, $0.zone, 0) })
+        fields += [
+            noOnset, score.expected - score.matched - noOnset, score.matched - score.correctZone,
+            playback.correctZone, playback.matched,
+        ].map(String.init)
+    }
     print(fields.joined(separator: ","))
 }
 
@@ -150,7 +189,9 @@ private func blocks(_ score: Score, pipeline: Evaluation, start: Double, end: Do
 private func couchGuide(_ take: inout Replay, dev: [Hit], onsets: [Double], lag: Double) throws -> [Int] {
     let groups = Dictionary(grouping: dev, by: \.time)
     let setup = take.session.setup
-    guard setup.learnedSurfaces == 0, setup.lookAhead == 0 else { throw BenchError.invalid }
+    guard setup.learnedSurfaces == 0, setup.lookAhead == 0 || args.contains("--r9") else {
+        throw BenchError.invalid
+    }
     let camera = LiveAnalyzer(setup)
     var guides = setup.zones.map { _ in SurfaceGuide() }
     var frame = 0
@@ -164,11 +205,11 @@ private func couchGuide(_ take: inout Replay, dev: [Hit], onsets: [Double], lag:
         camera.collect(i)
         while frame < take.session.frameTimes.count {
             let arrived = take.session.frameTimes[frame] + lag
-            if arrived > t { break }
+            if arrived > t + setup.lookAhead { break }
             _ = camera.analyze(take.frame(frame), arrival: arrived)
             frame += 1
         }
-        guides[i].observe(time: t, signature: nil, vector: camera.example(at: t))
+        guides[i].observe(time: t, signature: nil, vector: camera.example(at: t + setup.lookAhead))
     }
     for i in guides.indices { guides[i].apply(to: &take.session.setup.zones[i]) }
     guard take.session.setup.learnedSurfaces == 0 else { throw BenchError.invalid }

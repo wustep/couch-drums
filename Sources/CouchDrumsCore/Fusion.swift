@@ -6,12 +6,16 @@ public struct Focus: Equatable {
     public let zones: [Int]
     /// A compact foreground contact is stronger than a conflicting timbre.
     let directContact: Bool
-    init(_ visual: [Int], directContact: Bool = false) {
+    /// Relative support for other guided locations, available to the
+    /// opt-in attack classifier on the control queue.
+    let evidence: [Int: Float]
+    init(_ visual: [Int], directContact: Bool = false, evidence: [Int: Float] = [:]) {
         zones = Array(visual.prefix(3))
         self.directContact = directContact
+        self.evidence = evidence
     }
     public func filter(_ include: (Int) -> Bool) -> Focus {
-        Focus(zones.filter(include), directContact: directContact)
+        Focus(zones.filter(include), directContact: directContact, evidence: evidence.filter { include($0.key) })
     }
 }
 

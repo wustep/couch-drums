@@ -16,10 +16,10 @@ struct Render {
             throw CocoaError(.fileReadCorruptFile)
         }
         let time = 971.0 / 60
-        for phone in [false, true] {
+        for (phone, starter) in [(false, false), (true, false), (false, true), (true, true)] {
             // Keep the lower-right caption outside the preview and convert the original
             // points to this exact crop. No edits to the pipeline or the saved template.
-            var setup = Setup.couch
+            var setup = starter ? Setup.starter : Setup.couch
             for i in setup.zones.indices {
                 setup.zones[i].points = setup.zones[i].points.map {
                     Point($0.x * 1534 / Double(frame.width), $0.y * 718 / Double(frame.height))
@@ -51,7 +51,7 @@ struct Render {
                 studio.acousticPeak = 0.047397542
             }
             for view
-                in (phone
+                in (starter ? ["starter"] : phone
                 ? ["live", "guide", "landscape", "settings", "connect", "paired"]
                 : ["live", "guide", "settings", "connect", "paired"])
             {
@@ -85,7 +85,7 @@ struct Render {
                 else { throw CocoaError(.fileWriteUnknown) }
                 let url = URL(
                     fileURLWithPath:
-                        "build/screenshots/r8-\(phone ? "ios" : "mac")-\(view).png")
+                        "build/screenshots/r9-\(phone ? "ios" : "mac")-\(view).png")
                 try png.write(to: url)
                 print(url.path)
             }

@@ -172,7 +172,7 @@ final class Studio: ObservableObject {
             try? JSONDecoder().decode([Setup].self, from: $0)
         }
         let valid = saved?.filter { (try? $0.validate()) != nil } ?? []
-        let setups = valid.isEmpty ? [Setup.couch, Setup.desk] : valid
+        let setups = valid.isEmpty ? [Setup.couch, Setup.starter, Setup.desk] : valid
         let preferred = UserDefaults.standard.string(forKey: "selectedSetup")
         let current = setups.first { $0.id.uuidString == preferred } ?? setups[0]
         library = setups

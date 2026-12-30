@@ -306,6 +306,7 @@ public final class MotionTracker {
     private var limbs = LimbTracker()
     private var sparse = SparseApproach()
     private var motionMap = SceneMotion()
+    private let sources: [LocalSource]
     public func visualExample(zone: Int) -> [Float]? {
         guard zones.indices.contains(zone) else { return nil }
         if model == .automatic { return motionMap.vector.isEmpty ? nil : motionMap.vector }
@@ -314,6 +315,7 @@ public final class MotionTracker {
     private var repetition = Repetition()
     public init(_ setup: Setup) {
         mixedTriggers = setup.trigger == .fused && setup.zones.contains(where: \.cameraOnly)
+        sources = LocalSource.learn(setup.zones)
         original = setup.zones
         zones = setup.zones
         tracks = Array(repeating: Track(), count: zones.count)
@@ -479,6 +481,7 @@ public final class MotionTracker {
             }
         }
         var directContact = false
+        var evidenceByZone: [Int: Float] = [:]
         if model == .automatic {
             motionMap.advance(frame, previous: prev, exposure: exposure)
             let approach = sparse.project(frame, resting: background, dt: dt, lag: horizon, zones: zones)
@@ -498,7 +501,9 @@ public final class MotionTracker {
                     || (repeated != nil && focus.first == repeated)
             } else if direct.count < 2 {
                 // A single-template match cannot disprove two distinct tips.
-                focus = motionMap.match(zones, fallback: focus)
+                let localized = motionMap.locate(zones, fallback: focus, sources: sources, lag: horizon)
+                focus = localized.zones
+                evidenceByZone = localized.evidence
             }
         }
         if [.round6, .forecast, .round5, .limbs, .guided].contains(model) {
@@ -521,7 +526,7 @@ public final class MotionTracker {
         let strikes = cameraStrikes(
             candidates, tips: tips, frame: frame, dt: dt,
             probabilities: model == .temporal ? confidence.map(\.strike) : [])
-        let scene = Focus(focus, directContact: directContact)
+        let scene = Focus(focus, directContact: directContact, evidence: evidenceByZone)
         return MotionResult(
             focus: focus, scene: scene, strikes: strikes, energy: energy,
             contact: focus.first.flatMap { tracks[$0].trajectory.predicted(after: lag) })

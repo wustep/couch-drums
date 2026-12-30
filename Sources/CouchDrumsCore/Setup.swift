@@ -191,6 +191,19 @@ public struct Setup: Identifiable, Codable, Equatable, Sendable {
                 pad(.crash2, 0.65, 0.21, 0.117, 0.12),
             ])
     }
+    /// Five separated areas for a single foot spot and four hand targets.
+    /// This is a separate editable setup. The nine-pad kit stays intact.
+    public static var starter: Setup {
+        Setup(
+            name: "Starter",
+            zones: [
+                pad(.rightKick, 0.303, 0.747, 0.17, 0.244),
+                pad(.hiHat, 0.313, 0.201, 0.095, 0.16),
+                pad(.rackTom, 0.442, 0.152, 0.104, 0.248),
+                pad(.snare, 0.432, 0.432, 0.124, 0.142),
+                pad(.floorTom, 0.606, 0.329, 0.21, 0.37),
+            ])
+    }
     public static var desk: Setup {
         Setup(
             name: "Tabletop",

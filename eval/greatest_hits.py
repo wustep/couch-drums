@@ -38,11 +38,12 @@ def fetch(start, count):
     return data
 
 
-def extract(entry, dest):
+def extract(entry, dest, *, cached=None):
     if dest.exists() and zlib.crc32(dest.read_bytes()) == entry.CRC:
         return
     print(dest, entry.header_offset, entry.compress_size, flush=True)
-    data = fetch(entry.header_offset, entry.compress_size + 256)
+    data = (cached.read_bytes() if cached is not None and cached.exists()
+            else fetch(entry.header_offset, entry.compress_size + 256))
     if not data.startswith(b'PK\x03\x04') or entry.compress_type != zipfile.ZIP_DEFLATED:
         raise ValueError("Unexpected archive member")
     n, m = struct.unpack_from("<HH", data, 26)

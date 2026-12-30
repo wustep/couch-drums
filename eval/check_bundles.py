@@ -24,7 +24,7 @@ def check():
     print("SceneMotion.swift SHA-256", hashlib.sha256((core/"SceneMotion.swift").read_bytes()).hexdigest())
     # Symbols prove inclusion only. SceneTests and TrackingTests exercise the
     # default selection and live/replay agreement separately.
-    symbols = [b"SceneMotion", b"SurfaceGuide", b"LiveAnalyzer", b"CouchDrums.UDP.v2"]
+    symbols = [b"ImpactLocator", b"SceneMotion", b"SurfaceGuide", b"LiveAnalyzer", b"CouchDrums.UDP.v2"]
     for exe in (mac/"Contents/MacOS/CouchDrums", phone/"CouchDrumsIOS", runner):
         archs = output("lipo", "-archs", exe).split()
         if "arm64" not in archs:

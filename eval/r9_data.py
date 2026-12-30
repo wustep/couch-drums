@@ -51,7 +51,7 @@ def download(stage):
             for suffix in suffixes:
                 name = stem + suffix
                 path = ROOT/name
-                extract(index.getinfo("vis-data/" + name), path)
+                extract(index.getinfo("vis-data/" + name), path, cached=BUILD/"sealed-ranges"/(name+".range"))
                 result.append(f"{sha256(path.read_bytes()).hexdigest()}  {path}\n")
             return result
 

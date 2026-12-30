@@ -132,7 +132,8 @@ struct SettingsSheet: View {
                 }.disabled(copyName.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             Menu("New from template") {
-                Button("Couch") { studio.choose(.couch) }
+                Button("Starter · 5 zones") { studio.choose(.starter) }
+                Button("Couch · 9 zones") { studio.choose(.couch) }
                 Button("Tabletop") { studio.choose(.desk) }
             }
         }
@@ -227,7 +228,7 @@ struct Welcome: View {
             )
             step(
                 "skew", "Line up the zones",
-                "Tap Zones and drag each outline or its corners. Choose a kit and try a few taps.")
+                "Choose Starter for five zones or Couch for nine. Tap Zones and drag the outlines to fit.")
             step(
                 "hand.tap", "Learn each zone",
                 "Follow the clap and speaker checks, then tap each highlighted zone six times. Use Learn zones again if the camera moves."
