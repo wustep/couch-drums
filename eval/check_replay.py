@@ -1,7 +1,8 @@
-"""Compare a new Release evaluator to saved per-take R13 scores without overwriting them."""
+"""Compare Release replays to frozen per-take scores without overwriting the baselines."""
 import argparse
 from pathlib import Path
 
+import holdout
 from r13_summary import DATA, tables
 from round13 import PARTS, build, read, run, validate_inputs, write
 
@@ -30,14 +31,20 @@ def compare(reference, current):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True, help="Local run name, e.g. r14")
-    parser.add_argument("--parts", nargs="+", choices=PARTS, default=PARTS)
+    parser.add_argument("--parts", nargs="+", choices=(*PARTS, "holdout"), default=PARTS)
     parser.add_argument("--modes", nargs="+", choices=("default", "ensemble"), default=("default", "ensemble"))
     parser.add_argument("--baseline", type=Path, default=DATA/"scores.csv")
+    parser.add_argument("--holdout-baseline", type=Path, default=holdout.LEDGER)
     parser.add_argument("--skip-build", action="store_true")
     args = parser.parse_args()
     if not args.tag.isalnum() or len(set(args.modes)) != len(args.modes):
         parser.error("Use one alphanumeric run tag and distinct modes")
-    validate_inputs(args.parts)
+    parts = [part for part in args.parts if part != "holdout"]
+    if len(args.parts) != len(set(args.parts)):
+        parser.error("Use each dataset once")
+    if "holdout" in args.parts:
+        holdout.check_input(holdout.FOLDER, holdout.FROZEN)
+    validate_inputs(parts)
     if not args.skip_build:
         build("default")
     out = Path("build")/args.tag/"replay"
@@ -46,15 +53,23 @@ if __name__ == "__main__":
     # Each replay already fans out by recording and each decoder can itself
     # use multiple threads. Do not multiply that concurrency by the mode count.
     for name, mode in modes.items():
-        run(name, args.parts, out=out, mode=mode)
-    rows = tables(modes, args.parts, out)
+        run(name, parts, out=out, mode=mode)
+    rows = tables(modes, parts, out)
     for row in rows:
         row["version"] = modes[row["version"]]
-    write(out/"scores.csv", rows)
-    baseline = [r for r in read(args.baseline) if r["version"] in args.modes and r["dataset"] in args.parts]
+    baseline = []
+    if parts:
+        write(out/"scores.csv", rows)
+        baseline.extend(r for r in read(args.baseline) if r["version"] in args.modes and r["dataset"] in parts)
+    if "holdout" in args.parts:
+        rapid = holdout.collect(args.modes)
+        # This dataset has its own schema. Preserve the original fingerprints.
+        write(out/"holdout.csv", rapid)
+        rows.extend(rapid)
+        baseline.extend(r for r in read(args.holdout_baseline) if r["version"] in args.modes)
     changed = compare(baseline, rows)
     for condition, fields in changed.items():
         print(condition, ", ".join(fields))
-    print(f"{len(rows)-len(changed)}/{len(rows)} conditions identical to {args.baseline}")
+    print(f"{len(rows)-len(changed)}/{len(rows)} conditions identical to the selected baselines")
     if changed:
         raise SystemExit(1)

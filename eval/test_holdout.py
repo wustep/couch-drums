@@ -26,6 +26,14 @@ class HoldoutTests(unittest.TestCase):
             self.assertEqual(set(row), set(self.rows[0]) | {"trace_sha256"})
             self.assertRegex(row["trace_sha256"], "^[0-9a-f]{64}$")
 
+    def test_new_replay_leaves_historical_ledger_untouched(self):
+        self.assertNotEqual(holdout.OUTPUT.resolve(), holdout.LEDGER.resolve())
+        with (patch.object(holdout, "collect", return_value=self.rows) as collect,
+              patch.object(holdout, "write") as write, patch("builtins.print")):
+            holdout.run()
+            collect.assert_called_once_with(VERSIONS)
+            write.assert_called_once_with(holdout.OUTPUT, self.rows)
+
     def test_reject_partial_or_duplicate_conditions(self):
         holdout.audit(self.rows)
         with self.assertRaisesRegex(ValueError, "Duplicate"):

@@ -13,6 +13,7 @@ SCENE = "pen-patterns"
 FOLDER = PRIVATE / "holdout" / SCENE
 FROZEN = "e575503238fa09be9810fa2c1dbba3185d2cb83664d611f6cbfbf268fef799a7"
 LEDGER = Path("eval/r20/holdout.csv")
+OUTPUT = Path("build/holdout/scores.csv")
 
 
 def check_input(folder, digest):
@@ -81,15 +82,21 @@ def audit(rows):
         raise ValueError("Missing or unexpected holdout conditions")
 
 
-def run():
+def collect(versions):
     rows = []
     check_input(FOLDER, FROZEN)
-    for version in VERSIONS:
+    for version in versions:
         rows.extend(replay(FOLDER, version))
         check_input(FOLDER, FROZEN)
+    return rows
+
+
+def run():
+    rows = collect(VERSIONS)
     audit(rows)
-    LEDGER.parent.mkdir(exist_ok=True)
-    write(LEDGER, rows)
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    write(OUTPUT, rows)
+    print(OUTPUT)
 
 
 if __name__ == "__main__":

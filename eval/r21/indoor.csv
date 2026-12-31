@@ -1,0 +1,16 @@
+split,scene,targets,emitted,hit,other,scrape,bounce,unknown,fast_hit,fast_other,fast_scrape,fast_bounce,fast_unknown
+all,room01,20,31,20,0,10,0,1,0,0,0,0,1
+all,room02,11,16,11,0,5,0,0,0,0,0,0,0
+all,room05,6,12,5,3,2,1,1,0,0,0,1,0
+all,room06,11,17,11,0,6,0,0,0,0,0,0,0
+all,room11,16,18,16,0,2,0,0,0,0,0,0,0
+all,room13,6,13,6,0,3,0,4,0,0,0,0,4
+all,room14,7,32,7,0,18,1,6,1,0,2,1,4
+all,room15,4,4,4,0,0,0,0,0,0,0,0,0
+all,room16,9,11,7,0,3,1,0,0,0,0,1,0
+confirm,tray,25,36,25,2,9,0,0,0,0,0,0,0
+confirm,posters,27,36,24,6,3,0,3,0,0,0,0,3
+confirm,chair,38,66,38,0,12,0,16,1,0,5,0,13
+confirm,folding,26,27,26,0,0,0,1,0,0,0,0,1
+confirm,alcove,19,24,17,0,7,0,0,0,0,0,0,0
+confirm,fabric,17,22,17,0,3,0,2,0,0,0,0,2

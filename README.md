@@ -11,6 +11,8 @@ Play a couch, desk, stack of books or floor with sticks, hands or feet. The Mac 
 
 **[Round 13 results](eval/ROUND-13.md) · release blocked.** At 50 ms of camera delay, guided vision got 137 of 210 notes right on the edited couch clip, up from 87 in R11. On four new private tabletop excerpts it got just 61 of 160 at native timing. The opt-in Ensemble tracker can recover quieter chords at the cost of stray notes. [Test in your own room](#check-accuracy-and-record-a-playtest) with a six-tap guide. R11 guides still work.
 
+[Round 21 · soft hits and scrapes](eval/ROUND-21.md) adds 29 recording checks and compares three onset changes on the rapid two-hand excerpt. All three stayed out of the app. The broader tests exposed extra scratches and wrong-side hits.
+
 ## Build and launch
 
 Use Apple Silicon, Xcode 27.2 with its macOS and iOS 27.2 SDKs, and Swift 6.4.2. The app deployment targets are macOS 26 and iOS 26. SwiftPM resolves the local package without downloading dependencies. Run commands from the repository root.
