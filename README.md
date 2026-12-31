@@ -2,15 +2,12 @@
 
 Play a couch, desk, stack of books or floor with sticks, hands or feet. The Mac and iPhone apps share a Swift package, a native audio engine, a polygon editor and the same setup files. Tap the illustrated pads to try the kits without enabling the camera.
 
-**[Round 19 · check a pair](eval/ROUND-19.md)** shows which pads get confused. Go live with the mic, select two zones under **Settings → Practice**, and alternate taps for eight prompts. Open **Details** to relearn a single pad and try the same check again.
+### Try it
 
-**[Round 17 · record pads as MIDI](eval/ROUND-17.md)** saves your playing as a drum track for a DAW. Choose **Record MIDI** on the pad screen. No camera, microphone or virtual MIDI connection is needed.
-
-**[Round 16 · Felt kit](eval/ROUND-16.md)** adds damped drums and short cymbals for a softer attack. Choose **Felt** in the sound switcher to give it a try.
-
-**[Round 15 · beat guide](eval/ROUND-15.md)** shows when strikes land against the metronome. Set a pace with **Settings → Practice → Tap tempo**. For a visual pulse, turn the click volume all the way down.
-
-**[Round 14 · expressive pads](eval/ROUND-14.md)** adds multi-finger input, position-sensitive pad velocity and Mac keyboard accents. Use the velocity menu beside the hit history to try Height or Center.
+- **[Loop one bar](eval/ROUND-20.md)** on the pad screen. Your first hit starts the four beats. Play along when the bar repeats.
+- **[Check a pair](eval/ROUND-19.md)** under **Settings → Practice** to see which pads get confused. Relearn one pad and repeat the same check.
+- **[Record MIDI](eval/ROUND-17.md)** saves your playing for a DAW without camera, microphone or virtual MIDI access.
+- Try the softer **[Felt kit](eval/ROUND-16.md)** and **[position-sensitive pads](eval/ROUND-14.md)**. The **[beat guide](eval/ROUND-15.md)** shows when strikes land against the metronome.
 
 **[Round 13 results](eval/ROUND-13.md) · release blocked.** At 50 ms of camera delay, guided vision got 137 of 210 notes right on the edited couch clip, up from 87 in R11. On four new private tabletop excerpts it got just 61 of 160 at native timing. The opt-in Ensemble tracker can recover quieter chords at the cost of stray notes. [Test in your own room](#check-accuracy-and-record-a-playtest) with a six-tap guide. R11 guides still work.
 
@@ -74,6 +71,7 @@ The pad view, editor, JSON and mixer work independently of camera permission. Us
 ## Play and calibrate
 
 - Tap the illustrated pads or use **Q W E**, **A S D** and **Z X C** for the first three rows on Mac. Space toggles live play. The illuminated rim marks the latest pad. The history strip shows the latest velocity and recent hits.
+- Set a tempo in **Settings → Practice**, then tap **Loop** (the repeat arrows on small screens). The first pad or key starts one bar. The 16 lights show progress over four beats. Play freely on top when the bar repeats. The metronome can switch on and off without moving beat one. **Clear loop** stops the repeats and discards the bar. Loops stay in memory and use the first 128 pad strikes. MIDI recording is separate.
 - Choose **Record MIDI**, play the pads or keyboard, then choose **Finish MIDI**. The file starts at the first strike and keeps the timing and velocity of each hit. Set the tempo in **Settings → Practice** before starting. The metronome can be on or off. On Mac use **Show in Finder** for the file in **Documents → Couch Drums**. On iPhone use the share button or look in **Files → On My iPhone → Couch Drums**. Live **Record** still saves the guided camera and microphone playtest.
 - Choose **Fixed**, **Height** or **Center** beside the pad history or under **Settings → Playing → Pad velocity**. Fixed sends 100. Height gets louder toward the top. Center gets softer toward the rim. On iPhone a new finger can strike a pad while another is still touching it. On Mac, hold **Option** with a pad key for a soft hit or **Shift** for an accent. VoiceOver offers both actions on each pad. The setting stays on this device and leaves live strike calibration alone.
 - Choose **Couch** (nine zones), **Starter** (five) or **Tabletop** at top left. For a saved library, find Starter under **Setups → New from template**. Starter groups both foot positions into one sound. It scored lower on the existing couch performance. Set the camera on a steady surface with the strike areas in view. Choose **Go live**. On Mac, Automatic tries Continuity Camera first. The settings panel also lists individual cameras.

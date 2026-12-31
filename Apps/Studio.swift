@@ -156,6 +156,9 @@ final class Studio: ObservableObject {
     @Published var pairingCode = ""
     @Published var midiOn = false
     @Published var padStatus = PadTake.Status.idle
+    @Published var padLoop = PadLoopState.idle
+    var looping: Bool { padLoop != .idle }
+    var loopProgress: Double { preview ? 0.58 : audio.loopProgress }
     private var padTake = PadTake()
     private let padDirectory: URL
     @Published var availableDevices: [AVCaptureDevice] = []
@@ -231,8 +234,8 @@ final class Studio: ObservableObject {
     var busy: Bool { checking || guiding || isCalibrating || testingEcho || testingLatency }
     var recordingPads: Bool { padStatus.isRecording }
     var padsOnly: Bool { !live && !editing && !sensor }
-    var lockMix: Bool { busy || recordingPads }
-    var lockSettings: Bool { guiding || checking || recordingPads }
+    var lockMix: Bool { busy || recordingPads || looping }
+    var lockSettings: Bool { guiding || checking || recordingPads || looping }
     var canRecord: Bool { live && videoReady && (audio.hasInput || preview) && !busy && !sensor && !editing }
     var roundTrip: RoundTrip? {
         RoundTrip(input: sessionInput, output: sessionOutput, scheduling: latency)
@@ -440,7 +443,7 @@ final class Studio: ObservableObject {
         } catch { message = error.localizedDescription }
     }
     func togglePadRecording() {
-        guard padsOnly, !busy, panel == nil else { return }
+        guard padsOnly, !busy, !looping, panel == nil else { return }
         switch padStatus {
         case .recording, .retry:
             finishPads()
@@ -449,6 +452,28 @@ final class Studio: ObservableObject {
             padTake.begin(bpm: preferences.bpm)
             padStatus = padTake.status
         }
+    }
+    func toggleLoop() {
+        guard padsOnly, !busy, !recordingPads, panel == nil else { return }
+        if looping {
+            guard audio.clearLoop() else {
+                message = "The audio queue is full. Try clearing the loop again."
+                return
+            }
+            padLoop = .idle
+            return
+        }
+        if case .retry = padStatus { return }
+        do {
+            if !preview && !audio.running { try beginAudio(input: false) }
+            guard audio.armLoop(bpm: preferences.bpm) else {
+                message = "Couldn’t start a loop. Check the audio output and try again."
+                return
+            }
+            dismissResult()
+            beatGuide = BeatGuide()
+            padLoop = .armed
+        } catch { message = error.localizedDescription }
     }
     private func finishPads() {
         defer { padStatus = padTake.status }
@@ -473,7 +498,7 @@ final class Studio: ObservableObject {
         }
     }
     func toggleLive() {
-        guard !recordingPads else { return }
+        guard !recordingPads, !looping else { return }
         if live {
             stopLive()
             return
@@ -536,6 +561,7 @@ final class Studio: ObservableObject {
     }
     func stopLive() {
         if recordingPads { finishPads() }
+        padLoop = .idle
         afterLearning = nil
         epoch = UUID()
         watchdog.stop()
@@ -638,6 +664,10 @@ final class Studio: ObservableObject {
         }
     }
     private func poll() {
+        if looping {
+            let snapshot = audio.padLoop
+            if snapshot != .idle && snapshot != padLoop { padLoop = snapshot }
+        }
         if recordingPads && padTake.atLimit(time: hostTime()) { finishPads() }
         if live && watchdog.stalled(at: hostTime()) {
             interrupt("No camera frames arrived. Check your camera, then tap Go live.")
@@ -697,6 +727,9 @@ final class Studio: ObservableObject {
                 zone: zone.id, name: zone.name, velocity: event.velocity,
                 time: hostTime(), instrument: setup.sound.mix(for: zone).instrument)
             history = Array((history + [flash]).suffix(32))
+            // Repeats light the pads. Only the player's own strokes are
+            // eligible for timing feedback, MIDI output and capture.
+            if event.looped { continue }
             if showingBeatGuide, panel == nil, let origin = audio.beatOrigin(bpm: preferences.bpm) {
                 beatGuide.observe(time: event.input, origin: origin, bpm: preferences.bpm, grid: preferences.beatGrid)
             }
@@ -1097,7 +1130,7 @@ final class Studio: ObservableObject {
         } catch { endFailedRecording(error) }
     }
     func pair() {
-        guard !recordingPads else { return }
+        guard !recordingPads, !looping else { return }
         if sensor {
             network.stop()
             sensor = false

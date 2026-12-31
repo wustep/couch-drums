@@ -151,6 +151,8 @@ struct Console: View {
     @ViewBuilder private func footer(narrow: Bool) -> some View {
         if studio.editing {
             editBar
+        } else if studio.looping {
+            PadLoopStrip(studio: studio, compact: compact)
         } else if studio.padsOnly && studio.padStatus != .idle {
             midiRecording(narrow: narrow)
         } else if let i = studio.learningZone ?? studio.reviewZone {
@@ -307,7 +309,9 @@ struct Console: View {
                 }
                 if studio.editing || studio.isCalibrating || studio.tutorial != nil || studio.guiding
                     || studio.checking || studio.checkResult != nil || studio.savedLabels != nil
-                    || (studio.padsOnly && studio.padStatus != .idle) { footer(narrow: true) }
+                    || (studio.padsOnly && (studio.padStatus != .idle || studio.looping || studio.showingBeatGuide)) {
+                    footer(narrow: true)
+                }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             VStack(spacing: 9) {
                 HStack(spacing: 6) {
@@ -587,16 +591,17 @@ struct Console: View {
     }
 
     private func performanceMeter(narrow: Bool) -> some View {
-        HStack(spacing: compact ? 11 : 16) {
+        HStack(spacing: narrow ? 6 : compact ? 10 : 16) {
             if let hit = studio.history.last {
                 HStack(spacing: 8) {
                     Circle().fill(hit.instrument.tint).frame(width: 7, height: 7)
-                    Text(hit.name).font(.system(size: compact ? 13 : 14, weight: .semibold)).lineLimit(1)
+                    Text(hit.name).font(.system(size: compact ? 13 : 14, weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.8)
                     Text("\(hit.velocity)").font(
                         .system(size: compact ? 14 : 16, weight: .bold, design: .rounded)
                     )
-                    .monospacedDigit().foregroundStyle(hit.instrument.tint)
-                }.accessibilityElement(children: .ignore).accessibilityLabel(
+                    .monospacedDigit().foregroundStyle(hit.instrument.tint).fixedSize()
+                }.layoutPriority(1).accessibilityElement(children: .ignore).accessibilityLabel(
                     "\(hit.name), velocity \(hit.velocity)")
             } else {
                 Label(
@@ -621,9 +626,12 @@ struct Console: View {
                         Path(roundedRect: bar, cornerRadius: min(3, width / 2)),
                         with: .color(color.opacity(0.58 + Double(i) * 0.42 / Double(count))))
                 }
-            }.frame(minWidth: 40, idealWidth: 120, maxWidth: .infinity).frame(height: 30).accessibilityHidden(
+            }.frame(minWidth: narrow ? 12 : 28, idealWidth: 120, maxWidth: .infinity).frame(height: 30).accessibilityHidden(
                 true)
             if !video && !studio.live {
+                if studio.padsOnly && studio.padStatus == .idle && !studio.looping {
+                    LoopButton(studio: studio, narrow: narrow)
+                }
                 if !studio.recordingPads { DynamicsMenu(studio: studio, narrow: narrow) }
             } else if let timing = studio.roundTrip {
                 Button {
@@ -694,7 +702,7 @@ struct Console: View {
             .background(Color.ember.gradient, in: Capsule()).overlay(
                 Capsule().strokeBorder(.white.opacity(0.14)))
         }.buttonStyle(PressStyle()).keyboardShortcut(.space, modifiers: []).accessibilityLabel(name)
-            .disabled(studio.recordingPads)
+            .disabled(studio.recordingPads || studio.looping)
     }
     @ViewBuilder private func transportActions(wide: Bool) -> some View {
         transportButton("\(studio.preferences.bpm) BPM", "metronome", studio.metronome) {
@@ -720,7 +728,7 @@ struct Console: View {
                 active ? "stop.circle.fill" : "record.circle", active, showText: true
             ) {
                 studio.togglePadRecording()
-            }.disabled(studio.busy).accessibilityHint(hint)
+            }.disabled(studio.busy || studio.looping).accessibilityHint(hint)
         } else {
             transportButton("Re-anchor", "scope", false) { studio.reanchor() }.disabled(
                 !studio.videoReady || studio.busy)

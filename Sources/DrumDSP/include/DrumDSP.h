@@ -37,6 +37,7 @@ typedef struct {
     float peak;
     bool mic;
     double inputBlock, accepted, scheduled;
+    bool looped;
 } CDEvent;
 typedef struct { double time; int count; float samples[256], speaker[256], slope[256]; } CDAudio;
 void cd_approach(CDKit *s, double arrival);
@@ -47,6 +48,12 @@ bool cd_scene(CDKit *s, CDChord chord);
 bool cd_focus(CDKit *s, CDRoute primary, CDRoute secondary);
 bool cd_play(CDKit *s, CDRoute route, int velocity, double time);
 bool cd_poll(CDKit *s, CDEvent *event);
+// One bar of manual pad commands. Arm and clear are ordered with strikes.
+enum { CDLoopIdle, CDLoopArmed, CDLoopRecording, CDLoopPlaying };
+typedef struct { int phase, count; bool full; double progress; } CDLoopStatus;
+bool cd_armLoop(CDKit *s, int bpm);
+bool cd_clearLoop(CDKit *s);
+CDLoopStatus cd_loopStatus(const CDKit *s);
 // Opt-in, live-only early mic window. Captured after native onset/bleed gating.
 typedef struct { double time, block; float peak, monitorBound; int count; unsigned generation; float pcm[960]; } CDImpact;
 unsigned cd_surfaceMode(CDKit *s, bool enabled);

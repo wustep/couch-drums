@@ -41,7 +41,14 @@ public struct Played {
     public let inputBlock, accepted, scheduled: Double
     public let mic: Bool
     public let peak: Float
+    public internal(set) var looped = false
     public var latency: Double { output - input }
+}
+
+public enum PadLoopState: Equatable, Sendable {
+    case idle, armed
+    case recording(Int, full: Bool)
+    case playing(Int, full: Bool)
 }
 
 public enum AudioFailure: LocalizedError {
@@ -299,6 +306,21 @@ public final class DrumAudio {
         cd_countIn(dsp, Int32(max(0, min(beats, 16))), continuous)
     }
     public var beatsRemaining: Int { Int(cd_remaining(dsp)) }
+    public func armLoop(bpm: Int) -> Bool {
+        guard !hasInput, (30...300).contains(bpm) else { return false }
+        return cd_armLoop(dsp, Int32(bpm))
+    }
+    public func clearLoop() -> Bool { cd_clearLoop(dsp) }
+    public var loopProgress: Double { cd_loopStatus(dsp).progress }
+    public var padLoop: PadLoopState {
+        let info = cd_loopStatus(dsp)
+        switch Int(info.phase) {
+        case CDLoopArmed: return .armed
+        case CDLoopRecording: return .recording(Int(info.count), full: info.full)
+        case CDLoopPlaying: return .playing(Int(info.count), full: info.full)
+        default: return .idle
+        }
+    }
     /// Host seconds of beat one in the current bar, even when the click is silent.
     /// Tempo changes rebase the origin to preserve the rendered beat phase.
     public func beatOrigin(bpm: Int) -> Double? {
@@ -392,7 +414,7 @@ public final class DrumAudio {
         return Played(
             zone: Int(e.zone), velocity: Int(e.velocity), input: e.time, output: e.output,
             inputBlock: e.inputBlock, accepted: e.accepted, scheduled: e.scheduled, mic: e.mic,
-            peak: e.peak)
+            peak: e.peak, looped: e.looped)
     }
     private var surfaceGeneration: UInt32 = 0
     private var pendingSurfaces = [CDImpact]()

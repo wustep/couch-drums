@@ -59,7 +59,25 @@ struct Render {
         print("Pair controller · availability, first cue and return after relearning verified")
     }
 
+    @MainActor static func verifyLoopControls() {
+        let studio = Studio(previewSetup: .couch)
+        studio.toggleLoop()
+        precondition(studio.padLoop == .armed && !studio.busy && studio.lockMix && studio.lockSettings)
+        studio.togglePadRecording()
+        studio.select(0)
+        precondition(!studio.recordingPads && studio.panel == nil && !studio.metronome)
+        studio.tap(0)
+        studio.toggleLoop()
+        precondition(!studio.looping && !studio.lockMix)
+        studio.togglePadRecording()
+        studio.toggleLoop()
+        precondition(studio.recordingPads && !studio.looping)
+        studio.togglePadRecording()
+        print("Pad loop · arming, control locks and clearing verified")
+    }
+
     @MainActor static func main() throws {
+        verifyLoopControls()
         try verifyPadTake()
         try verifyPairCheck()
         let labels = URL(fileURLWithPath: "eval/labels/couch-drums-labels.json")
@@ -107,8 +125,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "pair-review", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "pair-review", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "felt", "center", "beats", "midi", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "pair-review", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "pair-review", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
             {
                 studio.learningZone = view == "guide" ? setup.zones.firstIndex { $0.id == "snare" } : nil
                 studio.guideTaps = view == "guide" ? 3 : 0
@@ -152,10 +170,13 @@ struct Render {
                     studio.pairingCode = phone ? "" : "0123456789ABCDEF0123456789ABCDEF"
                     studio.linkStatus = view == "paired" ? "Paired" : "Waiting for iPhone"
                 }
+                let loop = view.hasSuffix("loop")
+                studio.padLoop = view == "small-loop" ? .recording(7, full: false)
+                    : loop ? .playing(12, full: false) : .idle
                 let midi = view.hasSuffix("midi")
                 studio.padStatus = view == "saved-midi" ? .saved(36, URL(fileURLWithPath: "/preview.mid"))
                     : midi ? .recording(36) : .idle
-                let beats = ["beats", "wide-beats", "small-beats", "small-midi", "wide-midi"].contains(view)
+                let beats = ["beats", "wide-beats", "small-beats", "small-midi", "wide-midi", "small-loop", "wide-loop"].contains(view)
                 studio.metronome = beats
                 studio.preferences.beatGrid = beats ? .eighth : .quarter
                 if beats {
@@ -165,12 +186,12 @@ struct Render {
                         studio.beatGuide.observe(time: t, origin: 0, bpm: studio.preferences.bpm, grid: .eighth)
                     }
                 }
-                let manual = midi || beats || ["pads", "felt", "center", "wide-pads"].contains(view)
+                let manual = loop || midi || beats || ["pads", "felt", "center", "wide-pads"].contains(view)
                 studio.setup.activeSound = view == "felt" ? (studio.setup.sounds.firstIndex { $0.kit == .felt } ?? 0) : 0
                 studio.videoReady = !manual
                 studio.live = !manual
                 studio.preferences.padResponse = !manual ? .fixed : view == "center" ? .center : .height
-                let wide = ["landscape", "wide-pads", "wide-beats", "wide-midi"].contains(view)
+                let wide = ["landscape", "wide-pads", "wide-beats", "wide-midi", "wide-loop"].contains(view)
                 let canvas = Group {
                     if view == "pair-review", let report = studio.checkReview {
                         CheckResults(studio: studio, report: report, compact: phone)
