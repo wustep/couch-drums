@@ -12,7 +12,7 @@ struct PadBank: View {
         GeometryReader { proxy in
             let gap: CGFloat = proxy.size.width > 600 ? 12 : 8
             let rows = max(1, min(3, (layout.count + 2) / 3))
-            let minimum: CGFloat = mini ? 46 : 96
+            let minimum: CGFloat = mini ? 46 : compact && layout.count <= 9 ? 60 : 96
             let height = max(minimum, (proxy.size.height - gap * CGFloat(rows - 1)) / CGFloat(rows))
             if layout.count <= 9 && proxy.size.height >= CGFloat(rows) * minimum + CGFloat(rows - 1) * gap {
                 grid(gap: gap, height: height)
@@ -102,7 +102,7 @@ private struct Pad: View {
                         .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 6)
                         .padding(.bottom, proxy.size.height > 66 ? (big ? 13 : 10) : (proxy.size.height - 15) / 2)
                 }
-                if dynamics != .fixed && proxy.size.height >= 82 {
+                if dynamics != .fixed && proxy.size.height >= (proxy.size.width < 160 ? 120 : 82) {
                     let narrow = proxy.size.width < 160
                     DynamicsMark(response: dynamics, tint: ink, level: latest || lit ? last?.velocity : nil)
                         .frame(width: 15, height: narrow ? 21 : 32)

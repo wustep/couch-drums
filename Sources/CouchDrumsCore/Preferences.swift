@@ -10,6 +10,16 @@ public struct StudioPreferences: Codable, Equatable, Sendable {
     public var clickVolume: Float = 0.35
     public var countIn = false
     private var padDynamics: PadDynamics?
+    private var timingGrid: BeatGrid?
+    private var hideTiming: Bool?
+    public var beatGrid: BeatGrid {
+        get { timingGrid ?? .quarter }
+        set { timingGrid = newValue == .quarter ? nil : newValue }
+    }
+    public var showBeatGuide: Bool {
+        get { hideTiming != true }
+        set { hideTiming = newValue ? nil : true }
+    }
     public var padResponse: PadDynamics {
         get { padDynamics ?? .fixed }
         set { padDynamics = newValue == .fixed ? nil : newValue }

@@ -52,8 +52,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "center", "wide-pads", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "center", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "center", "wide-pads", "beats", "wide-beats", "small-beats", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "center", "beats", "settings", "connect", "paired"])
             {
                 studio.learningZone = view == "guide" ? setup.zones.firstIndex { $0.id == "snare" } : nil
                 studio.guideTaps = view == "guide" ? 3 : 0
@@ -86,11 +86,21 @@ struct Render {
                     studio.pairingCode = phone ? "" : "0123456789ABCDEF0123456789ABCDEF"
                     studio.linkStatus = view == "paired" ? "Paired" : "Waiting for iPhone"
                 }
-                let manual = ["pads", "center", "wide-pads"].contains(view)
+                let beats = ["beats", "wide-beats", "small-beats"].contains(view)
+                studio.metronome = beats
+                studio.preferences.beatGrid = beats ? .eighth : .quarter
+                if beats {
+                    studio.beatGuide = BeatGuide()
+                    for (i, drift) in [-0.04, 0.024, 0.011, -0.024, 0.032, 0.06, -0.012, -0.018].enumerated() {
+                        let t = Double(i + 1) * 30 / Double(studio.preferences.bpm) + drift
+                        studio.beatGuide.observe(time: t, origin: 0, bpm: studio.preferences.bpm, grid: .eighth)
+                    }
+                }
+                let manual = beats || ["pads", "center", "wide-pads"].contains(view)
                 studio.videoReady = !manual
                 studio.live = !manual
                 studio.preferences.padResponse = !manual ? .fixed : view == "center" ? .center : .height
-                let wide = view == "landscape" || view == "wide-pads"
+                let wide = ["landscape", "wide-pads", "wide-beats"].contains(view)
                 let canvas = Group {
                     if settings {
                         StudioSettings(studio: studio, compact: phone, initialPage: page)
@@ -99,8 +109,8 @@ struct Render {
                     }
                 }
                 .frame(
-                    width: wide ? 844 : phone ? 393 : settings ? 770 : 1120,
-                    height: wide ? 390 : phone ? 789 : settings ? 708 : 790
+                    width: view == "small-beats" ? 320 : wide ? 844 : phone ? 393 : settings ? 770 : 1120,
+                    height: view == "small-beats" ? 550 : wide ? 390 : phone ? 789 : settings ? 708 : 790
                 )
                 .background(Color.console).environment(\.colorScheme, .dark).tint(.ember)
                 let renderer = ImageRenderer(content: canvas)

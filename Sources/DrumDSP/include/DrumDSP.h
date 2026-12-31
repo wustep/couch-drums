@@ -55,6 +55,8 @@ const float *cd_slope(const CDAudio *audio);
 void cd_controls(CDKit *s, float master, double refractory, int bpm, float clickVolume);
 void cd_countIn(CDKit *s, int beats, bool continuous);
 int cd_remaining(CDKit *s);
+// Output host seconds of beat one at this tempo, or NaN until rendered.
+double cd_beatOrigin(CDKit *s, int bpm);
 void cd_mute(CDKit *s, bool mute);
 void cd_probe(CDKit *s, bool trigger);
 double cd_echo(CDKit *s);

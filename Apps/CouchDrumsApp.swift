@@ -71,7 +71,7 @@ struct Console: View {
             if compact && geometry.size.width > geometry.size.height {
                 landscape(width: geometry.size.width)
             } else {
-                vertical
+                vertical(width: geometry.size.width)
             }
         }
         .background(Color.console.ignoresSafeArea())
@@ -104,12 +104,13 @@ struct Console: View {
         }
     }
     private var video: Bool { (studio.live && studio.videoReady) || studio.editing }
-    private var vertical: some View {
-        VStack(spacing: compact ? 9 : 16) {
+    private func vertical(width: CGFloat) -> some View {
+        let small = compact && width < 360
+        return VStack(spacing: compact ? 9 : 16) {
             header
             if compact {
                 HStack(spacing: 10) {
-                    setupButton.frame(maxWidth: 94)
+                    setupButton(hideIcon: small).frame(maxWidth: small ? 78 : 94)
                     sounds.disabled(studio.guiding || studio.checking)
                 }
             }
@@ -134,13 +135,16 @@ struct Console: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(reduce ? nil : .easeOut(duration: 0.14), value: studio.videoReady)
-            footer
-            transport
+            if studio.showingBeatGuide {
+                BeatStrip(studio: studio, compact: compact)
+            }
+            footer(narrow: small)
+            transport(condensed: small)
         }
-        .padding(.horizontal, compact ? 14 : 24)
+        .padding(.horizontal, small ? 10 : compact ? 14 : 24)
         .padding(.vertical, compact ? 8 : 19)
     }
-    @ViewBuilder private var footer: some View {
+    @ViewBuilder private func footer(narrow: Bool) -> some View {
         if studio.editing {
             editBar
         } else if let i = studio.learningZone ?? studio.reviewZone {
@@ -152,7 +156,7 @@ struct Console: View {
         } else if let step = studio.tutorial, studio.canRecord {
             coach(step)
         } else {
-            meter
+            performanceMeter(narrow: narrow)
         }
     }
     private var dismiss: some View {
@@ -241,11 +245,11 @@ struct Console: View {
                     prompt
                 }
                 if studio.editing || studio.isCalibrating || studio.tutorial != nil || studio.guiding
-                    || studio.checking || studio.checkResult != nil || studio.savedLabels != nil { footer }
+                    || studio.checking || studio.checkResult != nil || studio.savedLabels != nil { footer(narrow: true) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             VStack(spacing: 9) {
                 HStack(spacing: 6) {
-                    setupButton
+                    setupButton()
                     Spacer(minLength: 0)
                     Button {
                         studio.panel = .sound
@@ -266,7 +270,11 @@ struct Console: View {
                     Label(studio.linkStatus, systemImage: "iphone.radiowaves.left.and.right").font(.caption)
                         .foregroundStyle(.mint)
                 }
-                performanceMeter(narrow: true)
+                if studio.showingBeatGuide {
+                    BeatStrip(studio: studio, compact: true, narrow: true)
+                } else {
+                    performanceMeter(narrow: true)
+                }
                 Spacer(minLength: 0)
                 HStack(spacing: 6) { transportActions(wide: true) }
                 liveButton(wide: true)
@@ -407,7 +415,7 @@ struct Console: View {
                 Spacer(minLength: 0)
             } else {
                 Divider().frame(height: 21).padding(.horizontal, 3)
-                setupButton
+                setupButton()
                 Spacer(minLength: 0)
                 sounds.disabled(studio.guiding || studio.checking)
             }
@@ -441,13 +449,15 @@ struct Console: View {
         }
     }
 
-    private var setupButton: some View {
+    private func setupButton(hideIcon: Bool = false) -> some View {
         Button {
             studio.panel = .setup
         } label: {
             HStack(spacing: compact ? 5 : 8) {
-                Image(systemName: studio.setup.name == "Couch" ? "sofa" : "square.stack.3d.up")
-                    .font(.system(size: compact ? 15 : 17, weight: .medium))
+                if !hideIcon {
+                    Image(systemName: studio.setup.name == "Couch" ? "sofa" : "square.stack.3d.up")
+                        .font(.system(size: compact ? 15 : 17, weight: .medium))
+                }
                 Text(studio.setup.name).font(.system(size: compact ? 14 : 15, weight: .semibold))
                     .lineLimit(1).minimumScaleFactor(0.76)
                 Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(
@@ -501,8 +511,6 @@ struct Console: View {
             }.menuStyle(.button)
         }
     }
-
-    private var meter: some View { performanceMeter(narrow: false) }
 
     private func performanceMeter(narrow: Bool) -> some View {
         HStack(spacing: compact ? 11 : 16) {
@@ -590,26 +598,28 @@ struct Console: View {
             }
         }.buttonStyle(.bordered).frame(minHeight: 34)
     }
-    private var transport: some View {
+    private func transport(condensed: Bool) -> some View {
         HStack(spacing: compact ? 8 : 10) {
-            liveButton(wide: false)
+            liveButton(wide: false, condensed: condensed)
             Spacer(minLength: 0)
-            transportActions(wide: false)
+            transportActions(wide: condensed)
         }
     }
-    private func liveButton(wide: Bool) -> some View {
-        Button {
+    private func liveButton(wide: Bool, condensed: Bool = false) -> some View {
+        let name = studio.isCalibrating ? "Cancel" : studio.live ? "Stop" : "Go live"
+        let icon = studio.live ? "stop.fill" : "video.fill"
+        return Button {
             if studio.isCalibrating { studio.cancelCalibration() } else { studio.toggleLive() }
         } label: {
-            Label(
-                studio.isCalibrating ? "Cancel" : studio.live ? "Stop" : "Go live",
-                systemImage: studio.live ? "stop.fill" : "video.fill"
-            )
+            Group {
+                if condensed { Image(systemName: icon) }
+                else { Label(name, systemImage: icon) }
+            }
             .font(.system(size: 16, weight: .semibold)).foregroundStyle(.black.opacity(0.86))
-            .frame(minWidth: compact ? 104 : 150, maxWidth: wide ? .infinity : nil, minHeight: 48)
+            .frame(minWidth: condensed ? 60 : compact ? 104 : 150, maxWidth: wide ? .infinity : nil, minHeight: 48)
             .background(Color.ember.gradient, in: Capsule()).overlay(
                 Capsule().strokeBorder(.white.opacity(0.14)))
-        }.buttonStyle(PressStyle()).keyboardShortcut(.space, modifiers: [])
+        }.buttonStyle(PressStyle()).keyboardShortcut(.space, modifiers: []).accessibilityLabel(name)
     }
     @ViewBuilder private func transportActions(wide: Bool) -> some View {
         transportButton("\(studio.preferences.bpm) BPM", "metronome", studio.metronome) {

@@ -298,6 +298,13 @@ public final class DrumAudio {
         cd_countIn(dsp, Int32(max(0, min(beats, 16))), continuous)
     }
     public var beatsRemaining: Int { Int(cd_remaining(dsp)) }
+    /// Host seconds of beat one in the current bar, even when the click is silent.
+    /// Tempo changes rebase the origin to preserve the rendered beat phase.
+    public func beatOrigin(bpm: Int) -> Double? {
+        guard running, (30...300).contains(bpm) else { return nil }
+        let origin = cd_beatOrigin(dsp, Int32(bpm))
+        return origin.isFinite ? origin : nil
+    }
     public func configure(_ setup: Setup, muted: Bool = false, calibrating: Bool = false) {
         guardTime = setup.guardSeconds
         cd_controls(dsp, master, guardTime, Int32(tempo), clickLevel)

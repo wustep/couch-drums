@@ -44,6 +44,11 @@ final class Studio: ObservableObject {
     @Published var preferences = StudioPreferences() {
         didSet {
             guard !preview, oldValue != preferences else { return }
+            if preferences.bpm != oldValue.bpm || preferences.beatGrid != oldValue.beatGrid
+                || preferences.showBeatGuide != oldValue.showBeatGuide
+            {
+                beatGuide = BeatGuide()
+            }
             UserDefaults.standard.set(try? JSONEncoder().encode(preferences), forKey: "studio.preferences")
             if preferences.routeDiffers(from: oldValue) && (audio.running || live) {
                 let resume = live
@@ -62,6 +67,16 @@ final class Studio: ObservableObject {
     @Published var tutorial: WalkthroughStep?
     private var watchdog = FrameWatchdog()
     @Published var metronome = false
+    @Published var beatGuide = BeatGuide()
+    var showingBeatGuide: Bool {
+        metronome && preferences.showBeatGuide && !busy && !editing && !sensor && !countingIn
+    }
+    func beatPosition() -> Double? {
+        if preview { return 1.63 }
+        let bpm = preferences.bpm
+        guard let start = audio.beatOrigin(bpm: bpm) else { return nil }
+        return BeatGuide.position(time: hostTime(), origin: start, bpm: bpm)
+    }
     @Published var countingIn = false
     @Published var privacy: AVMediaType?
     @Published var cameraFallback = false
@@ -322,12 +337,14 @@ final class Studio: ObservableObject {
         guard !countingIn else { return }
         do {
             if enabled && !audio.running { try beginAudio(input: false) }
+            beatGuide = BeatGuide()
             metronome = enabled
             updateClick()
         } catch { message = error.localizedDescription }
     }
     private func updateClick() {
         let enabled = (metronome || countingIn) && !checking && !isCalibrating && !testingLatency && !testingEcho
+        if !showingBeatGuide && !beatGuide.offsets.isEmpty { beatGuide = BeatGuide() }
         audio.controls(preferences, metronome: enabled)
     }
 
@@ -367,6 +384,7 @@ final class Studio: ObservableObject {
         try audio.start(
             input: input, quantum: preferences.buffer, inputUID: preferences.inputUID,
             outputUID: preferences.outputUID)
+        beatGuide = BeatGuide()
         latency = nil
         bufferInterval = nil
         acousticPeak = nil
@@ -488,6 +506,7 @@ final class Studio: ObservableObject {
         padIndex = nil
         cameraFallback = false
         metronome = false
+        beatGuide = BeatGuide()
         sessionInput = nil
         sessionOutput = nil
         #if os(macOS)
@@ -627,6 +646,9 @@ final class Studio: ObservableObject {
                 zone: zone.id, name: zone.name, velocity: event.velocity,
                 time: hostTime(), instrument: setup.sound.mix(for: zone).instrument)
             history = Array((history + [flash]).suffix(32))
+            if showingBeatGuide, panel == nil, let origin = audio.beatOrigin(bpm: preferences.bpm) {
+                beatGuide.observe(time: event.input, origin: origin, bpm: preferences.bpm, grid: preferences.beatGrid)
+            }
             if checking, event.input >= checkStart {
                 responses.append(Hit(event.input - checkStart, zone.id, event.velocity))
             }

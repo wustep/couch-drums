@@ -264,6 +264,7 @@ struct StudioSettings: View {
     @ObservedObject var studio: Studio
     let compact: Bool
     @State private var page: Page
+    @State private var taps = TapTempo()
     @State private var copied = false
     @State private var scanning = false
     @State private var resumeLive = false
@@ -802,11 +803,12 @@ struct StudioSettings: View {
                     "Tempo",
                     Binding(
                         get: { Double(studio.preferences.bpm) },
-                        set: { studio.preferences.bpm = Int($0.rounded()) }), 30...300,
+                        set: { taps = TapTempo(); studio.preferences.bpm = Int($0.rounded()) }), 30...300,
                     "\(studio.preferences.bpm) BPM")
                 HStack(spacing: 0) {
                     ForEach([-1, 1], id: \.self) { step in
                         Button {
+                            taps = TapTempo()
                             studio.preferences.bpm += step
                         } label: {
                             Image(systemName: step == 1 ? "plus" : "minus")
@@ -818,12 +820,40 @@ struct StudioSettings: View {
                 }.buttonStyle(PressStyle()).background(Color.white.opacity(0.06), in: Capsule())
             }
             rule
+            Button {
+                if let bpm = taps.tap(at: ProcessInfo.processInfo.systemUptime) {
+                    studio.preferences.bpm = bpm
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "hand.tap").frame(width: 20)
+                    Text("Tap tempo").fontWeight(.medium)
+                    Spacer()
+                    if taps.count > 0 {
+                        Text(taps.count == 1 ? "Tap again" : "\(studio.preferences.bpm) BPM · \(taps.count) taps")
+                            .foregroundStyle(dim).monospacedDigit()
+                    }
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(PressStyle())
+                .accessibilityHint("Tap at least twice to set beats per minute.")
+            rule
             slider(
                 "Click volume", float($studio.preferences.clickVolume), 0...1,
                 percent(studio.preferences.clickVolume))
             rule
             toggle("Four-beat count-in", $studio.preferences.countIn)
         }.disabled(studio.busy)
+        group("Timing") {
+            toggle("Show beat guide", $studio.preferences.showBeatGuide)
+            if studio.preferences.showBeatGuide {
+                rule
+                choice(BeatGrid.allCases, $studio.preferences.beatGrid, label: { $0.label })
+                    .padding(.vertical, 9)
+            }
+        }
+        Text("Start the metronome to see four beats and the timing of your last 16 strikes. The grid changes the target spacing. Set click volume to zero for a visual pulse.")
+            .font(.caption).foregroundStyle(dim)
         group("Playtest") {
             action("Quick check", "checkmark.circle") { studio.beginCheck() }.disabled(!studio.canRecord)
             rule
