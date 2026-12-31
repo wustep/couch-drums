@@ -3,7 +3,7 @@ import Foundation
 
 /// Score the entire post-guide recording. The review ledger is only opened
 /// after the live detector and both routers have finished.
-func continuousReplay(root: String) throws {
+func continuousReplay(root: String, quantum: Int) throws {
     let confirm = ProcessInfo.processInfo.environment["COUCH_CONFIRM"] == "1"
     let manifest = URL(fileURLWithPath: confirm ? "eval/r10/home.json" : "eval/r10/indoor.json")
     let records = try JSONDecoder().decode([Recording].self, from: Data(contentsOf: manifest))
@@ -16,7 +16,7 @@ func continuousReplay(root: String) throws {
     guard !selected.isEmpty else { throw BenchError.invalid }
     print("scene,span,mode,start,end,accepted,visual_profiles,audio_profiles,original,added,other,expected,detected,matched,correct,triggers,onsets_matched,physical_matched,original_matched,original_correct,playback_correct,zones")
     for record in selected {
-        try record.decode(root).continuous(ledger: confirm ? "confirmation" : "review")
+        try record.decode(root).continuous(ledger: confirm ? "confirmation" : "review", quantum: quantum)
     }
 }
 
@@ -44,14 +44,14 @@ extension SceneRun {
         return (targets, other)
     }
 
-    fileprivate func continuous(ledger: String) throws {
+    fileprivate func continuous(ledger: String, quantum: Int) throws {
         guard let cut = prompts.map(\.times.upperBound).max() else { throw BenchError.invalid }
         let full = cut..<(Double(play.mic.count) / play.session.rate)
         guard reference.allSatisfy({ full.contains($0.time) }), play.session.labels.isEmpty else {
             throw BenchError.invalid
         }
         var engine = Evaluation(delay: 0)
-        engine.quantum = 64
+        engine.quantum = quantum
         engine.useArrivalTimes = false
         let raw = try engine.run(training).onsets
         var (setup, accepted) = learn(onsets: raw.filter { $0 < cut }, delay: 0)

@@ -24,7 +24,8 @@ let usage = """
     couch-drums-eval guided-check NEW_DIRECTORY
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
     couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control|home|indoor|continuous [DIRECTORY]
-    couch-drums-eval multi-limb DIRECTORY [--ensemble]   # frozen guide and scored suffix, four delays
+    couch-drums-eval multi-limb DIRECTORY [--ensemble] [--quantum 32|64]   # frozen guide and scored suffix, four delays
+    --quantum 32|64   # also available for scenes continuous, defaults to 64
     --ensemble   # also available for fixture, session and scenes continuous
     couch-drums-eval greatest-hits DIRECTORY   # original Greatest Hits mic WAV and footage
     couch-drums-eval surfaces   # separate synthetic impact experiment
@@ -36,6 +37,17 @@ let args = CommandLine.arguments.dropFirst().filter { $0 != "--ensemble" }
 func option(_ name: String) -> String? {
     guard let index = args.firstIndex(of: name), index + 1 < args.count else { return nil }
     return args[index + 1]
+}
+/// Continuous and multi-limb use the same input block size for the
+/// calibration prefix and for scoring. Preserve historical 64-frame runs.
+func replayArguments(_ tail: ArraySlice<String>) throws -> (directory: String?, quantum: Int) {
+    var rest = tail
+    let directory = rest.first?.hasPrefix("--") == false ? rest.removeFirst() : nil
+    if rest.isEmpty { return (directory, 64) }
+    guard rest.count == 2, rest.first == "--quantum", let value = rest.last,
+        let size = Int(value), size == 32 || size == 64
+    else { throw BenchError.invalid }
+    return (directory, size)
 }
 func ffmpeg(_ path: String, _ output: [String]) throws -> Data {
     let process = Process()
@@ -215,14 +227,16 @@ do {
         print(header)
     }
     switch args.first {
+    case "scenes" where args.starts(with: ["scenes", "continuous"]):
+        let options = try replayArguments(args.dropFirst(2))
+        try continuousReplay(root: options.directory ?? "build/eval-media/vis-data", quantum: options.quantum)
     case "scenes" where (2...3).contains(args.count):
         let root = args.count == 3 ? args[2] : "build/eval-media/vis-data"
-        if args[1] == "continuous" {
-            try continuousReplay(root: root)
-        } else {
-            try sceneSweep(args[1], root: root)
-        }
-    case "multi-limb" where args.count == 2: try multiLimbReplay(at: URL(fileURLWithPath: args[1]))
+        try sceneSweep(args[1], root: root)
+    case "multi-limb":
+        let options = try replayArguments(args.dropFirst())
+        guard let folder = options.directory else { throw BenchError.invalid }
+        try multiLimbReplay(at: URL(fileURLWithPath: folder), quantum: options.quantum)
     case "greatest-hits" where args.count == 2: try greatestHits(URL(fileURLWithPath: args[1]))
     case "surfaces": try surfaceCheck()
     case "sensor-check": try sensorCheck()

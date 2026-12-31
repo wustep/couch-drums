@@ -1,0 +1,16 @@
+dataset,scene,expected,emitted,hit,correct,other,scrape,bounce,unknown
+all,room01,20,32,20,16,0,10,0,2
+all,room02,11,16,11,9,0,5,0,0
+all,room05,6,13,6,5,3,2,1,1
+all,room06,11,17,11,11,0,6,0,0
+all,room11,16,18,16,13,0,2,0,0
+all,room13,6,12,6,6,0,3,0,3
+all,room14,7,30,6,6,0,18,1,5
+all,room15,4,4,4,3,0,0,0,0
+all,room16,9,11,7,7,0,3,1,0
+confirm,tray,25,37,25,21,2,9,0,1
+confirm,posters,27,36,24,24,6,3,0,3
+confirm,chair,38,66,38,33,0,12,0,16
+confirm,folding,26,27,26,20,0,0,0,1
+confirm,alcove,19,24,17,17,0,7,0,0
+confirm,fabric,17,23,17,9,0,3,0,3

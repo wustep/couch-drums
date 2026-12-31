@@ -69,12 +69,12 @@ private struct LimbScene: Decodable {
     }
 }
 
-func multiLimbReplay(at folder: URL) throws {
+func multiLimbReplay(at folder: URL, quantum: Int) throws {
     let data = try Data(contentsOf: folder.appendingPathComponent("scene.json"))
     let scene = try JSONDecoder().decode(LimbScene.self, from: data)
     let input = try scene.decode(at: folder)
     var pipeline = Evaluation()
-    pipeline.quantum = 64
+    pipeline.quantum = quantum
     pipeline.useArrivalTimes = false
     let onsets = try pipeline.run(input).onsets.filter { $0 + 0.005 < scene.cut }
     let end = Double(input.mic.count) / scene.rate

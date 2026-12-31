@@ -33,11 +33,16 @@ if __name__ == "__main__":
     parser.add_argument("--tag", required=True, help="Local run name, e.g. r14")
     parser.add_argument("--parts", nargs="+", choices=(*PARTS, *holdout.EXERCISES), default=PARTS)
     parser.add_argument("--modes", nargs="+", choices=("default", "ensemble"), default=("default", "ensemble"))
-    parser.add_argument("--baseline", type=Path, default=Path("eval/r22/scores.csv"))
-    parser.add_argument("--holdout-baseline", type=Path, default=holdout.PEN.ledger)
-    parser.add_argument("--tile-baseline", type=Path, default=holdout.TILE.ledger)
+    parser.add_argument("--quantum", type=int, choices=(32, 64), default=64)
+    parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--holdout-baseline", type=Path)
+    parser.add_argument("--tile-baseline", type=Path)
     parser.add_argument("--skip-build", action="store_true")
     args = parser.parse_args()
+    short = args.quantum == 32
+    args.baseline = args.baseline or Path("eval/r24/scores32.csv" if short else "eval/r22/scores.csv")
+    args.holdout_baseline = args.holdout_baseline or (Path("eval/r24/holdout32.csv") if short else holdout.PEN.ledger)
+    args.tile_baseline = args.tile_baseline or (Path("eval/r24/tile32.csv") if short else holdout.TILE.ledger)
     if not args.tag.isalnum() or len(set(args.modes)) != len(args.modes):
         parser.error("Use one alphanumeric run tag and distinct modes")
     parts = [part for part in args.parts if part in PARTS]
@@ -49,13 +54,13 @@ if __name__ == "__main__":
     validate_inputs(parts)
     if not args.skip_build:
         build("default")
-    out = Path("build")/args.tag/"replay"
+    out = Path("build")/args.tag/("replay32" if short else "replay")
     out.mkdir(parents=True, exist_ok=True)
-    modes = {args.tag+"-"+mode: mode for mode in args.modes}
+    modes = {args.tag+("-32-" if short else "-")+mode: mode for mode in args.modes}
     # Each replay already fans out by recording and each decoder can itself
     # use multiple threads. Do not multiply that concurrency by the mode count.
     for name, mode in modes.items():
-        run(name, parts, out=out, mode=mode)
+        run(name, parts, out=out, mode=mode, quantum=args.quantum)
     rows = tables(modes, parts, out)
     for row in rows:
         row["version"] = modes[row["version"]]
@@ -64,7 +69,7 @@ if __name__ == "__main__":
         write(out/"scores.csv", rows)
         baseline.extend(r for r in read(args.baseline) if r["version"] in args.modes and r["dataset"] in parts)
     for case in exercises:
-        rapid = holdout.collect(args.modes, case)
+        rapid = holdout.collect(args.modes, case, quantum=args.quantum)
         # This dataset has its own schema. Preserve the original fingerprints.
         write(out/(case.dataset+".csv"), rapid)
         rows.extend(rapid)
@@ -73,6 +78,6 @@ if __name__ == "__main__":
     changed = compare(baseline, rows)
     for condition, fields in changed.items():
         print(condition, ", ".join(fields))
-    print(f"{len(rows)-len(changed)}/{len(rows)} conditions identical to the selected baselines")
+    print(f"{len(rows)-len(changed)}/{len(rows)} conditions identical to the {args.quantum}-frame baselines")
     if changed:
         raise SystemExit(1)

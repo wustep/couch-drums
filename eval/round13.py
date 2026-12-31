@@ -99,14 +99,17 @@ def new_replay(version, part, flags, out=OUT):
     write(out/f"{version}-{part}.csv", rows)
 
 
-def run(version, parts, *, out=OUT, mode=None):
+def run(version, parts, *, out=OUT, mode=None, quantum=64):
+    if quantum not in (32, 64):
+        raise ValueError("Expected 32 or 64 frames")
     flags = ("--ensemble",) if (mode or version) == "ensemble" else ()
     for part in parts:
         print(f"Scoring {version} · {part}", flush=True)
         if part in ("synthetic", "private"):
-            new_replay(version, part, flags, out)
+            extra = ("--quantum", str(quantum)) if quantum != 64 else ()
+            new_replay(version, part, flags + extra, out)
         else:
-            replay(binary(version), version, part, out, BUILD/"trace", flags=flags)
+            replay(binary(version), version, part, out, BUILD/"trace", flags=flags, quantum=quantum)
 
 
 def validate_inputs(parts):

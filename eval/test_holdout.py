@@ -60,7 +60,8 @@ class HoldoutTests(unittest.TestCase):
             for name in MEDIA:
                 (folder/name).write_bytes(b"synthetic placeholder")
 
-            def change_input(case, version, executable):
+            def change_input(case, version, executable, *, quantum):
+                self.assertEqual(quantum, 64)
                 (folder/MEDIA[1]).write_bytes(b"replaced")
                 return [r for r in self.rows if r["version"] == version]
 
@@ -69,7 +70,7 @@ class HoldoutTests(unittest.TestCase):
                   patch.object(holdout, "write") as write):
                 with self.assertRaisesRegex(ValueError, "Changed"):
                     holdout.run(case)
-                replay.assert_called_once_with(case, VERSIONS[0], holdout.binary(VERSIONS[0]))
+                replay.assert_called_once_with(case, VERSIONS[0], holdout.binary(VERSIONS[0]), quantum=64)
                 write.assert_not_called()
 
     def test_third_player_remains_separate_from_the_earlier_rapid_burst(self):

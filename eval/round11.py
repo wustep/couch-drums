@@ -54,17 +54,22 @@ def run(version, part, out, skip_build=False):
     replay(binary, version, part, out, BUILD/"trace")
 
 
-def replay(binary, version, part, out, trace_root, *, flags=()):
+def replay(binary, version, part, out, trace_root, *, flags=(), quantum=64):
+    if quantum not in (32, 64):
+        raise ValueError("Expected 32 or 64 frames")
     trace = trace_root/version
     trace.mkdir(exist_ok=True, parents=True)
     if part in ("couch", "varying"):
         args = [binary, "fixture", "fixtures/couch-drums.mp4", "--sweep", "--r7", "--r9",
-                "--split", "validation", "--quantum", "64", "--lookahead", "0", "--visual-guide"]
+                "--split", "validation", "--quantum", str(quantum), "--lookahead", "0", "--visual-guide"]
         if part == "varying":
             args.append("--vary-lag")
         data = subprocess.check_output([*args, *flags], env=dict(os.environ, COUCH_TRACE=str(trace)))
         (out/f"{version}-{part}.csv").write_bytes(data)
         return
+
+    if quantum != 64:
+        flags = (*flags, "--quantum", str(quantum))
 
     def one(name):
         data = subprocess.check_output([binary, "scenes", "continuous", *flags],

@@ -38,9 +38,13 @@ def check_input(folder, digest):
         raise ValueError("Changed holdout inputs")
 
 
-def replay(case, version, executable):
+def replay(case, version, executable, *, quantum=64):
     folder = case.folder
     flags = ["--ensemble"] if version == "ensemble" else []
+    if quantum not in (32, 64):
+        raise ValueError("Expected 32 or 64 frames")
+    if quantum != 64:
+        flags.extend(["--quantum", str(quantum)])
     # Fresh traces prevent a previous run from masking a missing emission file.
     with TemporaryDirectory(dir=folder) as scratch:
         output = subprocess.check_output(
@@ -98,12 +102,12 @@ def audit(rows, case=PEN, versions=VERSIONS):
         raise ValueError("Missing or unexpected holdout conditions")
 
 
-def collect(versions, case=PEN, previous=None):
+def collect(versions, case=PEN, previous=None, *, quantum=64):
     rows = []
     check_input(case.folder, case.digest)
     for version in versions:
         exe = previous if version == "r21" else binary(version)
-        rows.extend(replay(case, version, exe))
+        rows.extend(replay(case, version, exe, quantum=quantum))
         check_input(case.folder, case.digest)
     return rows
 

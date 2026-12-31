@@ -9,7 +9,7 @@ Play a couch, desk, stack of books or floor with sticks, hands or feet. The Mac 
 - **[Record MIDI](eval/ROUND-17.md)** saves your playing for a DAW without camera, microphone or virtual MIDI access.
 - Try the softer **[Felt kit](eval/ROUND-16.md)** and **[position-sensitive pads](eval/ROUND-14.md)**. The **[beat guide](eval/ROUND-15.md)** shows when strikes land against the metronome.
 
-**[Round 22 · camera accuracy](eval/ROUND-22.md) · release blocked.** On a 25–30 fps camera, default tracking can use the direction of a stroke to distinguish two similar learned pads. It got 64 of 160 notes right on four tabletop excerpts, up from 61. An independent player on tile still scored only 3 of 10 at native timing. Use [Check a pair](eval/ROUND-19.md) to test each side in your room.
+**[Camera accuracy](eval/ROUND-22.md) · release blocked.** On a 25–30 fps camera, default tracking can use the direction of a stroke to distinguish two similar learned pads. On four tabletop excerpts it got 64 of 160 notes right with 64-frame audio blocks and [59 with 32-frame blocks](eval/ROUND-24.md). An independent player on tile still scored only 3 of 10 at native timing. Take [guide warnings](eval/ROUND-23.md) seriously and use [Check a pair](eval/ROUND-19.md) to test both sides in your room.
 
 [Round 21](eval/ROUND-21.md) tracks missed attacks and false triggers on scratches. The [Round 13 comparison](eval/ROUND-13.md) covers the edited couch clip, 15 indoor recordings, multi-limb scenes and the opt-in Ensemble tracker. Ensemble can recover quieter chords at the cost of stray notes. [Test in your own room](#check-accuracy-and-record-a-playtest) with a six-tap guide. R11 guides still work.
 
