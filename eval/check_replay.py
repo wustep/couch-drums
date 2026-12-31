@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 
 import holdout
-from r13_summary import DATA, tables
+from r13_summary import tables
 from round13 import PARTS, build, read, run, validate_inputs, write
 
 
@@ -31,19 +31,21 @@ def compare(reference, current):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True, help="Local run name, e.g. r14")
-    parser.add_argument("--parts", nargs="+", choices=(*PARTS, "holdout"), default=PARTS)
+    parser.add_argument("--parts", nargs="+", choices=(*PARTS, *holdout.EXERCISES), default=PARTS)
     parser.add_argument("--modes", nargs="+", choices=("default", "ensemble"), default=("default", "ensemble"))
-    parser.add_argument("--baseline", type=Path, default=DATA/"scores.csv")
-    parser.add_argument("--holdout-baseline", type=Path, default=holdout.LEDGER)
+    parser.add_argument("--baseline", type=Path, default=Path("eval/r22/scores.csv"))
+    parser.add_argument("--holdout-baseline", type=Path, default=holdout.PEN.ledger)
+    parser.add_argument("--tile-baseline", type=Path, default=holdout.TILE.ledger)
     parser.add_argument("--skip-build", action="store_true")
     args = parser.parse_args()
     if not args.tag.isalnum() or len(set(args.modes)) != len(args.modes):
         parser.error("Use one alphanumeric run tag and distinct modes")
-    parts = [part for part in args.parts if part != "holdout"]
+    parts = [part for part in args.parts if part in PARTS]
+    exercises = [case for name, case in holdout.EXERCISES.items() if name in args.parts]
     if len(args.parts) != len(set(args.parts)):
         parser.error("Use each dataset once")
-    if "holdout" in args.parts:
-        holdout.check_input(holdout.FOLDER, holdout.FROZEN)
+    for case in exercises:
+        holdout.check_input(case.folder, case.digest)
     validate_inputs(parts)
     if not args.skip_build:
         build("default")
@@ -61,12 +63,13 @@ if __name__ == "__main__":
     if parts:
         write(out/"scores.csv", rows)
         baseline.extend(r for r in read(args.baseline) if r["version"] in args.modes and r["dataset"] in parts)
-    if "holdout" in args.parts:
-        rapid = holdout.collect(args.modes)
+    for case in exercises:
+        rapid = holdout.collect(args.modes, case)
         # This dataset has its own schema. Preserve the original fingerprints.
-        write(out/"holdout.csv", rapid)
+        write(out/(case.dataset+".csv"), rapid)
         rows.extend(rapid)
-        baseline.extend(r for r in read(args.holdout_baseline) if r["version"] in args.modes)
+        ledger = args.tile_baseline if case == holdout.TILE else args.holdout_baseline
+        baseline.extend(r for r in read(ledger) if r["version"] in args.modes)
     changed = compare(baseline, rows)
     for condition, fields in changed.items():
         print(condition, ", ".join(fields))

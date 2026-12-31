@@ -9,9 +9,9 @@ Play a couch, desk, stack of books or floor with sticks, hands or feet. The Mac 
 - **[Record MIDI](eval/ROUND-17.md)** saves your playing for a DAW without camera, microphone or virtual MIDI access.
 - Try the softer **[Felt kit](eval/ROUND-16.md)** and **[position-sensitive pads](eval/ROUND-14.md)**. The **[beat guide](eval/ROUND-15.md)** shows when strikes land against the metronome.
 
-**[Round 13 results](eval/ROUND-13.md) · release blocked.** At 50 ms of camera delay, guided vision got 137 of 210 notes right on the edited couch clip, up from 87 in R11. On four new private tabletop excerpts it got just 61 of 160 at native timing. The opt-in Ensemble tracker can recover quieter chords at the cost of stray notes. [Test in your own room](#check-accuracy-and-record-a-playtest) with a six-tap guide. R11 guides still work.
+**[Round 22 · camera accuracy](eval/ROUND-22.md) · release blocked.** On a 25–30 fps camera, default tracking can use the direction of a stroke to distinguish two similar learned pads. It got 64 of 160 notes right on four tabletop excerpts, up from 61. An independent player on tile still scored only 3 of 10 at native timing. Use [Check a pair](eval/ROUND-19.md) to test each side in your room.
 
-[Round 21 · soft hits and scrapes](eval/ROUND-21.md) adds 29 recording checks and compares three onset changes on the rapid two-hand excerpt. All three stayed out of the app. The broader tests exposed extra scratches and wrong-side hits.
+[Round 21](eval/ROUND-21.md) tracks missed attacks and false triggers on scratches. The [Round 13 comparison](eval/ROUND-13.md) covers the edited couch clip, 15 indoor recordings, multi-limb scenes and the opt-in Ensemble tracker. Ensemble can recover quieter chords at the cost of stray notes. [Test in your own room](#check-accuracy-and-record-a-playtest) with a six-tap guide. R11 guides still work.
 
 ## Build and launch
 
@@ -139,7 +139,7 @@ In fixture and session replay the camera alone routes notes. The rendered soundt
 
 For the experimental chord tracker, choose **Mic + camera**, learn at least two separate zones and enable **Settings → Playing → Chord tracking → Ensemble**. Start with Balanced. Try Strict when one motion plays twice or Open when a soft partner disappears. The mode and response are saved per setup. Existing setups keep their original setting.
 
-The [paired report](eval/ROUND-13.md) separates the dense couch video, all 15 indoor controls, five generated rooms and four private excerpts. It compares the archived R11 and R12 engines with both current modes. The checked-in scores can be audited without any media. To generate just the new synthetic inputs and replay them, run the following with Python 3.11+, NumPy and Pillow.
+The [paired report](eval/ROUND-13.md) separates the dense couch video, all 15 indoor controls, five generated rooms and four private excerpts. It compares the archived R11 and R12 engines with both Round 13 modes. [Round 22](eval/ROUND-22.md) adds the current camera scores and two separate rapid exercises. The checked-in scores can be audited without any media. To generate just the new synthetic inputs and replay them, run the following with Python 3.11+, NumPy and Pillow.
 
 ```sh
 python3 -m unittest discover -s eval -p 'test_*.py'

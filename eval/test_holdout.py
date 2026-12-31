@@ -1,4 +1,5 @@
 """Audit the public aggregate table and exercise pairing failures without private data."""
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -14,25 +15,26 @@ class HoldoutTests(unittest.TestCase):
         counts = dict(expected=23, groups=23, singles=23, chords=0, complete=0,
                       triggers=19, onsets_matched=17, detected=18, matched=16, correct=11,
                       single_correct=11, single_extras=1, unmatched=2, wrong=5, zoned_false_hits=7)
-        self.rows = [dict(dataset="holdout", scene=holdout.SCENE, mode="vision", fps=30,
-                          lag_ms=ms, version=v, input_sha256=holdout.FROZEN,
+        self.rows = [dict(dataset="holdout", scene=holdout.PEN.scene, mode="vision", fps=30,
+                          lag_ms=ms, version=v, input_sha256=holdout.PEN.digest,
                           profiles=1, accepted="6|5", **counts, **metrics(counts))
                      for v in VERSIONS for ms in LAGS]
 
     def test_ledger_is_complete_and_only_includes_aggregates(self):
-        rows = read(holdout.LEDGER)
+        rows = read(holdout.PEN.ledger)
         holdout.audit(rows)
         for row in rows:
             self.assertEqual(set(row), set(self.rows[0]) | {"trace_sha256"})
             self.assertRegex(row["trace_sha256"], "^[0-9a-f]{64}$")
 
     def test_new_replay_leaves_historical_ledger_untouched(self):
-        self.assertNotEqual(holdout.OUTPUT.resolve(), holdout.LEDGER.resolve())
+        output = Path("build/holdout/holdout.csv")
+        self.assertNotEqual(output.resolve(), holdout.PEN.ledger.resolve())
         with (patch.object(holdout, "collect", return_value=self.rows) as collect,
               patch.object(holdout, "write") as write, patch("builtins.print")):
             holdout.run()
-            collect.assert_called_once_with(VERSIONS)
-            write.assert_called_once_with(holdout.OUTPUT, self.rows)
+            collect.assert_called_once_with(VERSIONS, holdout.PEN, None)
+            write.assert_called_once_with(output, self.rows)
 
     def test_reject_partial_or_duplicate_conditions(self):
         holdout.audit(self.rows)
@@ -54,19 +56,33 @@ class HoldoutTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             folder = Path(temp)
             with self.assertRaisesRegex(ValueError, "Missing"):
-                holdout.check_input(folder, holdout.FROZEN)
+                holdout.check_input(folder, holdout.PEN.digest)
             for name in MEDIA:
                 (folder/name).write_bytes(b"synthetic placeholder")
 
-            def change_input(folder, version):
+            def change_input(case, version, executable):
                 (folder/MEDIA[1]).write_bytes(b"replaced")
                 return [r for r in self.rows if r["version"] == version]
 
-            with (patch.object(holdout, "FOLDER", folder),
-                  patch.object(holdout, "FROZEN", input_digest(folder)),
-                  patch.object(holdout, "replay", side_effect=change_input) as replay,
+            case = replace(holdout.PEN, folder=folder, digest=input_digest(folder))
+            with (patch.object(holdout, "replay", side_effect=change_input) as replay,
                   patch.object(holdout, "write") as write):
                 with self.assertRaisesRegex(ValueError, "Changed"):
-                    holdout.run()
-                replay.assert_called_once_with(folder, VERSIONS[0])
+                    holdout.run(case)
+                replay.assert_called_once_with(case, VERSIONS[0], holdout.binary(VERSIONS[0]))
                 write.assert_not_called()
+
+    def test_third_player_remains_separate_from_the_earlier_rapid_burst(self):
+        case = holdout.TILE
+        rows = read(case.ledger)
+        holdout.audit(rows, case, (*VERSIONS, "r21"))
+        with self.assertRaisesRegex(ValueError, "Changed holdout inputs"):
+            holdout.audit(rows)
+        for lag in LAGS:
+            condition = {r["version"]: r for r in rows if int(r["lag_ms"]) == lag}
+            self.assertEqual({r["accepted"] for r in condition.values()}, {"6|6"})
+            self.assertEqual({r["matched"] for r in condition.values()}, {"10"})
+            self.assertEqual({condition[v]["trace_sha256"] for v in ("r11", "r12", "r21", "ensemble")},
+                             {condition["r11"]["trace_sha256"]})
+            delta = int(condition["default"]["correct"]) - int(condition["r21"]["correct"])
+            self.assertEqual(delta, int(lag == 80))

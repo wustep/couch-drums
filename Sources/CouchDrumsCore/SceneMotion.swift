@@ -14,6 +14,10 @@ struct SceneMotion {
     private var temporalResolution: Float = 0
     private var recent = [Float](repeating: 0, count: 3 * cells)
     private var context = [Float](repeating: 0, count: cells)
+    // At about 30 fps the template drops signed flow. Keep this frame's
+    // raw motion weight and vertical flow available for local comparisons.
+    private var vertical = [SIMD2<Float>]()
+    private var sparse: Bool { temporalResolution < 0.001 }
     private(set) var vector = [Float]()
 
     mutating func advance(_ frame: GrayFrame, previous: GrayFrame, exposure: Int) {
@@ -55,6 +59,10 @@ struct SceneMotion {
         // and emphasize the largest displacements in the difference map.
         let sparseTime = Float(min(1, max(0, (dt - 1.0 / 60) * 60)))
         temporalResolution = 1 - sparseTime
+        if sparse {
+            if vertical.isEmpty { vertical = Array(repeating: .zero, count: n) }
+            for i in 0..<n { vertical[i] = SIMD2(map[i], map[2 * n + i]) }
+        }
         let instant = Self.instantGain - 0.40 * sparseTime
         for i in 0..<n {
             let scale = 2 * (1 - sparseTime) / sqrt(map[i] + 1)
@@ -89,7 +97,7 @@ struct SceneMotion {
         locate(zones, fallback: fallback, sources: LocalSource.learn(zones), lag: 0).zones
     }
 
-    private typealias Proposal = (index: Int, rank: Float, local: Float, attack: Float, global: Float)
+    private typealias Proposal = (index: Int, rank: Float, local: Float, attack: Float, global: Float, source: Int)
 
     static func historyWeight(age: Float, locality: Float) -> Float {
         // Blend in two frames of approach, then fade the path once the
@@ -117,12 +125,12 @@ struct SceneMotion {
         let history = Self.historyWeight(age: age, locality: locality)
         let prior = (0.56 - 0.34 * locality) / (1 + age / 0.03)
         var proposals = [Proposal]()
-        for source in sources {
+        for (slot, source) in sources.enumerated() {
             let i = source.index
             let global = zones[i].visual!.similarity(vector)
             let score = source.score(vector, history: history, locality: locality)
             let rank = global + prior * locator.support(zones[i]) + 1.6 * locality * score.local
-            proposals.append((i, rank, score.local, score.attack, global))
+            proposals.append((i, rank, score.local, score.attack, global, slot))
         }
         // Sources were sorted by geometry at calibration. Swift's stable
         // sort retains that order even if two guides are identical.
@@ -152,6 +160,24 @@ struct SceneMotion {
             else { continue }
             result.append(next.index)
             if result.count == 3 { break }
+        }
+        // A descending hand can look just like its rising neighbor at low
+        // cadence. Only break a single-pad tie between disjoint guides that
+        // resemble each other. Leave chords and acoustic evidence intact.
+        if sparse && result.count == 1 {
+            let leading = sources[first.source]
+            let direction = leading.direction(vertical)
+            var best = first.rank
+            for next in proposals.dropFirst() {
+                guard next.global > 0.12, zones[first.index].isSeparated(from: zones[next.index])
+                else { continue }
+                let delta = sources[next.source].direction(vertical) - direction
+                let rank = next.rank + prior * leading.similarity[next.source] * delta
+                if rank > best {
+                    best = rank
+                    result[0] = next.index
+                }
+            }
         }
         return Focus(result, evidence: evidence)
     }
@@ -219,6 +245,16 @@ struct LocalSource {
     let index: Int
     private let cells: [Cell]
     private let instant, trajectory: Filter
+    private let region: [Int]
+    private let guideMass: Float
+    fileprivate let similarity: [Float]
+
+    fileprivate func direction(_ motion: [SIMD2<Float>]) -> Float {
+        var total = SIMD2<Float>.zero
+        for i in region { total += motion[i] }
+        // Apply the same quiet-patch floor as the instantaneous detector.
+        return total.y / max(1, total.x, 0.62 * guideMass)
+    }
 
     private struct Cell {
         let offset: Int
@@ -298,7 +334,21 @@ struct LocalSource {
         func current(_ samples: [SIMD8<Float>]) -> [SIMD8<Float>] {
             samples.map { SIMD8(lowHalf: $0.lowHalf, highHalf: .zero) }
         }
-        let level = zone.visual?.typicalLevel ?? 1
+        // Only complete scene guides enter learn(). Cache in geometric
+        // source order, independent of the user's zone numbering.
+        let profile = zone.visual!
+        let level = profile.typicalLevel ?? 1
+        similarity = ids.map { max(0, min(1, profile.similarity(zones[$0].visual!.template))) }
+        region = (0..<SceneMotion.cells).filter { i in
+            zone.contains(Point(
+                (Double(i % SceneMotion.columns) + 0.5) / Double(SceneMotion.columns),
+                (Double(i / SceneMotion.columns) + 0.5) / Double(SceneMotion.rows)))
+        }
+        // Estimate typical raw weight from the saved low-rate brightness
+        // channel, 0.45 * weight^(3/4) / 6. No stored guide format changes.
+        guideMass = region.reduce(Float.zero) { sum, i in
+            sum + powf(max(0, profile.template[i] * level * 6 / 0.45), 4.0 / 3.0)
+        }
         let target = samples(index)
         let others = ids.filter { $0 != index }.map(samples)
         instant = Filter(target: current(target), others: others.map(current), typicalLevel: level)
