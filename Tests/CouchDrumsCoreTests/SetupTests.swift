@@ -14,7 +14,7 @@ final class SetupTests: XCTestCase {
         setup.sounds[2].channels["snare"] = mix
         XCTAssertEqual(try Setup.read(setup.json()), setup)
         XCTAssertNil(setup.sounds[0].channels["snare"])
-        setup.activeSound = 3
+        setup.activeSound = setup.sounds.endIndex
         XCTAssertThrowsError(try Setup.read(setup.json()))
     }
 }

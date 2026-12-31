@@ -6,7 +6,7 @@
 #include <string.h>
 
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2 && ATOMIC_LLONG_LOCK_FREE == 2, "Requires lock-free atomics");
-enum { layers = 3, alternates = 3, sounds = 27, voices = 40, capacity = 256, history = 1024 };
+enum { layers = 3, alternates = 3, sounds = 36, voices = 40, capacity = 256, history = 1024 };
 typedef struct { float *pcm; int count; double rate; } Sample;
 typedef struct { Sample sample; double position, step; float l, r; } Voice;
 // Normal mode uses a complete visual chord. Only explicit live acoustic
@@ -66,8 +66,82 @@ struct CDKit {
     double probeStart, measuredAt;
 };
 
+// A struck, damped mode. Precompute the two-pole recurrence once per
+// partial. No trigonometry, random state or synthesis on the render thread.
+typedef struct { double a, b, current, previous; } FeltMode;
+static FeltMode feltMode(double hz, double seconds, double level) {
+    double step=2*M_PI*hz/48000, decay=exp(-6.91/(48000*seconds));
+    return (FeltMode){2*decay*cos(step), -decay*decay, 0, -level*sin(step)/decay};
+}
+static double feltStep(FeltMode *mode) {
+    double next=mode->a*mode->current+mode->b*mode->previous;
+    mode->previous=mode->current;
+    mode->current=next;
+    return mode->previous;
+}
+
+// Felt beaters, a cloth-damped snare and toms, and lightly choked brass.
+// Each stick position changes the relative modes as well as the attack.
+static Sample felt(int drum, int layer, int alt) {
+    static const double pitch[]={56,62,177,139,91,4680,2080,1640,1270};
+    static const double tail[]={.22,.24,.18,.25,.32,.070,.42,.51,.61};
+    bool kick=drum<2, snare=drum==2, brass=drum>=5;
+    double force=.5*layer, position=alt-1;
+    double f=pitch[drum]*(1+.007*position+.023*force);
+    double length=tail[drum]*(.78+.22*force+.018*position);
+    int count=(int)(48000*length);
+    float *data=calloc(count,sizeof(float));
+    if (!data) return (Sample){NULL,0,48000};
+    FeltMode modes[6];
+    if (brass) {
+        static const double ratios[]={.71,1,1.427,1.883,2.431,3.174};
+        for (int j=0;j<6;j++) {
+            double level=(drum==6 ? .29 : .095)*(1+.14*position*(j%2 ? 1 : -1));
+            modes[j]=feltMode(f*ratios[j],length/(1+.25*j),level/(1+.23*j));
+        }
+    } else {
+        modes[0]=feltMode(f,length,snare ? .57 : 1);
+        modes[1]=feltMode(f*1.59,length*.68,.24+.07*position+.09*force);
+        modes[2]=feltMode(f*2.14,length*.44,.15-.04*position+.10*force);
+        // A short, higher head mode gives a rounded pitch drop on impact.
+        modes[3]=feltMode(f*(kick ? 2.65 : 2.92),kick ? .078 : .041,.31+.21*force);
+    }
+
+    uint32_t seed=1681u+drum*5119u+layer*233u+alt*37u;
+    double body=1, tip=1, attack=1, slow=0, fast=0, peak=0;
+    double decay=exp(-6.91/(length*48000)), contact=exp(-6.91/((kick ? .030 : .017)*48000));
+    double rise=exp(-1/((.00026+.00046*(1-force))*48000));
+    for (int i=0;i<count;i++) {
+        seed=seed*1664525u+1013904223u;
+        double noise=seed/2147483648.0-1;
+        slow+=.10*(noise-slow);
+        fast+=(.28+.28*force)*(noise-fast);
+        double grain=fast-slow;
+        double tone=0;
+        for (int j=0;j<(brass ? 6 : 4);j++) tone+=feltStep(&modes[j]);
+        if (brass) {
+            // The ride retains a defined stick tone. Crashes bloom into
+            // filtered noise. The hat closes before a long wash can build.
+            double wash=(drum==6 ? .56 : 1.38)*(grain+.25*force*(noise-fast));
+            tone+=wash*body+(.39+.31*force)*grain*tip;
+        } else {
+            double mallet=kick ? slow : fast;
+            tone+=(.43+.52*force)*mallet*tip;
+            if (snare) tone+=(1.35+.64*force)*grain*body;
+        }
+        double value=(1-attack)*tone;
+        data[i]=(float)value;
+        peak=fmax(peak,fabs(value));
+        body*=decay; tip*=contact; attack*=rise;
+    }
+    double gain=(.46+.12*force)/fmax(peak,1e-8);
+    for (int i=0;i<count;i++) data[i]*=gain;
+    return (Sample){data,count,48000};
+}
+
 // Original modal/noise percussion. Synthesize once, never on a render thread.
 static Sample synth(int kit, int drum, int layer, int alt) {
+    if (kit==3) return felt(drum,layer,alt);
     const double pitch[] = {54,57,186,133,87,6300,3080,2450,2110};
     bool metal = kit==0, electronic = kit==2, cymbal = drum>=5, kick=drum<=1;
     double tail = (double[]){.39,.42,.34,.49,.61,.14,1.45,1.8,2.1}[drum];

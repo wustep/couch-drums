@@ -78,7 +78,8 @@ def replay(binary, version, part, out, trace_root, *, flags=()):
     names = CONFIRM if part == "confirm" else [
         r["name"] for r in ROSTER if part == "all" or r["name"] in DEV
     ]
-    with ThreadPoolExecutor(4) as pool:
+    # Each video decoder can already run several threads per recording.
+    with ThreadPoolExecutor(2) as pool:
         rows = [r for block in pool.map(one, names) for r in block]
     write(out/f"{version}-{part}.csv", rows)
 

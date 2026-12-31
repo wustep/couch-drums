@@ -155,6 +155,10 @@ struct SettingsSheet: View {
             Picker("Kit", selection: sound.kit) {
                 ForEach(Kit.allCases, id: \.self) { kit in Text(kit.rawValue).tag(kit) }
             }.pickerStyle(.segmented)
+            if studio.setup.sound.kit == .felt {
+                Text("Damped drums and short cymbals. Play softly for a brushed attack.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Button("Duplicate setting", systemImage: "plus.square.on.square") {
                 var copy = studio.setup.sound
                 copy.id = UUID()

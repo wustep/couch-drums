@@ -1,6 +1,5 @@
 """Compare a new Release evaluator to saved per-take R13 scores without overwriting them."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from r13_summary import DATA, tables
@@ -44,10 +43,10 @@ if __name__ == "__main__":
     out = Path("build")/args.tag/"replay"
     out.mkdir(parents=True, exist_ok=True)
     modes = {args.tag+"-"+mode: mode for mode in args.modes}
-    with ThreadPoolExecutor(len(modes)) as pool:
-        jobs = [pool.submit(run, name, args.parts, out=out, mode=mode) for name, mode in modes.items()]
-        for job in jobs:
-            job.result()
+    # Each replay already fans out by recording and each decoder can itself
+    # use multiple threads. Do not multiply that concurrency by the mode count.
+    for name, mode in modes.items():
+        run(name, args.parts, out=out, mode=mode)
     rows = tables(modes, args.parts, out)
     for row in rows:
         row["version"] = modes[row["version"]]

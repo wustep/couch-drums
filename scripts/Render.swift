@@ -52,8 +52,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "center", "wide-pads", "beats", "wide-beats", "small-beats", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "center", "beats", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "felt", "center", "wide-pads", "beats", "wide-beats", "small-beats", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "felt", "center", "beats", "settings", "connect", "paired"])
             {
                 studio.learningZone = view == "guide" ? setup.zones.firstIndex { $0.id == "snare" } : nil
                 studio.guideTaps = view == "guide" ? 3 : 0
@@ -96,7 +96,8 @@ struct Render {
                         studio.beatGuide.observe(time: t, origin: 0, bpm: studio.preferences.bpm, grid: .eighth)
                     }
                 }
-                let manual = beats || ["pads", "center", "wide-pads"].contains(view)
+                let manual = beats || ["pads", "felt", "center", "wide-pads"].contains(view)
+                studio.setup.activeSound = view == "felt" ? (studio.setup.sounds.firstIndex { $0.kit == .felt } ?? 0) : 0
                 studio.videoReady = !manual
                 studio.live = !manual
                 studio.preferences.padResponse = !manual ? .fixed : view == "center" ? .center : .height

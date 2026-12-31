@@ -86,7 +86,7 @@ final class AudioTests: XCTestCase {
         var custom = [Float]([1, 0.5, 0.25, 0])
         var imported = route
         imported.sample = cd_import(s, &custom, 4, 48000)
-        XCTAssertGreaterThanOrEqual(imported.sample, 27)
+        XCTAssertEqual(imported.sample, Int32(Kit.allCases.count * Instrument.allCases.count))
         cd_prepare(s, 48000, 48000)
         XCTAssertTrue(cd_play(s, imported, 127, 3))
         XCTAssertEqual(Array(render(3).prefix(4)), custom)

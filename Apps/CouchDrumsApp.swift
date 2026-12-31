@@ -471,19 +471,25 @@ struct Console: View {
     }
 
     @ViewBuilder private var sounds: some View {
-        if studio.setup.sounds.count <= 3 {
+        let offerFelt = !studio.setup.sounds.contains { $0.kit == .felt }
+        let names = studio.setup.sounds.map(\.name) + (offerFelt ? [Kit.felt.rawValue] : [])
+        if names.count <= 3 || (names.count == 4 && names.allSatisfy({ $0.count <= 10 })) {
             HStack(spacing: 2) {
-                ForEach(studio.setup.sounds.indices, id: \.self) { i in
+                ForEach(names.indices, id: \.self) { i in
                     let active = studio.setup.activeSound == i
-                    let name = studio.setup.sounds[i].name
+                    let name = names[i]
                     Button {
-                        studio.setup.activeSound = i
+                        if studio.setup.sounds.indices.contains(i) {
+                            studio.setup.activeSound = i
+                        } else {
+                            studio.setup.selectOrAddKit(.felt)
+                        }
                     } label: {
                         Text(name)
                             .font(.system(size: compact ? 13 : 14, weight: active ? .semibold : .medium))
                             .lineLimit(1).minimumScaleFactor(0.72)
-                            .padding(.horizontal, compact ? 5 : 10)
-                            .frame(maxWidth: .infinity, minHeight: compact ? 38 : 32)
+                            .padding(.horizontal, compact ? 2 : 8)
+                            .frame(minWidth: compact ? 44 : 52, maxWidth: .infinity, minHeight: compact ? 44 : 32)
                             .foregroundStyle(active ? .white : .white.opacity(0.64))
                             .background {
                                 if active {
@@ -494,9 +500,10 @@ struct Console: View {
                             }
                             .contentShape(Capsule())
                     }.buttonStyle(PressStyle()).accessibilityAddTraits(active ? .isSelected : []).help(name)
+                        .layoutPriority(compact && name.count > 7 ? 1 : 0)
                 }
             }
-            .padding(4).frame(maxWidth: compact ? .infinity : 316)
+            .padding(3).frame(maxWidth: compact ? .infinity : names.count == 4 ? 370 : 316)
             .background(.black.opacity(0.4), in: Capsule()).overlay(Capsule().strokeBorder(.white.opacity(0.08)))
             .accessibilityElement(children: .contain).accessibilityLabel("Sound setting")
         } else {
@@ -505,6 +512,9 @@ struct Console: View {
                     ForEach(studio.setup.sounds.indices, id: \.self) { i in
                         Text(studio.setup.sounds[i].name).tag(i)
                     }
+                }
+                if offerFelt {
+                    Button("Add Felt kit") { studio.setup.selectOrAddKit(.felt) }
                 }
             } label: {
                 Label(studio.setup.sound.name, systemImage: "music.note.list").lineLimit(1)

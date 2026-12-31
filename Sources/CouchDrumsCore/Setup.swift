@@ -29,6 +29,7 @@ public enum Kit: String, CaseIterable, Codable, Sendable {
     case metal = "Metal"
     case acoustic = "Acoustic"
     case electronic = "Electronic"
+    case felt = "Felt"
 }
 public enum Trigger: String, Codable, CaseIterable, Sendable {
     case fused = "Mic + camera"
@@ -151,6 +152,16 @@ public struct Setup: Identifiable, Codable, Equatable, Sendable {
         self.zones = zones
     }
     public var sound: SoundSetting { sounds[activeSound] }
+    /// Keep saved setups intact until the player chooses an additional kit.
+    public mutating func selectOrAddKit(_ kit: Kit) {
+        if let index = sounds.firstIndex(where: { $0.kit == kit }) {
+            activeSound = index
+        } else {
+            sounds.append(SoundSetting(kit))
+            activeSound = sounds.count - 1
+        }
+    }
+
     public func zone(at p: Point) -> Zone? { zones.last { $0.contains(p) } }
     public func json() throws -> Data {
         let encoder = JSONEncoder()
