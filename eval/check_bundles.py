@@ -1,4 +1,5 @@
 """Check the actual release binaries after scripts/build.sh and swift build -c release."""
+import argparse
 import hashlib
 from pathlib import Path
 import plistlib
@@ -10,7 +11,19 @@ def output(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
-def check():
+def check_ios(app, platform):
+    info = plistlib.loads((app/"Info.plist").read_bytes())
+    if info["CFBundleIdentifier"] != "com.wustep.couchdrums.ios" or info["DTPlatformName"] != platform:
+        raise ValueError(f"Unexpected iOS app or platform in {app}")
+    if "ITSAppUsesNonExemptEncryption" in info:
+        raise ValueError(f"Export compliance must remain unset in {app}")
+    manifest = "PrivacyInfo.xcprivacy"
+    if plistlib.loads((app/manifest).read_bytes()) != plistlib.loads((Path("Apps")/manifest).read_bytes()):
+        raise ValueError(f"Privacy manifest differs from Apps/PrivacyInfo.xcprivacy in {app}")
+    print(platform, "· bundle identifier, privacy manifest and export key verified")
+
+
+def check(device_app=None):
     mac = Path("build/Release/CouchDrums.app")
     phone = Path("build/Release/CouchDrumsIOS.app")
     runner = Path(".build/release/couch-drums-eval")
@@ -20,9 +33,9 @@ def check():
         raise ValueError("Expected an ad-hoc signed arm64 Mac build")
     if output("plutil", "-extract", "DTSDKName", "raw", phone/"Info.plist") != "iphonesimulator27.2":
         raise ValueError("Unexpected simulator SDK")
-    manifest = "PrivacyInfo.xcprivacy"
-    if plistlib.loads((phone/manifest).read_bytes()) != plistlib.loads((Path("Apps")/manifest).read_bytes()):
-        raise ValueError("Bundled iOS privacy manifest differs from Apps/PrivacyInfo.xcprivacy")
+    check_ios(phone, "iphonesimulator")
+    if device_app:
+        check_ios(device_app, "iphoneos")
     print("Mac signature verified · ad hoc · arm64 · iOS Simulator 27.2")
     core = Path("Sources/CouchDrumsCore")
     print("SceneMotion.swift SHA-256", hashlib.sha256((core/"SceneMotion.swift").read_bytes()).hexdigest())
@@ -47,4 +60,6 @@ def check():
 
 
 if __name__ == "__main__":
-    check()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device-app", type=Path, help="Also verify the unsigned device or archived app")
+    check(parser.parse_args().device_app)

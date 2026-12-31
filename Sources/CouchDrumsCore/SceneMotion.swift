@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// A causal view of the entire gesture, including the approach outside a pad.
@@ -88,16 +89,34 @@ struct SceneMotion {
         locate(zones, fallback: fallback, sources: LocalSource.learn(zones), lag: 0).zones
     }
 
-    func locate(_ zones: [Zone], fallback: [Int], sources: [LocalSource], lag: Double) -> Focus {
+    private typealias Proposal = (index: Int, rank: Float, local: Float, attack: Float, global: Float)
+
+    static func historyWeight(age: Float, locality: Float) -> Float {
+        // Blend in two frames of approach, then fade the path once the
+        // delivered frame itself is older than the motion accumulator.
+        let decay = Float(motionDecay)
+        return min(age * 30, decay / max(decay, age)) * locality
+    }
+
+    static func supportsPartner(attack: Float, local: Float, locality: Float, freshness: Float) -> Bool {
+        // Always require an independent current attack. When the frame
+        // is late, a coherent approach can corroborate a quieter attack.
+        attack > 0.40 + 0.24 * (1 - locality) && max(attack, local) > 0.40 + 0.24 * (1 - freshness)
+    }
+
+    func locate(
+        _ zones: [Zone], fallback: [Int], sources: [LocalSource], lag: Double,
+        ensemble: ChordResponse? = nil
+    ) -> Focus {
         guard sources.count >= 2, vector.count == Self.width else { return Focus(fallback) }
         let locality = temporalResolution
         // A late frame can catch the pause between lift and descent. Fade in
         // the preceding movement over two 60 Hz frames. At low frame rates
         // there is little directional information, so retain the contact prior.
         let age = Float(max(0, lag))
-        let history = min(1, age * 30) * locality
+        let history = Self.historyWeight(age: age, locality: locality)
         let prior = (0.56 - 0.34 * locality) / (1 + age / 0.03)
-        var proposals = [(index: Int, rank: Float, local: Float, attack: Float, global: Float)]()
+        var proposals = [Proposal]()
         for source in sources {
             let i = source.index
             let global = zones[i].visual!.similarity(vector)
@@ -118,22 +137,78 @@ struct SceneMotion {
         }
         var result = [first.index]
         let freshness = locality * max(0, 1 - age / 0.15)
+        let evidence = Dictionary(uniqueKeysWithValues: proposals.map { ($0.index, $0.rank) })
+        if let ensemble {
+            let chord = separate(proposals, zones: zones, response: ensemble, freshness: freshness)
+            return Focus(chord, evidence: evidence)
+        }
         for next in proposals.dropFirst() {
             let candidate = zones[next.index]
             // A single broad motion can match several overlapping guides.
             // Require a separately localized peak for each additional voice.
-            guard next.attack > 0.40 + 0.24 * (1 - freshness), next.global > 0.1,
-                result.allSatisfy({ other in
-                    let primary = zones[other]
-                    return primary.isSeparated(from: candidate)
-                        && primary.visual!.similarity(candidate.visual!.template) < 0.68
-                })
+            guard next.global > 0.1,
+                Self.supportsPartner(attack: next.attack, local: next.local, locality: locality, freshness: freshness),
+                result.allSatisfy({ zones[$0].canPair(with: candidate) })
             else { continue }
             result.append(next.index)
             if result.count == 3 { break }
         }
-        let evidence = Dictionary(uniqueKeysWithValues: proposals.map { ($0.index, $0.rank) })
         return Focus(result, evidence: evidence)
+    }
+
+    /// Greedy nonnegative matching pursuit. Preserve the primary, then ask
+    /// how much of the current frame each additional guide can explain after
+    /// removing the selected gestures. History can rank the first voice but
+    /// cannot supply the energy for a chord. No future frames are consulted.
+    private func separate(
+        _ proposals: [Proposal], zones: [Zone], response: ChordResponse, freshness: Float
+    ) -> [Int] {
+        // Instantaneous magnitude and x/y flow only. A change in lighting
+        // polarity must not turn an otherwise identical tap into a new voice.
+        let count = 3 * Self.cells
+        func dot(_ a: [Float], _ b: [Float]) -> Float {
+            var sum: Float = 0
+            vDSP_dotpr(a, 1, b, 1, &sum, vDSP_Length(count))
+            return sum
+        }
+        let floor: Float
+        switch response {
+        case .strict: floor = 0.42
+        case .balanced: floor = 0.30
+        case .open: floor = 0.22
+        }
+        let minimum = floor + 0.20 * (1 - freshness)
+        var remaining = Array(vector.prefix(count))
+        var result = [proposals[0].index]
+        while result.count < 3 {
+            let selected = zones[result[result.count - 1]].visual!.template
+            let power = dot(selected, selected)
+            guard power > 1e-6 else { break }
+            let gain = max(0, dot(remaining, selected) / power)
+            for i in remaining.indices { remaining[i] -= gain * selected[i] }
+            let length = sqrt(dot(remaining, remaining))
+            guard length > 0.001 else { break }
+            var best: (index: Int, strength: Float)?
+            for candidate in proposals.dropFirst() {
+                let zone = zones[candidate.index]
+                guard candidate.attack > minimum, candidate.global > 0.1,
+                    !result.contains(candidate.index), result.allSatisfy({ zones[$0].canPair(with: zone) }),
+                    let motion = zone.visual
+                else { continue }
+                let norm = sqrt(dot(motion.template, motion.template))
+                guard norm > 0.001 else { continue }
+                // Very quiet residuals can be perfectly aligned. Compare
+                // them against a guide-scale energy floor as well.
+                let typical = norm * (motion.typicalLevel ?? 1)
+                let fit = dot(remaining, motion.template) / (norm * max(length, 0.62 * typical))
+                guard fit > minimum * 0.5 else { continue }
+                let strength = fit * candidate.attack
+                if strength > (best?.strength ?? 0) { best = (candidate.index, strength) }
+            }
+            guard let best else { break }
+            result.append(best.index)
+        }
+        return result
     }
 }
 
@@ -277,6 +352,12 @@ public struct SurfaceGuide {
 }
 
 extension Zone {
+    fileprivate func canPair(with other: Zone) -> Bool {
+        guard !cameraOnly, !other.cameraOnly, let a = visual, a.isScene, let b = other.visual, b.isScene
+        else { return false }
+        return isSeparated(from: other) && a.similarity(b.template) < 0.68
+    }
+
     // A gap on the line joining the centers proves that the polygons do
     // not overlap. Bounding circles can overlap even on adjacent desk pads.
     fileprivate func isSeparated(from other: Zone) -> Bool {
@@ -290,6 +371,12 @@ extension Zone {
 }
 
 extension Setup {
+    /// Use the same geometry and profile check as the live camera matcher.
+    public func chordPartners(for index: Int) -> [String] {
+        guard zones.indices.contains(index) else { return [] }
+        return zones.filter { zones[index].canPair(with: $0) }.map(\.name)
+    }
+
     /// Recompute after each guide so the second zone can explain a collision
     /// with the first. Only compare physical targets in this camera view.
     public func guidance(for index: Int) -> [String] {

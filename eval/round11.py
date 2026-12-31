@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 
 from round9_summary import write
@@ -30,7 +29,7 @@ def build(version):
         subprocess.run(["tar", "-xf", "-"], input=archive, cwd=root, check=True)
         for source in ("main.swift", "SceneBench.swift", "Continuous.swift", "Sweep.swift"):
             path = Path("Sources/DrumsEval")/source
-            shutil.copyfile(path, root/path)
+            (root/path).write_bytes(subprocess.check_output(["git", "show", f"8b5d78b:{path}"]))
     subprocess.run(["swift", "build", "-c", "release", "--product", "couch-drums-eval"], check=True, cwd=root)
     return root/".build/release/couch-drums-eval"
 
@@ -55,7 +54,7 @@ def run(version, part, out, skip_build=False):
     replay(binary, version, part, out, BUILD/"trace")
 
 
-def replay(binary, version, part, out, trace_root):
+def replay(binary, version, part, out, trace_root, *, flags=()):
     trace = trace_root/version
     trace.mkdir(exist_ok=True, parents=True)
     if part in ("couch", "varying"):
@@ -63,12 +62,12 @@ def replay(binary, version, part, out, trace_root):
                 "--split", "validation", "--quantum", "64", "--lookahead", "0", "--visual-guide"]
         if part == "varying":
             args.append("--vary-lag")
-        data = subprocess.check_output(args, env=dict(os.environ, COUCH_TRACE=str(trace)))
+        data = subprocess.check_output([*args, *flags], env=dict(os.environ, COUCH_TRACE=str(trace)))
         (out/f"{version}-{part}.csv").write_bytes(data)
         return
 
     def one(name):
-        data = subprocess.check_output([binary, "scenes", "continuous"],
+        data = subprocess.check_output([binary, "scenes", "continuous", *flags],
                                        env=dict(os.environ, COUCH_TRACE=str(trace), COUCH_SCENE=name,
                                                 COUCH_CONFIRM="1" if part == "confirm" else "0"))
         rows = list(csv.DictReader(data.decode().splitlines()))

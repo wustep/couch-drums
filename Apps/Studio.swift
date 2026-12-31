@@ -21,6 +21,7 @@ final class Studio: ObservableObject {
         didSet {
             if oldValue.trigger != setup.trigger || oldValue.zones != setup.zones || oldValue.lag != setup.lag
                 || oldValue.anchor != setup.anchor
+                || oldValue.ensemble != setup.ensemble || oldValue.chordResponse != setup.chordResponse
                 || oldValue.id != setup.id || oldValue.lookAhead != setup.lookAhead
             {
                 anchored = setup.zones

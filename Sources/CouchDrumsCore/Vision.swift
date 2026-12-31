@@ -310,6 +310,7 @@ public final class MotionTracker {
     private var sparse = SparseApproach()
     private var motionMap = SceneMotion()
     private let sources: [LocalSource]
+    private let ensemble: ChordResponse?
     public func visualExample(zone: Int) -> [Float]? {
         guard zones.indices.contains(zone) else { return nil }
         if model == .automatic { return motionMap.vector.isEmpty ? nil : motionMap.vector }
@@ -319,6 +320,7 @@ public final class MotionTracker {
     public init(_ setup: Setup) {
         mixedTriggers = setup.trigger == .fused && setup.zones.contains(where: \.cameraOnly)
         sources = LocalSource.learn(setup.zones)
+        ensemble = setup.ensemble == true && setup.trigger == .fused ? setup.chordResponse ?? .balanced : nil
         original = setup.zones
         zones = setup.zones
         tracks = Array(repeating: Track(), count: zones.count)
@@ -511,7 +513,8 @@ public final class MotionTracker {
             } else if direct.count < 2, direct.allSatisfy({ zones[$0].visual?.isScene == true }) {
                 // Keep two distinct tips, or a clear tip on an unlearned pad.
                 // Regional guesses can still compete with learned patches.
-                let localized = motionMap.locate(zones, fallback: focus, sources: sources, lag: horizon)
+                let localized = motionMap.locate(
+                    zones, fallback: focus, sources: sources, lag: horizon, ensemble: ensemble)
                 focus = localized.zones
                 evidenceByZone = localized.evidence
             }

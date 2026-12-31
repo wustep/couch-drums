@@ -52,13 +52,16 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "record", "free", "saved", "practice", "guide", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "record", "free", "saved", "practice", "guide", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "settings", "connect", "paired"])
             {
                 studio.learningZone = view == "guide" ? setup.zones.firstIndex { $0.id == "snare" } : nil
                 studio.guideTaps = view == "guide" ? 3 : 0
                 let connect = view == "connect" || view == "paired"
-                let settings = view == "settings" || view == "practice" || connect
+                let settings = ["settings", "practice", "ensemble"].contains(view) || connect
+                studio.setup.ensemble = view == "ensemble" ? true : nil
+                let page: StudioSettings.Page = connect ? .connect : view == "practice" ? .practice
+                    : view == "ensemble" ? .playing : .audio
                 // Synthetic responses are only used to lay out preview states.
                 let demo = GuidedPattern(playtest: setup, quick: true)
                 var replies = Array(demo.prompts.dropLast(2))
@@ -86,7 +89,7 @@ struct Render {
                 let wide = view == "landscape"
                 let canvas = Group {
                     if settings {
-                        StudioSettings(studio: studio, compact: phone, showConnect: connect, showPractice: view == "practice")
+                        StudioSettings(studio: studio, compact: phone, initialPage: page)
                     } else {
                         Console(studio: studio, compact: phone)
                     }

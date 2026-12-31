@@ -2,7 +2,7 @@
 
 Play a couch, desk, stack of books or floor with sticks, hands or feet. The Mac and iPhone apps share a Swift package, a native audio engine, a polygon editor and the same setup files. Tap the illustrated pads to try the kits without enabling the camera.
 
-**[Round 12 results](eval/ROUND-12.md) · release blocked.** With 50 ms of camera delay, guided vision improved from 87 to 134 correct notes out of 210 on the dense couch clip. Zero-delay chords improved from 7 to 9 of 24. None completed at 50 or 80 ms. All 15 continuous indoor replays were unchanged, including false triggers on scrapes. [Test in your own room](#check-accuracy-and-record-a-playtest) with a six-tap guide. R11 guides still work.
+**[Round 13 results](eval/ROUND-13.md) · release blocked.** At 50 ms of camera delay, guided vision got 137 of 210 notes right on the edited couch clip, up from 87 in R11. On four new private tabletop excerpts it got just 61 of 160 at native timing. The opt-in Ensemble tracker can recover quieter chords at the cost of stray notes. [Test in your own room](#check-accuracy-and-record-a-playtest) with a six-tap guide. R11 guides still work.
 
 ## Build and launch
 
@@ -40,6 +40,8 @@ xcodebuild -project CouchDrums.xcodeproj -scheme CouchDrumsIOS -configuration Re
   -derivedDataPath build/DerivedPhone -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 cmp Apps/PrivacyInfo.xcprivacy build/DerivedPhone/Build/Products/Release-iphoneos/CouchDrumsIOS.app/PrivacyInfo.xcprivacy
 ```
+
+After building both apps and the Release evaluator, run `python3 eval/check_bundles.py --device-app build/DerivedPhone/Build/Products/Release-iphoneos/CouchDrumsIOS.app` to check the device and simulator identifiers, privacy manifests and export key alongside the Mac build.
 
 ### iPhone Simulator
 
@@ -118,6 +120,18 @@ bin="$(swift build -c release --show-bin-path)/couch-drums-eval"
 `./scripts/evaluate.sh` runs Release tests, synthetic comparisons and the fixture comparison. Add `--matrix` to print the actual timing assignment by reference zone, including dropped labels, extra predictions and complete simultaneous groups. The additional `synthetic --challenge` scenes mix irregular intervals and kick-plus-hand pairs. The separate latency command uses the default mic and speakers and saves no audio. Five clicks calibrate the median return delay and level. The command checks all 12 triggered responses against that delay and exits with an error on missing or off-time responses. The drop count covers application queues. Grant mic permission to the requesting process. Use a quiet room and an audible, comfortable volume. macOS buffer changes are device-wide. The app restores the prior size on normal stop if nobody else has changed it. The aggregate comparison uses distinct default input and output devices, creates a private aggregate, destroys it on exit and checks the default routes and buffer sizes. It does not set a new default device or change microphone mode.
 
 In fixture and session replay the camera alone routes notes. The rendered soundtrack supplies onset timing and velocity. The shared `automatic` tracker compares current and preceding motion with each guided surface. An extra guided voice needs movement in the current frame. Sparse scenes retain geometric tip tracking. Zoned precision divides correctly timed, correctly assigned voices by **all emissions**. Zoned recall divides by **all reference strikes**. Per-zone recall includes misses. Raw onset F1 compares detected times with distinct impact groups.
+
+### Round 13 multi-limb evaluation
+
+For the experimental chord tracker, choose **Mic + camera**, learn at least two separate zones and enable **Settings → Playing → Chord tracking → Ensemble**. Start with Balanced. Try Strict when one motion plays twice or Open when a soft partner disappears. The mode and response are saved per setup. Existing setups keep their original setting.
+
+The [paired report](eval/ROUND-13.md) separates the dense couch video, all 15 indoor controls, five generated rooms and four private excerpts. It compares the archived R11 and R12 engines with both current modes. The checked-in scores can be audited without any media. To generate just the new synthetic inputs and replay them, run the following with Python 3.11+, NumPy and Pillow.
+
+```sh
+python3 -m unittest discover -s eval -p 'test_*.py'
+python3 eval/r13_synthetic.py
+python3 eval/round13.py --parts synthetic
+```
 
 ### Round 12 camera delay and chords
 

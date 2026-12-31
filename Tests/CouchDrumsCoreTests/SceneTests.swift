@@ -155,6 +155,23 @@ final class SceneTests: XCTestCase {
         return zones
     }
 
+    func testExpiredTrajectoryLosesWeightAndRequiresIndependentAttack() {
+        XCTAssertEqual(SceneMotion.historyWeight(age: 0, locality: 1), 0)
+        XCTAssertEqual(SceneMotion.historyWeight(age: 1 / 60, locality: 1), 0.5, accuracy: 0.001)
+        XCTAssertEqual(SceneMotion.historyWeight(age: 0.05, locality: 1), 1)
+        XCTAssertEqual(SceneMotion.historyWeight(age: 0.104, locality: 1), 0.5, accuracy: 0.001)
+        XCTAssertEqual(SceneMotion.historyWeight(age: 0.08, locality: 0), 0)
+        func eligible(_ attack: Float, _ approach: Float, locality: Float = 1) -> Bool {
+            SceneMotion.supportsPartner(attack: attack, local: approach, locality: locality, freshness: 0.5 * locality)
+        }
+        XCTAssertFalse(eligible(0, 1))
+        XCTAssertFalse(eligible(0.39, 1))
+        XCTAssertFalse(eligible(0.46, 0.45))
+        XCTAssertTrue(eligible(0.46, 0.6))
+        XCTAssertTrue(eligible(0.6, 0))
+        XCTAssertFalse(eligible(0.46, 1, locality: 0))
+    }
+
     func testLateFrameCanRankAPausedStrokeButCannotAddItToAChord() throws {
         let zones = try partialKit(paused: true)
         let sources = LocalSource.learn(zones)

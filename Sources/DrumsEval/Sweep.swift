@@ -59,7 +59,7 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
             if calibrated, let split {
                 take.session.labels = []
                 if guideOnsets == nil { guideOnsets = try pipeline.run(take).onsets }
-                accepted = try couchGuide(
+                accepted = try learnFromSingles(
                     &take, dev: split.select(labels, .dev),
                     onsets: guideOnsets!.filter { $0 + max(0.005, take.session.setup.lookAhead) < split.boundary },
                     lag: Double(ms) / 1000)
@@ -209,7 +209,7 @@ private func blocks(_ score: Score, pipeline: Evaluation, start: Double, end: Do
 // The clip contains no prompted calibration take. Use only isolated,
 // labelled prefix opportunities as prompts. No waveform or velocity is
 // passed into this path. Unfinished guides stay cold, including rare pads.
-private func couchGuide(_ take: inout Replay, dev: [Hit], onsets: [Double], lag: Double) throws -> [Int] {
+func learnFromSingles(_ take: inout Replay, dev: [Hit], onsets: [Double], lag: Double) throws -> [Int] {
     let groups = Dictionary(grouping: dev, by: \.time)
     let setup = take.session.setup
     guard setup.learnedSurfaces == 0, setup.lookAhead == 0 || args.contains("--r9") else {

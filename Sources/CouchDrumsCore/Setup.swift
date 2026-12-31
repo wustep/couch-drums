@@ -35,6 +35,13 @@ public enum Trigger: String, Codable, CaseIterable, Sendable {
     case camera = "Camera only"
 }
 
+/// How much independent movement a second or third voice needs in Ensemble.
+public enum ChordResponse: String, Codable, CaseIterable, Sendable {
+    case strict = "Strict"
+    case balanced = "Balanced"
+    case open = "Open"
+}
+
 public struct Calibration: Codable, Equatable, Sendable {
     public var soft: Float
     public var hard: Float
@@ -127,6 +134,8 @@ public struct Setup: Identifiable, Codable, Equatable, Sendable {
     public var retrigger: Double?
     public var rejectSpeaker: Bool?
     public var useSurfaceAudio: Bool?
+    public var ensemble: Bool?
+    public var chordResponse: ChordResponse?
     public var lookAhead = 0.0
     public var lag = 0.0
     #if os(macOS)

@@ -96,6 +96,8 @@ extension Setup {
         retrigger = nil
         rejectSpeaker = nil
         useSurfaceAudio = nil
+        ensemble = nil
+        chordResponse = nil
         bleedDelay = base.bleedDelay
         bleedGain = base.bleedGain
         anchor = true

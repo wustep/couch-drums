@@ -24,12 +24,15 @@ let usage = """
     couch-drums-eval guided-check NEW_DIRECTORY
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
     couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control|home|indoor|continuous [DIRECTORY]
+    couch-drums-eval multi-limb DIRECTORY [--ensemble]   # frozen guide and scored suffix, four delays
+    --ensemble   # also available for fixture, session and scenes continuous
     couch-drums-eval greatest-hits DIRECTORY   # original Greatest Hits mic WAV and footage
     couch-drums-eval surfaces   # separate synthetic impact experiment
     couch-drums-eval sensor-check   # local Bonjour pairing and 32 quiet test hits
     couch-drums-eval latency [32] [--aggregate]   # uses the mic and plays quiet test clicks
     """
-let args = Array(CommandLine.arguments.dropFirst())
+let ensembleRequested = CommandLine.arguments.dropFirst().contains("--ensemble")
+let args = CommandLine.arguments.dropFirst().filter { $0 != "--ensemble" }
 func option(_ name: String) -> String? {
     guard let index = args.firstIndex(of: name), index + 1 < args.count else { return nil }
     return args[index + 1]
@@ -101,6 +104,7 @@ func report(_ name: String, _ trial: Trial, _ reference: [Hit], audioOnly: Bool 
 func evaluate(_ data: Replay, split: ChronologicalSplit? = nil, parts: [ChronologicalSplit.Part] = [.full]) throws
 {
     var data = data
+    try selectReplayMode(&data.session.setup)
     let source = data.session.source
     let labels = data.session.labels
     let override = option("--delay").flatMap(Double.init)
@@ -195,6 +199,11 @@ func enst(_ path: String, _ txt: String) throws {
     report("ENST-Drums", trial, hits, audioOnly: true)
 }
 do {
+    if ensembleRequested && !["fixture", "session", "multi-limb"].contains(args.first ?? "")
+        && !args.starts(with: ["scenes", "continuous"])
+    {
+        throw BenchError.invalid
+    }
     if args.contains("--blocks") {
         guard args.first == "fixture", args.contains("--sweep"),
             ["validation", "heldout"].contains(option("--split") ?? "")
@@ -213,6 +222,7 @@ do {
         } else {
             try sceneSweep(args[1], root: root)
         }
+    case "multi-limb" where args.count == 2: try multiLimbReplay(at: URL(fileURLWithPath: args[1]))
     case "greatest-hits" where args.count == 2: try greatestHits(URL(fileURLWithPath: args[1]))
     case "surfaces": try surfaceCheck()
     case "sensor-check": try sensorCheck()

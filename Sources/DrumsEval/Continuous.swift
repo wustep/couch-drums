@@ -54,7 +54,8 @@ extension SceneRun {
         engine.quantum = 64
         engine.useArrivalTimes = false
         let raw = try engine.run(training).onsets
-        let (setup, accepted) = learn(onsets: raw.filter { $0 < cut }, delay: 0)
+        var (setup, accepted) = learn(onsets: raw.filter { $0 < cut }, delay: 0)
+        try selectReplayMode(&setup)
         var calibrated = play
         calibrated.session.setup = setup
         for i in setup.zones.indices { calibrated.session.setup.zones[i].acoustic = nil }

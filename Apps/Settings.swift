@@ -269,13 +269,13 @@ struct StudioSettings: View {
     @State private var resumeLive = false
     @State private var scannerFailed = false
     @State private var scannedKey: String?
-    init(studio: Studio, compact: Bool, showConnect: Bool = false, showPractice: Bool = false) {
+    init(studio: Studio, compact: Bool, initialPage: Page = .audio) {
         self.studio = studio
         self.compact = compact
-        _page = State(initialValue: showConnect ? .connect : showPractice ? .practice : .audio)
+        _page = State(initialValue: initialPage)
     }
     @State private var reset = false
-    private enum Page: String, CaseIterable {
+    enum Page: String, CaseIterable {
         case audio = "Audio"
         case camera = "Camera"
         case playing = "Playing"
@@ -322,8 +322,11 @@ struct StudioSettings: View {
                 }
                 VStack(spacing: 0) {
                     if studio.preview {
-                        content
-                        Spacer(minLength: 0)
+                        GeometryReader { proxy in
+                            content.fixedSize(horizontal: false, vertical: true)
+                                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                                .clipped()
+                        }
                     } else {
                         ScrollView { content }.scrollIndicators(.hidden).id(page)
                     }
@@ -656,6 +659,63 @@ struct StudioSettings: View {
             }.foregroundStyle(Color.ember)
         }
     }
+    private var chordDetail: String {
+        let zone = studio.zone
+        if zone.cameraOnly { return "Camera-only zones play independently." }
+        guard zone.visual?.isScene == true else { return "Learn motion for \(zone.name) to check its pairs." }
+        let partners = studio.setup.chordPartners(for: studio.selected)
+        guard !partners.isEmpty else {
+            return "No distinct partner for \(zone.name). Separate the outlines or repeat the guide."
+        }
+        return "\(zone.name) can pair with \(partners.formatted())."
+    }
+    private func chordHelp(fused: Bool, learned: Int) -> String {
+        guard fused else {
+            return "Ensemble needs Mic + camera."
+        }
+        guard studio.setup.ensemble == true else {
+            return "Check for up to three strokes at once. Ensemble uses extra camera processing."
+        }
+        guard learned >= 2 else {
+            return "Go live and learn at least two zones with six taps each to use Ensemble."
+        }
+        return "Open can pick up lighter strokes or stray notes. Try Strict if one tap plays two sounds."
+    }
+    @ViewBuilder private var chords: some View {
+        let enabled = studio.setup.ensemble == true
+        let fused = studio.setup.trigger == .fused && !studio.cameraFallback
+        let zones = studio.guideZones
+        let learned = zones.filter { studio.setup.zones[$0].visual?.isScene == true }.count
+        group("Chord tracking") {
+            toggle(
+                "Ensemble",
+                Binding(get: { studio.setup.ensemble == true }, set: { studio.setup.ensemble = $0 })
+            ).disabled(!fused && !enabled)
+            if enabled && fused {
+                rule
+                choice(
+                    ChordResponse.allCases,
+                    Binding(
+                        get: { studio.setup.chordResponse ?? .balanced },
+                        set: { studio.setup.chordResponse = $0 }),
+                    label: { $0.rawValue }
+                ).padding(.vertical, 9)
+                rule
+                HStack {
+                    Text("Motion guides")
+                    Spacer()
+                    Text("\(learned) of \(zones.count)").foregroundStyle(dim).monospacedDigit()
+                }.padding(.vertical, 10).accessibilityElement(children: .combine)
+                if learned < 2 {
+                    action("Learn zones", "hand.tap") { studio.startSurfaceGuide() }.disabled(!studio.canLearn)
+                } else {
+                    Text(chordDetail).font(.caption).foregroundStyle(dim)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                }
+            }
+        }.disabled(studio.busy)
+        Text(chordHelp(fused: fused, learned: learned)).font(.caption).foregroundStyle(dim)
+    }
     @ViewBuilder private var playing: some View {
         group("Trigger") {
             choice(
@@ -675,6 +735,7 @@ struct StudioSettings: View {
         }.disabled(studio.busy)
         Text("More sensitivity lowers the threshold. Look-ahead waits for a newer camera frame and adds delay.")
             .font(.caption).foregroundStyle(dim)
+        chords
         group("Velocity") {
             menu("Zone", studio.zone.name, "skew") {
                 ForEach(studio.setup.zones.indices, id: \.self) { i in
