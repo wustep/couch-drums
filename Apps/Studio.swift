@@ -19,6 +19,9 @@ final class Studio: ObservableObject {
     }
     @Published var setup: Setup {
         didSet {
+            // A different layout or detector setting invalidates a pending comparison,
+            // even if the user later puts the control back in its original position.
+            if checkEpoch != nil && oldValue != setup { checkEpoch = nil }
             if oldValue.id != setup.id || oldValue.zones.map(\.id) != setup.zones.map(\.id) {
                 clearCheck()
             }
@@ -140,6 +143,24 @@ final class Studio: ObservableObject {
     @Published var promptZone: Int?
     @Published var progress: PromptScore?
     @Published private(set) var checkReview: CheckReview?
+    @Published private(set) var micTrial: SensitivityTrial?
+    @Published private(set) var savedTrial = false
+    private var checkEpoch: UUID?
+    private var currentCheck: Bool {
+        canLearn && checkEpoch == epoch
+    }
+    var sensitivityOffer: SensitivityTrial? {
+        guard micTrial == nil, currentCheck, let checkReview else { return nil }
+        return SensitivityTrial(report: checkReview, setup: setup)
+    }
+    var canSaveTrial: Bool {
+        guard !savedTrial, currentCheck, let micTrial, let checkReview else { return false }
+        return micTrial.improved(checkReview)
+    }
+    var activeThreshold: Float {
+        if checking, let micTrial, checkEpoch == epoch { return micTrial.threshold }
+        return setup.threshold
+    }
     var checkResult: PromptScore? { checkReview?.score }
     var checkedPair: Bool { (checkPattern ?? lastCheck)?.restStart != nil }
     var returningToCheck: Bool { afterLearning != nil }
@@ -389,8 +410,10 @@ final class Studio: ObservableObject {
         #endif
         updateClick()
         var active = setup
+        active.threshold = activeThreshold
         if cameraFallback { active.trigger = .camera }
         guard audio.configure(active, muted: muted, calibrating: isCalibrating) else {
+            checkEpoch = nil
             message = "Unable to prepare the drum sounds. Free some memory and choose a kit again."
             return
         }
@@ -635,6 +658,7 @@ final class Studio: ObservableObject {
             if videoReady {
                 // A session has a single frame shape. Finalize the old take
                 // before appending the first differently oriented buffer.
+                checkEpoch = nil
                 if guiding || checking { finishTake() }
                 if isCalibrating { cancelCalibration() }
                 lastFocus = nil
@@ -815,6 +839,9 @@ final class Studio: ObservableObject {
     }
     private func clearCheck() {
         checkReview = nil
+        micTrial = nil
+        checkEpoch = nil
+        savedTrial = false
         lastCheck = nil
         if panel == .checkResults { panel = nil }
     }
@@ -844,6 +871,15 @@ final class Studio: ObservableObject {
     func repeatCheck() {
         if let lastCheck { beginCheck(lastCheck) }
     }
+    func trySensitivity() {
+        guard let trial = sensitivityOffer, let lastCheck else { return }
+        beginCheck(lastCheck, trial: trial)
+    }
+    func saveSensitivity() {
+        guard canSaveTrial, let micTrial else { return }
+        setup.threshold = micTrial.threshold
+        savedTrial = true
+    }
     func relearn(_ id: String) {
         guard canLearn, let lastCheck,
             let index = guideZones.first(where: { setup.zones[$0].id == id })
@@ -853,12 +889,14 @@ final class Studio: ObservableObject {
         learnSurface()
         if learningZone == index { afterLearning = lastCheck }
     }
-    private func beginCheck(_ pattern: GuidedPattern) {
+    private func beginCheck(_ pattern: GuidedPattern, trial: SensitivityTrial? = nil) {
         guard canRecord else { return }
         dismissResult()
         panel = nil
         tutorial = nil
         responses.removeAll()
+        checkEpoch = epoch
+        micTrial = trial
         checking = true
         checkPattern = pattern
         checkStart = hostTime()
@@ -871,6 +909,11 @@ final class Studio: ObservableObject {
         if result.score.prompts > 0 {
             lastCheck = pattern
             checkReview = result
+        } else if let micTrial {
+            // Stopping before the first prompt preserves the original result.
+            lastCheck = pattern
+            checkReview = micTrial.baseline
+            self.micTrial = nil
         }
     }
 
@@ -1100,19 +1143,27 @@ final class Studio: ObservableObject {
         prompt = ""
         message = error.localizedDescription
     }
+    func finishCheck(responses: [Hit], elapsed: Double) {
+        guard let pattern = checkPattern else { return }
+        reviewCheck(pattern, responses: responses, elapsed: elapsed)
+        checking = false
+        checkPattern = nil
+        progress = nil
+        self.responses.removeAll()
+        promptZone = nil
+        prompt = ""
+        configure()
+        if micTrial != nil && currentCheck && checkReview?.finished == true { panel = .checkResults }
+    }
     func finishTake() {
+        if checkPattern != nil {
+            finishCheck(responses: responses, elapsed: hostTime() - checkStart)
+            return
+        }
         defer { configure() }
         promptZone = nil
         prompt = ""
         freePlaying = false
-        if let pattern = checkPattern {
-            reviewCheck(pattern, responses: responses, elapsed: hostTime() - checkStart)
-            checking = false
-            checkPattern = nil
-            progress = nil
-            responses.removeAll()
-            return
-        }
         if countingIn {
             audio.countIn(0)
             countingIn = false

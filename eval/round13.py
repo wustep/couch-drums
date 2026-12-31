@@ -79,13 +79,13 @@ def scenes(part):
     return inputs
 
 
-def new_replay(version, part, flags, out=OUT):
+def new_replay(version, part, flags, out=OUT, *, executable=None):
     def one(folder):
         # Raw private materials, IDs and per-event predictions stay local.
         trace = (folder if part == "private" else BUILD/folder.name) / "trace" / version
         trace.mkdir(parents=True, exist_ok=True)
         digest = input_digest(folder)
-        output = subprocess.check_output([binary(version), "multi-limb", folder, *flags],
+        output = subprocess.check_output([executable or binary(version), "multi-limb", folder, *flags],
                                          env=dict(os.environ, COUCH_TRACE=str(trace)), text=True)
         rows = [json.loads(line) for line in output.splitlines()]
         if [row["lag_ms"] for row in rows] != list(LAGS):

@@ -84,6 +84,7 @@ func multiLimbReplay(at folder: URL, quantum: Int) throws {
         var take = input
         let accepted = try learnFromSingles(
             &take, dev: scene.guide.map(\.hit), onsets: onsets, lag: pipeline.delay)
+        try applyTrialSensitivity(&take.session.setup)
         let trial = try pipeline.run(take)
         let reference = scene.labels.map(\.hit)
         let groups = Dictionary(grouping: reference, by: \.time)
@@ -98,7 +99,7 @@ func multiLimbReplay(at folder: URL, quantum: Int) throws {
         }
         let counts = score.chords()
         let zones = take.session.setup.zones
-        #if GUIDE_REVIEW
+        #if CURRENT_REPLAY
         reportAssignments(score, zones: zones, ms: ms)
         #endif
         let result: [String: Any] = [

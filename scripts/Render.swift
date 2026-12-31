@@ -68,6 +68,49 @@ struct Render {
         print("Pair controller · availability, first cue and return after relearning verified")
     }
 
+    @MainActor static func sensitivityCheck(_ studio: Studio, lower: Bool, repeatTrial: Bool) {
+        let a = studio.setup.zones[0], b = studio.setup.zones[1]
+        let pair = GuidedPattern(alternating: a, and: b)!
+        let original = studio.setup.threshold
+        studio.beginPair(a.id, b.id)
+        var notes = Array(pair.prompts.dropLast(lower ? 0 : 2))
+        if lower { notes.append(Hit(pair.duration - 1, a.id, 60)) }
+        studio.finishCheck(responses: notes, elapsed: pair.duration)
+        precondition(studio.sensitivityOffer?.direction == (lower ? .less : .more))
+        guard repeatTrial else { return }
+        studio.trySensitivity()
+        precondition(studio.checking && studio.activeThreshold == (lower ? original * 2 : original / 2))
+        precondition(studio.setup.threshold == original)
+        studio.finishCheck(responses: pair.prompts, elapsed: pair.duration)
+        precondition(studio.activeThreshold == original && studio.canSaveTrial)
+        precondition(studio.panel == .checkResults)
+    }
+
+    @MainActor static func verifySensitivity() {
+        let studio = Studio(previewSetup: .starter)
+        studio.live = true
+        studio.videoReady = true
+        let original = studio.setup.threshold
+        sensitivityCheck(studio, lower: false, repeatTrial: false)
+        studio.trySensitivity()
+        precondition(studio.checking && studio.activeThreshold == original / 2)
+        studio.finishTake()
+        precondition(studio.sensitivityOffer != nil && studio.activeThreshold == original)
+        sensitivityCheck(studio, lower: false, repeatTrial: true)
+        studio.setup.lookAhead = 0.01
+        studio.setup.lookAhead = 0
+        studio.saveSensitivity()
+        precondition(studio.setup.threshold == original && !studio.savedTrial)
+        sensitivityCheck(studio, lower: true, repeatTrial: true)
+        studio.saveSensitivity()
+        studio.saveSensitivity()
+        precondition(studio.savedTrial && studio.setup.threshold == original * 2 && !studio.canSaveTrial)
+        studio.repeatCheck()
+        precondition(studio.checking && studio.micTrial == nil && studio.activeThreshold == original * 2)
+        studio.finishTake()
+        print("Sensitivity · cancel, restore, stale trial, apply once and repeat verified")
+    }
+
     @MainActor static func verifyLoopControls() {
         let studio = Studio(previewSetup: .couch)
         studio.toggleLoop()
@@ -87,6 +130,7 @@ struct Render {
 
     @MainActor static func main() throws {
         verifyLoopControls()
+        verifySensitivity()
         try verifyPadTake()
         try verifyPairCheck()
         let labels = URL(fileURLWithPath: "eval/labels/couch-drums-labels.json")
@@ -134,8 +178,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "pair-review", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "pair-review", "record", "free", "saved", "practice", "guide", "guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "record", "free", "saved", "practice", "guide", "guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
             {
                 studio.learningZone = view == "guide" ? setup.zones.firstIndex { $0.id == "snare" } : nil
                 let reviewing = view.hasSuffix("guide-review")
@@ -204,8 +248,13 @@ struct Render {
                 studio.live = !manual
                 studio.preferences.padResponse = !manual ? .fixed : view == "center" ? .center : .height
                 let wide = ["landscape", "wide-guide-review", "wide-pads", "wide-beats", "wide-midi", "wide-loop"].contains(view)
+                let micReview = view.contains("mic-")
+                if micReview {
+                    sensitivityCheck(studio, lower: view.hasPrefix("small-"), repeatTrial: view.hasSuffix("comparison"))
+                }
+                let sheet = micReview || view == "pair-review"
                 let canvas = Group {
-                    if view == "pair-review", let report = studio.checkReview {
+                    if sheet, let report = studio.checkReview {
                         CheckResults(studio: studio, report: report, compact: phone)
                     } else if settings {
                         StudioSettings(studio: studio, compact: phone, initialPage: page)
@@ -214,8 +263,8 @@ struct Render {
                     }
                 }
                 .frame(
-                    width: view.hasPrefix("small-") ? 320 : wide ? 844 : phone ? 393 : view == "pair-review" ? 490 : settings ? 770 : 1120,
-                    height: view.hasPrefix("small-") ? 550 : wide ? 390 : phone ? 789 : view == "pair-review" ? 570 : settings ? 708 : 790
+                    width: view.hasPrefix("small-") ? 320 : wide ? 844 : phone ? 393 : sheet ? 490 : settings ? 770 : 1120,
+                    height: view.hasPrefix("small-") ? 550 : wide ? 390 : phone ? 789 : sheet ? 570 : settings ? 708 : 790
                 )
                 .background(Color.console).environment(\.colorScheme, .dark).tint(.ember)
                 let renderer = ImageRenderer(content: canvas)

@@ -56,6 +56,7 @@ extension SceneRun {
         let raw = try engine.run(training).onsets
         var (setup, accepted) = learn(onsets: raw.filter { $0 < cut }, delay: 0)
         try selectReplayMode(&setup)
+        try applyTrialSensitivity(&setup)
         var calibrated = play
         calibrated.session.setup = setup
         for i in setup.zones.indices { calibrated.session.setup.zones[i].acoustic = nil }
@@ -85,7 +86,7 @@ extension SceneRun {
             for (mode, all) in modes {
                 let notes = all.filter { interval.contains($0.time) }
                 let score = Score(reference: refs, predicted: notes)
-                #if GUIDE_REVIEW
+                #if CURRENT_REPLAY
                 if mode == "vision" && span == "full" { reportAssignments(score, zones: setup.zones, ms: 0) }
                 #endif
                 let published = Score(reference: original, predicted: notes)

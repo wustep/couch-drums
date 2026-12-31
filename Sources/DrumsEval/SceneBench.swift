@@ -128,14 +128,14 @@ struct SceneRun {
                 _ = camera.analyze(training.frame(frame), arrival: arrival)
                 frame += 1
             }
-            #if GUIDE_REVIEW
+            #if CURRENT_REPLAY
             guides[prompt.zone].observe(time: t, signature: sound, camera: camera, deadline: t + wait)
             #else
             guides[prompt.zone].observe(time: t, signature: sound, vector: camera.example(at: t + wait))
             #endif
         }
         for i in guides.indices { guides[i].apply(to: &setup.zones[i]) }
-        #if GUIDE_REVIEW
+        #if CURRENT_REPLAY
         reportGuide(guides, setup: setup, lag: delay)
         #endif
         return (setup, guides.map(\.count))

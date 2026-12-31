@@ -19,7 +19,13 @@ struct CheckResults: View {
             }.padding(.horizontal, 20).padding(.vertical, 8)
             Divider()
             if studio.preview {
-                content.frame(maxHeight: .infinity, alignment: .top)
+                // ImageRenderer cannot draw the live scroll view. Constrain its
+                // initial viewport so tall cards never displace the fixed bars.
+                GeometryReader { bounds in
+                    content.fixedSize(horizontal: false, vertical: true)
+                        .frame(width: bounds.size.width, height: bounds.size.height, alignment: .top)
+                        .clipped()
+                }
             } else {
                 ScrollView { content }
             }
@@ -28,10 +34,12 @@ struct CheckResults: View {
                 if !studio.canRecord {
                     Text("Go live with the mic to check again.").font(.callout).foregroundStyle(.secondary)
                 } else {
+                    let saving = studio.canSaveTrial
                     Button {
-                        studio.repeatCheck()
+                        if saving { studio.saveSensitivity() } else { studio.repeatCheck() }
                     } label: {
-                        Label("Check again", systemImage: "arrow.clockwise")
+                        Label(saving ? "Save sensitivity" : "Check again",
+                              systemImage: saving ? "checkmark" : "arrow.clockwise")
                             .font(.headline).foregroundStyle(.black)
                             .frame(maxWidth: .infinity, minHeight: 46)
                             .background(Color.ember, in: Capsule())
@@ -64,6 +72,9 @@ struct CheckResults: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
+            if let trial = studio.micTrial ?? studio.sensitivityOffer {
+                sensitivity(trial)
+            }
             ForEach(report.rows) { row in
                 padRow(row)
             }
@@ -73,6 +84,60 @@ struct CheckResults: View {
             .font(.caption).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func sensitivity(_ trial: SensitivityTrial) -> some View {
+        func percent(_ threshold: Float) -> String {
+            var setup = studio.setup
+            setup.threshold = threshold
+            return "\(Int((100 * setup.sensitivity).rounded()))%"
+        }
+        let ranTrial = studio.micTrial != nil
+        let direction = trial.direction == .more ? "higher" : "lower"
+        let original = trial.baseline.score
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Label("Mic sensitivity", systemImage: "mic").font(.headline)
+                Spacer(minLength: 0)
+                Text("\(percent(trial.original)) → \(percent(trial.threshold))")
+                    .font(.subheadline.monospacedDigit()).fixedSize()
+                    .accessibilityLabel("From \(percent(trial.original)) to \(percent(trial.threshold))")
+            }
+            if ranTrial {
+                if studio.savedTrial {
+                    Label("Saved \(direction) sensitivity.", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(Color.mint)
+                } else if !report.finished {
+                    Text("Trial ended early. Your previous sensitivity is back.")
+                } else {
+                    Text("Before · \(original.correct) right · \(original.prompts - original.hits) missed · \(original.extras) extra")
+                        .monospacedDigit()
+                    if studio.canSaveTrial {
+                        Text("This check went better. Save the change for this setup or choose Done to keep your previous setting.")
+                    } else {
+                        Text("Your previous sensitivity is back. Check again to try a new comparison.")
+                    }
+                }
+            } else {
+                Text(trial.direction == .more
+                    ? "Repeat the same taps with a more sensitive mic. Listen for extra hits."
+                    : "Repeat the same taps with a less sensitive mic. Check for missed taps.")
+                Text("The trial ends after one check.").foregroundStyle(.secondary)
+                trialButton("Try \(direction) sensitivity") { studio.trySensitivity() }
+            }
+        }
+        .font(.callout).fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func trialButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ember)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Color.ember.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(Rectangle())
+        }.buttonStyle(PressStyle())
     }
 
     private func metric(_ label: String, _ value: String, _ tint: Color) -> some View {

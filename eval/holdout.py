@@ -38,9 +38,9 @@ def check_input(folder, digest):
         raise ValueError("Changed holdout inputs")
 
 
-def replay(case, version, executable, *, quantum=64):
+def replay(case, version, executable, *, quantum=64, flags=()):
     folder = case.folder
-    flags = ["--ensemble"] if version == "ensemble" else []
+    flags = [*flags, "--ensemble"] if version == "ensemble" else list(flags)
     if quantum not in (32, 64):
         raise ValueError("Expected 32 or 64 frames")
     if quantum != 64:

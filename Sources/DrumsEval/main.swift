@@ -26,6 +26,7 @@ let usage = """
     couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control|home|indoor|continuous [DIRECTORY]
     couch-drums-eval multi-limb DIRECTORY [--ensemble] [--quantum 32|64]   # frozen guide and scored suffix, four delays
     --quantum 32|64   # also available for scenes continuous, defaults to 64
+    --higher-sensitivity | --lower-sensitivity   # change playback threshold only after learning the guide
     --ensemble   # also available for fixture, session and scenes continuous
     couch-drums-eval greatest-hits DIRECTORY   # original Greatest Hits mic WAV and footage
     couch-drums-eval surfaces   # separate synthetic impact experiment
@@ -33,7 +34,21 @@ let usage = """
     couch-drums-eval latency [32] [--aggregate]   # uses the mic and plays quiet test clicks
     """
 let ensembleRequested = CommandLine.arguments.dropFirst().contains("--ensemble")
-let args = CommandLine.arguments.dropFirst().filter { $0 != "--ensemble" }
+let trialFlags = ["--higher-sensitivity", "--lower-sensitivity"]
+let sensitivityRequest = CommandLine.arguments.dropFirst().filter { trialFlags.contains($0) }
+let args = CommandLine.arguments.dropFirst().filter { $0 != "--ensemble" && !trialFlags.contains($0) }
+
+func applyTrialSensitivity(_ setup: inout Setup) throws {
+    #if CURRENT_REPLAY
+    guard let requested = sensitivityRequest.first else { return }
+    let direction: SensitivityTrial.Direction = requested == trialFlags[0] ? .more : .less
+    guard let threshold = direction.threshold(from: setup.threshold) else { throw BenchError.invalid }
+    setup.threshold = threshold
+    #else
+    guard sensitivityRequest.isEmpty else { throw BenchError.invalid }
+    #endif
+}
+
 func option(_ name: String) -> String? {
     guard let index = args.firstIndex(of: name), index + 1 < args.count else { return nil }
     return args[index + 1]
@@ -211,6 +226,11 @@ func enst(_ path: String, _ txt: String) throws {
     report("ENST-Drums", trial, hits, audioOnly: true)
 }
 do {
+    if !sensitivityRequest.isEmpty {
+        let supported = args.first == "multi-limb" || args.starts(with: ["scenes", "continuous"])
+            || (args.first == "fixture" && args.contains("--sweep") && args.contains("--visual-guide"))
+        guard supported && sensitivityRequest.count == 1 else { throw BenchError.invalid }
+    }
     if ensembleRequested && !["fixture", "session", "multi-limb"].contains(args.first ?? "")
         && !args.starts(with: ["scenes", "continuous"])
     {

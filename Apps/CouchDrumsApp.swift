@@ -426,7 +426,8 @@ struct Console: View {
             HStack(spacing: 8) {
                 Image(systemName: studio.guiding ? "record.circle.fill" : "checkmark.circle")
                     .foregroundStyle(studio.guiding ? Color.ember : .mint)
-                Text(studio.guiding ? "Recording" : studio.checkedPair ? "Pair check" : "Quick check")
+                Text(studio.guiding ? "Recording" : studio.micTrial != nil ? "Mic trial"
+                    : studio.checkedPair ? "Pair check" : "Quick check")
                     .font(.subheadline).foregroundStyle(.secondary).fixedSize()
                 Spacer(minLength: 0)
                 Text(studio.prompt)
