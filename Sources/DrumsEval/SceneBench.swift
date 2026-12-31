@@ -108,7 +108,8 @@ struct SceneRun {
         #endif
     }
 
-    func learn(onsets: [Double], delay: Double, wait: Double = 0) -> (Setup, [Int]) {
+    func learn(onsets: [Double], delay: Double, wait: Double = 0,
+               didAccept: ((Int, Double) -> Void)? = nil) -> (Setup, [Int]) {
         var setup = training.session.setup
         setup.lookAhead = wait
         let camera = LiveAnalyzer(setup)
@@ -129,7 +130,9 @@ struct SceneRun {
                 frame += 1
             }
             #if CURRENT_REPLAY
+            let previous = guides[prompt.zone].count
             guides[prompt.zone].observe(time: t, signature: sound, camera: camera, deadline: t + wait)
+            if guides[prompt.zone].count > previous { didAccept?(prompt.zone, t) }
             #else
             guides[prompt.zone].observe(time: t, signature: sound, vector: camera.example(at: t + wait))
             #endif

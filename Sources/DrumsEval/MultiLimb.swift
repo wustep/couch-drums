@@ -82,10 +82,15 @@ func multiLimbReplay(at folder: URL, quantum: Int) throws {
     for ms in [0, 30, 50, 80] {
         pipeline.delay = Double(ms) / 1000
         var take = input
+        var prompts = [(Int, Double)]()
         let (accepted, sounds) = try learnFromSingles(
-            &take, dev: scene.guide.map(\.hit), onsets: onsets, lag: pipeline.delay)
+            &take, dev: scene.guide.map(\.hit), onsets: onsets, lag: pipeline.delay) { prompts.append(($0, $1)) }
         try applyTrialSensitivity(&take.session.setup)
         let trial = try pipeline.run(take)
+        #if CURRENT_REPLAY
+        let pair = try ProcessInfo.processInfo.environment["COUCH_PAIR_REPLAY"] == "1"
+            ? PairReplay(trial, input: input, prompts: prompts, delay: pipeline.delay, span: span) : nil
+        #endif
         let reference = scene.labels.map(\.hit)
         let groups = Dictionary(grouping: reference, by: \.time)
         let crossings = trial.onsets.filter(span.contains)
@@ -103,7 +108,7 @@ func multiLimbReplay(at folder: URL, quantum: Int) throws {
         reportAssignments(score, zones: zones, ms: ms)
         try compareSurfaces(trial, take: take, sounds: sounds, visual: score, span: span, ms: ms)
         #endif
-        let result: [String: Any] = [
+        var result: [String: Any] = [
             "scene": scene.name, "fps": scene.fps, "lag_ms": ms,
             "accepted": accepted.map(String.init).joined(separator: "|"),
             "visual_profiles": zones.filter { $0.visual?.isScene == true }.count,
@@ -115,6 +120,9 @@ func multiLimbReplay(at folder: URL, quantum: Int) throws {
             "single_extras": singleExtras.count,
             "zones": zones.map { $0.id + "=" + score.detail($0.id) }.joined(separator: "|"),
         ]
+        #if CURRENT_REPLAY
+        if let pair { result["pair"] = try pair.report(against: score) }
+        #endif
         let line = try JSONSerialization.data(withJSONObject: result, options: .sortedKeys)
         print(String(decoding: line, as: UTF8.self))
         if let directory = ProcessInfo.processInfo.environment["COUCH_TRACE"] {

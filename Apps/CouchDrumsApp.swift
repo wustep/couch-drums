@@ -427,7 +427,7 @@ struct Console: View {
                 Image(systemName: studio.guiding ? "record.circle.fill" : "checkmark.circle")
                     .foregroundStyle(studio.guiding ? Color.ember : .mint)
                 Text(studio.guiding ? "Recording" : studio.micTrial != nil ? "Mic trial"
-                    : studio.checkedPair ? "Pair check" : "Quick check")
+                    : studio.timingTrial != nil ? "Timing trial" : studio.checkedPair ? "Pair check" : "Quick check")
                     .font(.subheadline).foregroundStyle(.secondary).fixedSize()
                 Spacer(minLength: 0)
                 Text(studio.prompt)
@@ -445,7 +445,14 @@ struct Console: View {
                     .lineLimit(1).font(.system(size: 13, weight: .medium))
             }
             if !compact { Spacer(minLength: 0) }
-            if studio.canLearn && studio.tutorial == nil {
+            if studio.earlierFrames != nil && studio.canLearn {
+                Button { studio.resetPairTiming() } label: {
+                    Label(compact ? "Earlier" : "Earlier motion", systemImage: "arrow.uturn.backward")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(.mint)
+                        .frame(minHeight: compact ? 44 : 32)
+                }.buttonStyle(PressStyle()).fixedSize()
+                    .help("Turn off earlier motion").accessibilityLabel("Turn off earlier motion")
+            } else if studio.canLearn && studio.tutorial == nil {
                 Button { studio.startSurfaceGuide() } label: {
                     Label("Learn zones", systemImage: "hand.tap").font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color.ember).frame(minHeight: compact ? 44 : 32)

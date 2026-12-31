@@ -242,6 +242,14 @@ public struct Setup: Identifiable, Codable, Equatable, Sendable {
                 pad(.rightKick, 0.7, 0.69, 0.35, 0.3),
             ])
     }
+
+    /// A front-facing pair with a gap down the middle of the table.
+    public static var tablePair: Setup {
+        Setup(name: "Table pair", zones: [
+            pad(.hiHat, 0.26, 0.56, 0.44, 0.72),
+            pad(.snare, 0.74, 0.56, 0.44, 0.72),
+        ])
+    }
 }
 
 public struct Hit: Codable, Equatable, Sendable {

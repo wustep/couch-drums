@@ -126,6 +126,9 @@ public struct MotionResult {
     /// A fresh increase in movement inside a microphone pad. It may
     /// corroborate a soft sound, but can never create a mic onset.
     public internal(set) var approach = false
+    /// Stronger polygon on a two-pad mic setup, before any guide or
+    /// trajectory score. A tied frame has no side.
+    public internal(set) var pairSide: Int?
 }
 
 private struct Mask {
@@ -440,6 +443,14 @@ public final class MotionTracker {
             candidates.append((i, value, direction, motion.bottom))
             tracks[i] = track
         }
+        // Capture the zone index before the geometry sort. Keep ties as
+        // empty observations so missing motion never shifts the frame clock.
+        var pairSide: Int?
+        if model == .automatic, candidates.count == 2, evidence.count == 2, dt <= 0.15,
+            candidates[0].value != candidates[1].value
+        {
+            pairSide = candidates[0].value > candidates[1].value ? candidates[0].index : candidates[1].index
+        }
         // Geometry breaks ties consistently after assignment or display order changes.
         if model == .automatic {
             func before(_ a: Int, _ b: Int) -> Bool {
@@ -545,7 +556,8 @@ public final class MotionTracker {
         let scene = Focus(focus, directContact: directContact, evidence: evidenceByZone)
         return MotionResult(
             focus: focus, scene: scene, strikes: strikes, energy: energy,
-            contact: focus.first.flatMap { tracks[$0].trajectory.predicted(after: lag) }, approach: approach)
+            contact: focus.first.flatMap { tracks[$0].trajectory.predicted(after: lag) }, approach: approach,
+            pairSide: pairSide)
     }
     /// Detect an entering tip in isolation, a downward push at a pedal,
     /// or the first deceleration after a motion peak in a crowded scene.

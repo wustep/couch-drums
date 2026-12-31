@@ -219,7 +219,8 @@ private func blocks(_ score: Score, pipeline: Evaluation, start: Double, end: Do
 // The clip contains no prompted calibration take. Use only isolated,
 // labelled prefix opportunities as prompts. The mic windows come from
 // detected crossings. Unfinished guides stay cold, including rare pads.
-func learnFromSingles(_ take: inout Replay, dev: [Hit], onsets: [Double], lag: Double) throws
+func learnFromSingles(_ take: inout Replay, dev: [Hit], onsets: [Double], lag: Double,
+                      didAccept: ((Int, Double) -> Void)? = nil) throws
     -> (counts: [Int], sounds: [SurfaceSignature?])
 {
     let groups = Dictionary(grouping: dev, by: \.time)
@@ -251,11 +252,13 @@ func learnFromSingles(_ take: inout Replay, dev: [Hit], onsets: [Double], lag: D
         let end = start + Int((0.005 * rate).rounded())
         guard end <= take.mic.count else { throw BenchError.invalid }
         let sound = SurfaceSignature(samples: Array(take.mic[start..<end]), rate: rate)
+        let previous = guides[i].count
         #if CURRENT_REPLAY
         guides[i].observe(time: t, signature: sound, camera: camera, deadline: t + setup.lookAhead)
         #else
         guides[i].observe(time: t, signature: sound, vector: camera.example(at: t + setup.lookAhead))
         #endif
+        if guides[i].count > previous { didAccept?(i, t) }
     }
     // Keep a separate copy for the optional comparison. The visual replay
     // never receives an acoustic template.

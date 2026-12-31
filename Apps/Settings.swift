@@ -134,6 +134,7 @@ struct SettingsSheet: View {
                 Button("Starter · 5 zones") { studio.choose(.starter) }
                 Button("Couch · 9 zones") { studio.choose(.couch) }
                 Button("Tabletop") { studio.choose(.desk) }
+                Button("Table pair · 2 zones") { studio.choose(.tablePair) }
             }
         }
         Section {
@@ -809,6 +810,12 @@ struct StudioSettings: View {
                 ?? zones.first(where: { $0.id != first.id })
         {
             group("Check a pair") {
+                if let count = studio.earlierFrames {
+                    action("Turn off earlier motion (\(count) \(count == 1 ? "frame" : "frames"))", "arrow.uturn.backward") {
+                        studio.resetPairTiming()
+                    }
+                    rule
+                }
                 menu("First pad", studio.checkName(first.id), "1.circle") {
                     ForEach(zones) { zone in
                         Button(studio.checkName(zone.id)) {
@@ -833,6 +840,10 @@ struct StudioSettings: View {
             }
             Text("Go live with the mic. Alternate four taps per pad, then rest for two seconds. Check which pad each tap triggered. No recording is saved.")
                 .font(.caption).foregroundStyle(dim)
+            if PairTimingTrial.supports(studio.setup), studio.earlierFrames == nil {
+                Text("If both pads consistently trigger each other, you may get a second check using earlier motion.")
+                    .font(.caption).foregroundStyle(dim)
+            }
         }
     }
     @ViewBuilder private var practice: some View {

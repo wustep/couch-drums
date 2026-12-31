@@ -111,6 +111,88 @@ struct Render {
         print("Sensitivity · cancel, restore, stale trial, apply once and repeat verified")
     }
 
+    /// Move the intended side three frames before each strike, followed by
+    /// the opposite side. Only synthetic luma enters this controller check.
+    @MainActor static func timingCheck(_ studio: Studio, repeatTrial: Bool) {
+        let pads = studio.setup.zones
+        let pattern = GuidedPattern(alternating: pads[0], and: pads[1])!
+        let reversed = pattern.prompts.enumerated().map { i, cue in Hit(cue.time, pads[1 - i % 2].id, 71) }
+        func frames(trial: Bool) -> Focus {
+            let tracker = MotionTracker(studio.setup)
+            var pixels = [UInt8](repeating: 30, count: 160 * 96)
+            var last: Focus?
+            for (i, cue) in pattern.prompts.enumerated() {
+                for back in (0...4).reversed() {
+                    let time = cue.time - 0.003 - Double(back) * 0.04
+                    let side = back == 3 ? i % 2 : 1 - i % 2
+                    let left = 30 + side * 78
+                    for y in 33..<63 {
+                        for x in left..<(left + 24) { pixels[y * 160 + x] ^= 192 }
+                    }
+                    let frame = GrayFrame(width: 160, height: 96, pixels: pixels, time: time)
+                    let motion = tracker.process(frame)
+                    let choice = studio.previewPairFocus(motion, at: time)
+                    if back == 0 {
+                        precondition(motion.pairSide == side)
+                        if trial { precondition(choice.zones == [i % 2]) }
+                        else { precondition(choice == motion.scene) }
+                    }
+                    last = motion.scene
+                }
+            }
+            return last!
+        }
+        studio.beginPair(pads[0].id, pads[1].id)
+        _ = frames(trial: false)
+        studio.finishCheck(responses: reversed, elapsed: pattern.duration)
+        precondition(studio.timingOffer?.framesBack == 3 && studio.panel == .checkResults)
+        precondition(studio.sensitivityOffer == nil && studio.activeFrameOffset == nil)
+        guard repeatTrial else { return }
+        studio.tryEarlierMotion()
+        precondition(studio.activeFrameOffset == 3 && studio.earlierFrames == nil)
+        let beforeCancel = frames(trial: true)
+        precondition(studio.previewCameraFocus != beforeCancel)
+        studio.finishCheck(responses: [], elapsed: 0)
+        precondition(studio.activeFrameOffset == nil && studio.previewCameraFocus == beforeCancel)
+        studio.tryEarlierMotion()
+        let raw = frames(trial: true)
+        studio.finishCheck(responses: pattern.prompts, elapsed: pattern.duration)
+        precondition(studio.activeFrameOffset == nil && studio.previewCameraFocus == raw)
+        precondition(studio.canUseEarlierMotion && studio.panel == .checkResults)
+    }
+
+    @MainActor static func verifyTiming() throws {
+        let setup = Setup.tablePair
+        try setup.validate()
+        let studio = Studio(previewSetup: setup)
+        studio.live = true
+        studio.videoReady = true
+        timingCheck(studio, repeatTrial: false)
+        studio.tryEarlierMotion()
+        studio.finishTake()
+        precondition(studio.activeFrameOffset == nil && studio.timingOffer != nil)
+        studio.tryEarlierMotion()
+        let pattern = GuidedPattern(alternating: setup.zones[0], and: setup.zones[1])!
+        studio.finishCheck(responses: Array(pattern.prompts.dropLast()), elapsed: pattern.duration)
+        precondition(!studio.canUseEarlierMotion && studio.activeFrameOffset == nil)
+        timingCheck(studio, repeatTrial: true)
+        studio.setup.lookAhead = 0.01
+        studio.setup.lookAhead = 0
+        studio.useEarlierMotion()
+        precondition(studio.earlierFrames == nil)
+        timingCheck(studio, repeatTrial: true)
+        studio.useEarlierMotion()
+        studio.dismissResult()
+        precondition(studio.activeFrameOffset == 3 && studio.setup == setup)
+        studio.resetPairTiming()
+        precondition(studio.activeFrameOffset == nil)
+        timingCheck(studio, repeatTrial: true)
+        studio.useEarlierMotion()
+        studio.stopLive()
+        precondition(studio.earlierFrames == nil && studio.setup == setup)
+        print("Camera timing · causal frame, repeat, restore, expiry and session-only use verified")
+    }
+
     @MainActor static func verifyLoopControls() {
         let studio = Studio(previewSetup: .couch)
         studio.toggleLoop()
@@ -130,6 +212,7 @@ struct Render {
 
     @MainActor static func main() throws {
         verifyLoopControls()
+        try verifyTiming()
         verifySensitivity()
         try verifyPadTake()
         try verifyPairCheck()
@@ -178,8 +261,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "record", "free", "saved", "practice", "guide", "guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "timing-offer", "timing-comparison", "record", "free", "saved", "practice", "guide", "guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
             {
                 studio.learningZone = view == "guide" ? setup.zones.firstIndex { $0.id == "snare" } : nil
                 let reviewing = view.hasSuffix("guide-review")
@@ -252,10 +335,17 @@ struct Render {
                 if micReview {
                     sensitivityCheck(studio, lower: view.hasPrefix("small-"), repeatTrial: view.hasSuffix("comparison"))
                 }
-                let sheet = micReview || view == "pair-review"
+                let timingReview = view.contains("timing-")
+                let sheet = micReview || timingReview || view == "pair-review"
+                let reviewStudio = timingReview ? Studio(previewSetup: .tablePair) : studio
+                if timingReview {
+                    reviewStudio.live = true
+                    reviewStudio.videoReady = true
+                    timingCheck(reviewStudio, repeatTrial: view.hasSuffix("comparison"))
+                }
                 let canvas = Group {
-                    if sheet, let report = studio.checkReview {
-                        CheckResults(studio: studio, report: report, compact: phone)
+                    if sheet, let report = reviewStudio.checkReview {
+                        CheckResults(studio: reviewStudio, report: report, compact: phone)
                     } else if settings {
                         StudioSettings(studio: studio, compact: phone, initialPage: page)
                     } else {

@@ -54,7 +54,12 @@ extension SceneRun {
         engine.quantum = quantum
         engine.useArrivalTimes = false
         let raw = try engine.run(training).onsets
+        #if CURRENT_REPLAY
+        var examples = [(Int, Double)]()
+        var (setup, accepted) = learn(onsets: raw.filter { $0 < cut }, delay: 0) { examples.append(($0, $1)) }
+        #else
         var (setup, accepted) = learn(onsets: raw.filter { $0 < cut }, delay: 0)
+        #endif
         try selectReplayMode(&setup)
         try applyTrialSensitivity(&setup)
         var calibrated = play
@@ -64,6 +69,10 @@ extension SceneRun {
             setup.useSurfaceAudio != true, setup.zones.allSatisfy({ !$0.cameraOnly })
         else { throw BenchError.invalid }
         let trial = try engine.run(calibrated)
+        #if CURRENT_REPLAY
+        let pair = try ProcessInfo.processInfo.environment["COUCH_PAIR_REPLAY"] == "1"
+            ? PairReplay(trial, input: training, prompts: examples, delay: 0, span: full) : nil
+        #endif
         var optIn = setup
         optIn.useSurfaceAudio = true
         let modes = [("vision", trial.hits), ("assisted", assisted(trial, setup: optIn, within: full))]
@@ -88,6 +97,10 @@ extension SceneRun {
                 let score = Score(reference: refs, predicted: notes)
                 #if CURRENT_REPLAY
                 if mode == "vision" && span == "full" {
+                    if let pair, let root = ProcessInfo.processInfo.environment["COUCH_TRACE"] {
+                        let data = try JSONSerialization.data(withJSONObject: pair.report(against: score), options: .sortedKeys)
+                        try data.write(to: URL(fileURLWithPath: root).appendingPathComponent(name + "-pair.json"))
+                    }
                     reportAssignments(score, zones: setup.zones, ms: 0)
                     try compareSurfaces(trial, take: calibrated, sounds: setup.zones.map(\.acoustic),
                                         visual: score, span: interval, ms: 0, prefix: name + "-")

@@ -35,11 +35,14 @@ struct CheckResults: View {
                     Text("Go live with the mic to check again.").font(.callout).foregroundStyle(.secondary)
                 } else {
                     let saving = studio.canSaveTrial
+                    let earlier = studio.canUseEarlierMotion
                     Button {
-                        if saving { studio.saveSensitivity() } else { studio.repeatCheck() }
+                        if earlier { studio.useEarlierMotion() }
+                        else if saving { studio.saveSensitivity() }
+                        else { studio.repeatCheck() }
                     } label: {
-                        Label(saving ? "Save sensitivity" : "Check again",
-                              systemImage: saving ? "checkmark" : "arrow.clockwise")
+                        Label(earlier ? "Use earlier motion" : saving ? "Save sensitivity" : "Check again",
+                              systemImage: saving || earlier ? "checkmark" : "arrow.clockwise")
                             .font(.headline).foregroundStyle(.black)
                             .frame(maxWidth: .infinity, minHeight: 46)
                             .background(Color.ember, in: Capsule())
@@ -72,7 +75,9 @@ struct CheckResults: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
-            if let trial = studio.micTrial ?? studio.sensitivityOffer {
+            if let trial = studio.timingTrial ?? studio.timingOffer {
+                timing(trial)
+            } else if let trial = studio.micTrial ?? studio.sensitivityOffer {
                 sensitivity(trial)
             }
             ForEach(report.rows) { row in
@@ -84,6 +89,32 @@ struct CheckResults: View {
             .font(.caption).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func timing(_ trial: PairTimingTrial) -> some View {
+        let frames = trial.framesBack == 1 ? "1 frame" : "\(trial.framesBack) frames"
+        return VStack(alignment: .leading, spacing: 8) {
+            Label("Camera timing", systemImage: "camera.viewfinder").font(.headline)
+            if studio.timingTrial == nil {
+                Text("Both pads kept triggering each other. Motion \(frames) earlier matched \(trial.earlierCorrect) of 8 taps.")
+                Text("Repeat the same taps to try that timing. The sound won’t wait for another frame.")
+                    .foregroundStyle(.secondary)
+                trialButton("Try earlier motion") { studio.tryEarlierMotion() }
+            } else if !report.finished {
+                Text("The trial ended early. Your usual camera timing is back.")
+            } else {
+                Text("Correct taps   \(trial.baseline.score.correct)/8 → \(report.score.correct)/8")
+                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                if studio.canUseEarlierMotion {
+                    Text("Both pads improved. Use this timing until you stop, edit the setup or record. Choose Done to keep your usual timing.")
+                } else {
+                    Text("Your usual timing is back. Aim for three correct taps per pad with no missed or extra hits.")
+                }
+            }
+        }
+        .font(.callout).fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func sensitivity(_ trial: SensitivityTrial) -> some View {

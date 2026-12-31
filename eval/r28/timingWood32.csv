@@ -1,0 +1,5 @@
+dataset,scene,quantum,lag_ms,accepted,frame_0,frame_1,frame_2,frame_3,shift,expected,emitted,matched,original,corrected,fixed,spoiled,rerouted,vision_trace
+wood,wood-walk,32,0,6|6,0|2,3|4,6|4,4|2,0,40,31,31,12,12,0,0,0,1b821e12a536135ac306fc207f8115809daec13961ddd542ce16155a349dc7cb
+wood,wood-walk,32,30,6|6,2|4,6|4,4|2,3|2,0,40,36,31,22,22,0,0,0,b40183017ab152fb130986865e11adf6f115e7b410dcf940a85c7ace709aedc2
+wood,wood-walk,32,50,6|6,6|4,5|3,3|2,4|3,0,40,39,31,23,23,0,0,0,41d5b8ba7c90cefe0ac7097298950700d4a882a62b7ed6e9b4ef9399e0ec77e4
+wood,wood-walk,32,80,6|6,5|3,3|2,4|2,3|5,0,40,39,31,26,26,0,0,0,16b9fea0e985528726fc4fc8c2a5567a407785a148d4e9386c3951086af88550
