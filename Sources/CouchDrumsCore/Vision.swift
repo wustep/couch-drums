@@ -311,6 +311,9 @@ public final class MotionTracker {
     private var motionMap = SceneMotion()
     private let sources: [LocalSource]
     private let ensemble: ChordResponse?
+    func guideObservation(lag: Double) -> SceneMotion.Observation? {
+        model == .automatic ? motionMap.observation(lag: lag) : nil
+    }
     public func visualExample(zone: Int) -> [Float]? {
         guard zones.indices.contains(zone) else { return nil }
         if model == .automatic { return motionMap.vector.isEmpty ? nil : motionMap.vector }

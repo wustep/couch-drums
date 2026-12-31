@@ -17,6 +17,8 @@ let package = Package(
         .target(name: "CouchDrumsCore", dependencies: ["DrumDSP"]),
         .executableTarget(
             name: "DrumsEval", dependencies: ["CouchDrumsCore"],
+            // Older evaluation archives share the scene loaders but lack the review API.
+            swiftSettings: [.define("GUIDE_REVIEW")],
             linkerSettings: [
                 .unsafeFlags(
                     [

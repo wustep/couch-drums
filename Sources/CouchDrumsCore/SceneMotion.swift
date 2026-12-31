@@ -20,6 +20,31 @@ struct SceneMotion {
     private var sparse: Bool { temporalResolution < 0.001 }
     private(set) var vector = [Float]()
 
+    /// Numeric evidence for one calibration deadline. Never holds the
+    /// locator's source frames, or a history that could include later taps.
+    struct Observation: Sendable {
+        let vector, density: [Float]
+        let vertical: [SIMD2<Float>]
+        let resolution: Float
+        let lag: Double
+
+        func classify(_ zones: [Zone], ensemble: ChordResponse?) -> [Int] {
+            var frame = SceneMotion()
+            frame.vector = vector
+            frame.temporalResolution = resolution
+            frame.vertical = vertical
+            frame.locator = ImpactLocator(density: density)
+            return frame.locate(zones, fallback: [], sources: LocalSource.learn(zones), lag: lag,
+                                ensemble: ensemble).zones
+        }
+    }
+
+    func observation(lag: Double) -> Observation? {
+        guard !vector.isEmpty else { return nil }
+        return Observation(vector: vector, density: locator.density, vertical: sparse ? vertical : [],
+                           resolution: temporalResolution, lag: lag)
+    }
+
     mutating func advance(_ frame: GrayFrame, previous: GrayFrame, exposure: Int) {
         let dt = frame.time - previous.time
         guard dt > 0, dt <= 0.15 else {
@@ -380,6 +405,7 @@ struct LocalSource {
 public struct SurfaceGuide {
     private var sound = [SurfaceSignature]()
     private var motion = [[Float]]()
+    private var observations = [SceneMotion.Observation]()
     private var last = -Double.infinity
     public init() {}
     public private(set) var count = 0
@@ -390,6 +416,35 @@ public struct SurfaceGuide {
         count += 1
         if let signature { sound.append(signature) }
         if let vector, VisualProfile(examples: [vector])?.isScene == true { motion.append(vector) }
+    }
+    public mutating func observe(time: Double, signature: SurfaceSignature?, camera: LiveAnalyzer, deadline: Double) {
+        let sample = camera.sample(at: deadline)
+        let previous = motion.count
+        observe(time: time, signature: signature, vector: sample?.vector)
+        if motion.count > previous, let observation = sample?.observation { observations.append(observation) }
+    }
+
+    /// Compare each camera example to a guide learned without that example.
+    /// A single shared motion winning two or more voices is inconclusive.
+    public func review(in setup: Setup, index: Int) -> GuideReview? {
+        guard complete, setup.zones.indices.contains(index), !setup.zones[index].cameraOnly,
+              observations.count == motion.count, motion.count >= 4,
+              setup.zones.indices.contains(where: {
+                  $0 != index && !setup.zones[$0].cameraOnly && setup.zones[$0].visual?.isScene == true
+              })
+        else { return nil }
+        let response = setup.ensemble == true && setup.trigger == .fused ? setup.chordResponse ?? .balanced : nil
+        var results = [String?]()
+        var zones = setup.zones
+        for i in observations.indices {
+            var rest = motion
+            rest.remove(at: i)
+            guard let held = VisualProfile(examples: rest) else { return nil }
+            zones[index].visual = held
+            let voices = observations[i].classify(zones, ensemble: response)
+            results.append(voices.count == 1 ? zones[voices[0]].id : nil)
+        }
+        return GuideReview(target: zones[index].id, results: results)
     }
     public func apply(to target: inout Zone) {
         guard complete else { return }

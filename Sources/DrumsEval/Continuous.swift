@@ -85,6 +85,9 @@ extension SceneRun {
             for (mode, all) in modes {
                 let notes = all.filter { interval.contains($0.time) }
                 let score = Score(reference: refs, predicted: notes)
+                #if GUIDE_REVIEW
+                if mode == "vision" && span == "full" { reportAssignments(score, zones: setup.zones, ms: 0) }
+                #endif
                 let published = Score(reference: original, predicted: notes)
                 let delay = mode == "vision" ? 0.0 : 0.005
                 let played = Score(reference: refs, predicted: notes.map { Hit($0.time + delay, $0.zone, 0) })

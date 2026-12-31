@@ -85,7 +85,12 @@ final class Studio: ObservableObject {
     @Published var cameraFallback = false
     @Published var padIndex: Int?
     @Published var learningZone: Int?
+    struct GuideWarning {
+        let target, rival: String
+        let votes, reviewed: Int
+    }
     @Published var reviewZone: Int?
+    @Published var guideWarning: GuideWarning?
     @Published var guideTaps = 0
     var guideZones: [Int] { setup.zones.indices.filter { !setup.zones[$0].cameraOnly } }
     var canLearn: Bool { canRecord && setup.trigger == .fused && !cameraFallback && !guideZones.isEmpty }
@@ -878,6 +883,15 @@ final class Studio: ObservableObject {
         selected = guideZones.first { setup.zones[$0].visual?.isScene != true } ?? first
         learnSurface()
     }
+    func checkGuidePair() {
+        guard let i = reviewZone, let warning = guideWarning, !returningToCheck,
+            live, videoReady, audio.hasInput || preview, !sensor, !editing,
+            guideZones.contains(i), setup.zones[i].id == warning.target,
+            guideZones.contains(where: { $0 != i && setup.zones[$0].id == warning.rival })
+        else { return }
+        cancelCalibration()
+        beginPair(warning.target, warning.rival)
+    }
     func continueGuide(retry: Bool = false) {
         guard let current = learningZone ?? reviewZone else { return }
         if let afterLearning {
@@ -913,24 +927,29 @@ final class Studio: ObservableObject {
     private func endLearning() {
         learningZone = nil
         reviewZone = nil
+        guideWarning = nil
         guideTaps = 0
         analyzer.collect(nil)
         surfaceGuide = SurfaceGuide()
     }
     private func learn(_ time: Double, _ signature: SurfaceSignature) {
         guard let i = learningZone, setup.zones.indices.contains(i) else { return }
-        surfaceGuide.observe(time: time, signature: signature, vector: analyzer.example(at: time + setup.lookAhead))
+        surfaceGuide.observe(time: time, signature: signature, camera: analyzer, deadline: time + setup.lookAhead)
         if !surfaceGuide.complete {
             guideTaps = surfaceGuide.count
             return
         }
         var learned = setup.zones[i]
         surfaceGuide.apply(to: &learned)
+        let review = surfaceGuide.review(in: setup, index: i)
         endLearning()
         prompt = ""
         reviewZone = i
         guideTaps = 6
         setup.zones[i] = learned
+        if let review, let rival = review.conflict, let votes = review.wrong[rival] {
+            guideWarning = GuideWarning(target: review.target, rival: rival, votes: votes, reviewed: review.total)
+        }
     }
     func forgetSurface() {
         var edited = setup

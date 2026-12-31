@@ -398,10 +398,25 @@ struct Console: View {
                         Capsule().fill(n < studio.guideTaps ? Color.ember : .white.opacity(0.16)).frame(height: 5)
                     }
                 }.accessibilityElement(children: .ignore).accessibilityLabel("\(studio.guideTaps) of 6 taps")
-                Text(tip ?? (reviewing ? "Six taps saved. Repeat if you move the camera."
-                    : "Tap \(studio.guideTaps + 1) of 6 · Leave half a second between taps."))
-                    .font(.subheadline).foregroundStyle(tip == nil ? Color.white : .ember)
-                    .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+                if reviewing, let warning = studio.guideWarning, warning.target == studio.setup.zones[i].id {
+                    HStack(spacing: 8) {
+                        Text("\(warning.votes) of \(warning.reviewed) taps looked like \(studio.checkName(warning.rival)).")
+                            .font(.subheadline).foregroundStyle(Color.ember)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        if !studio.returningToCheck {
+                            Button { studio.checkGuidePair() } label: {
+                                Text("Check pair").frame(minHeight: compact ? 34 : 22)
+                            }.buttonStyle(.bordered).fixedSize()
+                                .accessibilityHint("End the guide and try eight alternating taps on these two zones.")
+                        }
+                    }.padding(.vertical, 2)
+                } else {
+                    Text(tip ?? (reviewing ? "Six taps saved. Repeat if you move the camera."
+                        : "Tap \(studio.guideTaps + 1) of 6 · Leave half a second between taps."))
+                        .font(.subheadline).foregroundStyle(tip == nil ? Color.white : .ember)
+                        .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+                }
             }.padding(.horizontal, 14).padding(.vertical, 6)
                 .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
         }

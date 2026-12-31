@@ -239,12 +239,19 @@ func learnFromSingles(_ take: inout Replay, dev: [Hit], onsets: [Double], lag: D
         let end = start + Int((0.005 * rate).rounded())
         guard end <= take.mic.count else { throw BenchError.invalid }
         let sound = SurfaceSignature(samples: Array(take.mic[start..<end]), rate: rate)
+        #if GUIDE_REVIEW
+        guides[i].observe(time: t, signature: sound, camera: camera, deadline: t + setup.lookAhead)
+        #else
         guides[i].observe(time: t, signature: sound, vector: camera.example(at: t + setup.lookAhead))
+        #endif
     }
     for i in guides.indices {
         guides[i].apply(to: &take.session.setup.zones[i])
         take.session.setup.zones[i].acoustic = nil
     }
     guard take.session.setup.learnedSurfaces == 0 else { throw BenchError.invalid }
+    #if GUIDE_REVIEW
+    reportGuide(guides, setup: take.session.setup, lag: lag)
+    #endif
     return guides.map(\.count)
 }

@@ -98,6 +98,9 @@ func multiLimbReplay(at folder: URL) throws {
         }
         let counts = score.chords()
         let zones = take.session.setup.zones
+        #if GUIDE_REVIEW
+        reportAssignments(score, zones: zones, ms: ms)
+        #endif
         let result: [String: Any] = [
             "scene": scene.name, "fps": scene.fps, "lag_ms": ms,
             "accepted": accepted.map(String.init).joined(separator: "|"),

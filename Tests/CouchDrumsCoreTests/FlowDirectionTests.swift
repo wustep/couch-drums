@@ -88,4 +88,69 @@ final class FlowDirectionTests: XCTestCase {
         motion.advance(frame(0, after: false, at: 2), previous: b, exposure: 0)
         XCTAssertEqual(motion.match(pads, fallback: [1]), [1])
     }
+
+    func testGuideHoldsOutEachTapAndDoesNotAlterTheSavedProfile() throws {
+        var setup = try Setup(name: "Two hands", zones: guides(scene(1)))
+        let camera = LiveAnalyzer(setup)
+        var guide = SurfaceGuide(), plain = SurfaceGuide()
+        for n in 1...6 {
+            let t = Double(n)
+            _ = camera.reset(setup)
+            camera.collect(0)
+            _ = camera.analyze(frame(1, after: false, at: t - 1 / 30), arrival: t - 1 / 30)
+            _ = camera.analyze(frame(1, after: true, at: t), arrival: t)
+            // This frame is already on the delegate queue but missed the deadline.
+            _ = camera.analyze(frame(0, after: true, at: t + 1 / 30), arrival: t + 1 / 30)
+            plain.observe(time: t, signature: nil, vector: camera.example(at: t))
+            guide.observe(time: t, signature: nil, camera: camera, deadline: t)
+            guide.observe(time: t + 0.1, signature: nil, camera: camera, deadline: t + 0.1)
+            XCTAssertEqual(guide.count, n)
+            if n < 6 { XCTAssertNil(guide.review(in: setup, index: 0)) }
+        }
+        camera.collect(nil)
+        let check = try XCTUnwrap(guide.review(in: setup, index: 0))
+        XCTAssertEqual(check.conflict, "1")
+        XCTAssertEqual(check.wrong, ["1": 6])
+        XCTAssertEqual(check.total, 6)
+        XCTAssertNil(plain.review(in: setup, index: 0))
+        var saved = setup.zones[0], reference = saved
+        guide.apply(to: &saved)
+        plain.apply(to: &reference)
+        XCTAssertEqual(saved, reference)
+        setup.zones.reverse()
+        XCTAssertEqual(guide.review(in: setup, index: 1), check)
+        setup.zones[0].cameraOnly = true
+        XCTAssertNil(guide.review(in: setup, index: 1))
+        setup.zones[0].cameraOnly = false
+        setup.zones[0].forgetGuide()
+        XCTAssertNil(guide.review(in: setup, index: 1))
+        XCTAssertNil(guide.review(in: setup, index: -1))
+    }
+
+    func testMissingOrLateGuideFramesCannotVote() throws {
+        let setup = try Setup(name: "Two hands", zones: guides(scene(1)))
+        let camera = LiveAnalyzer(setup)
+        for valid in [3, 4] {
+            var guide = SurfaceGuide()
+            for n in 1...6 {
+                let t = Double(n)
+                _ = camera.reset(setup)
+                camera.collect(0)
+                _ = camera.analyze(frame(1, after: false, at: t - 1 / 30), arrival: t - 1 / 30)
+                _ = camera.analyze(frame(1, after: true, at: t), arrival: t)
+                guide.observe(time: t, signature: nil, camera: camera, deadline: t + (n > valid ? 0.16 : 0))
+            }
+            XCTAssertTrue(guide.complete)
+            XCTAssertEqual(guide.review(in: setup, index: 0)?.total, valid == 4 ? 4 : nil)
+        }
+    }
+
+    func testOneRivalMustWinAMajorityIncludingUncertainTaps() {
+        let split = GuideReview(target: "a", results: [nil, "b", "b", "b", "a", "c"])
+        XCTAssertNil(split.conflict)
+        XCTAssertEqual(split.uncertain, 1)
+        XCTAssertEqual(split.correct, 1)
+        XCTAssertNil(GuideReview(target: "a", results: ["b", "b", "c", "c"]).conflict)
+        XCTAssertEqual(GuideReview(target: "a", results: ["b", "b", "b", nil, "c"]).conflict, "b")
+    }
 }

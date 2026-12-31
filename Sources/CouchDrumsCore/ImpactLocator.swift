@@ -11,6 +11,10 @@ struct ImpactLocator {
     private var frames: [GrayFrame] = []
     private(set) var density: [Float] = []
 
+    init(density: [Float] = []) {
+        self.density = density
+    }
+
     mutating func advance(_ frame: GrayFrame, previous: GrayFrame) {
         if let last = frames.last,
             last.time != previous.time || last.width != frame.width
