@@ -3,7 +3,7 @@ import Foundation
 
 /// Score the entire post-guide recording. The review ledger is only opened
 /// after the live detector and both routers have finished.
-func continuousReplay(root: String) throws {
+func continuousReplay(root: String, quantum: Int) throws {
     let confirm = ProcessInfo.processInfo.environment["COUCH_CONFIRM"] == "1"
     let manifest = URL(fileURLWithPath: confirm ? "eval/r10/home.json" : "eval/r10/indoor.json")
     let records = try JSONDecoder().decode([Recording].self, from: Data(contentsOf: manifest))
@@ -16,7 +16,7 @@ func continuousReplay(root: String) throws {
     guard !selected.isEmpty else { throw BenchError.invalid }
     print("scene,span,mode,start,end,accepted,visual_profiles,audio_profiles,original,added,other,expected,detected,matched,correct,triggers,onsets_matched,physical_matched,original_matched,original_correct,playback_correct,zones")
     for record in selected {
-        try record.decode(root).continuous(ledger: confirm ? "confirmation" : "review")
+        try record.decode(root).continuous(ledger: confirm ? "confirmation" : "review", quantum: quantum)
     }
 }
 
@@ -44,17 +44,24 @@ extension SceneRun {
         return (targets, other)
     }
 
-    fileprivate func continuous(ledger: String) throws {
+    fileprivate func continuous(ledger: String, quantum: Int) throws {
         guard let cut = prompts.map(\.times.upperBound).max() else { throw BenchError.invalid }
         let full = cut..<(Double(play.mic.count) / play.session.rate)
         guard reference.allSatisfy({ full.contains($0.time) }), play.session.labels.isEmpty else {
             throw BenchError.invalid
         }
         var engine = Evaluation(delay: 0)
-        engine.quantum = 64
+        engine.quantum = quantum
         engine.useArrivalTimes = false
         let raw = try engine.run(training).onsets
-        let (setup, accepted) = learn(onsets: raw.filter { $0 < cut }, delay: 0)
+        #if CURRENT_REPLAY
+        var examples = [(Int, Double)]()
+        var (setup, accepted) = learn(onsets: raw.filter { $0 < cut }, delay: 0) { examples.append(($0, $1)) }
+        #else
+        var (setup, accepted) = learn(onsets: raw.filter { $0 < cut }, delay: 0)
+        #endif
+        try selectReplayMode(&setup)
+        try applyTrialSensitivity(&setup)
         var calibrated = play
         calibrated.session.setup = setup
         for i in setup.zones.indices { calibrated.session.setup.zones[i].acoustic = nil }
@@ -62,6 +69,10 @@ extension SceneRun {
             setup.useSurfaceAudio != true, setup.zones.allSatisfy({ !$0.cameraOnly })
         else { throw BenchError.invalid }
         let trial = try engine.run(calibrated)
+        #if CURRENT_REPLAY
+        let pair = try ProcessInfo.processInfo.environment["COUCH_PAIR_REPLAY"] == "1"
+            ? PairReplay(trial, input: training, prompts: examples, delay: 0, span: full) : nil
+        #endif
         var optIn = setup
         optIn.useSurfaceAudio = true
         let modes = [("vision", trial.hits), ("assisted", assisted(trial, setup: optIn, within: full))]
@@ -84,6 +95,17 @@ extension SceneRun {
             for (mode, all) in modes {
                 let notes = all.filter { interval.contains($0.time) }
                 let score = Score(reference: refs, predicted: notes)
+                #if CURRENT_REPLAY
+                if mode == "vision" && span == "full" {
+                    if let pair, let root = ProcessInfo.processInfo.environment["COUCH_TRACE"] {
+                        let data = try JSONSerialization.data(withJSONObject: pair.report(against: score), options: .sortedKeys)
+                        try data.write(to: URL(fileURLWithPath: root).appendingPathComponent(name + "-pair.json"))
+                    }
+                    reportAssignments(score, zones: setup.zones, ms: 0)
+                    try compareSurfaces(trial, take: calibrated, sounds: setup.zones.map(\.acoustic),
+                                        visual: score, span: interval, ms: 0, prefix: name + "-")
+                }
+                #endif
                 let published = Score(reference: original, predicted: notes)
                 let delay = mode == "vision" ? 0.0 : 0.005
                 let played = Score(reference: refs, predicted: notes.map { Hit($0.time + delay, $0.zone, 0) })

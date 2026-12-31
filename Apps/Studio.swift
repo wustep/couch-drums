@@ -14,13 +14,23 @@ final class Studio: ObservableObject {
         var instrument: Instrument
     }
     enum Panel: String, Identifiable {
-        case sound, setup, settings, welcome
+        case sound, setup, settings, welcome, checkResults
         var id: String { rawValue }
     }
     @Published var setup: Setup {
         didSet {
+            // A different layout or detector setting invalidates a pending comparison,
+            // even if the user later puts the control back in its original position.
+            if oldValue != setup {
+                checkEpoch = nil
+                resetPairTiming()
+            }
+            if oldValue.id != setup.id || oldValue.zones.map(\.id) != setup.zones.map(\.id) {
+                clearCheck()
+            }
             if oldValue.trigger != setup.trigger || oldValue.zones != setup.zones || oldValue.lag != setup.lag
                 || oldValue.anchor != setup.anchor
+                || oldValue.ensemble != setup.ensemble || oldValue.chordResponse != setup.chordResponse
                 || oldValue.id != setup.id || oldValue.lookAhead != setup.lookAhead
             {
                 anchored = setup.zones
@@ -43,6 +53,11 @@ final class Studio: ObservableObject {
     @Published var preferences = StudioPreferences() {
         didSet {
             guard !preview, oldValue != preferences else { return }
+            if preferences.bpm != oldValue.bpm || preferences.beatGrid != oldValue.beatGrid
+                || preferences.showBeatGuide != oldValue.showBeatGuide
+            {
+                beatGuide = BeatGuide()
+            }
             UserDefaults.standard.set(try? JSONEncoder().encode(preferences), forKey: "studio.preferences")
             if preferences.routeDiffers(from: oldValue) && (audio.running || live) {
                 let resume = live
@@ -61,12 +76,27 @@ final class Studio: ObservableObject {
     @Published var tutorial: WalkthroughStep?
     private var watchdog = FrameWatchdog()
     @Published var metronome = false
+    @Published var beatGuide = BeatGuide()
+    var showingBeatGuide: Bool {
+        metronome && preferences.showBeatGuide && !busy && !editing && !sensor && !countingIn
+    }
+    func beatPosition() -> Double? {
+        if preview { return 1.63 }
+        let bpm = preferences.bpm
+        guard let start = audio.beatOrigin(bpm: bpm) else { return nil }
+        return BeatGuide.position(time: hostTime(), origin: start, bpm: bpm)
+    }
     @Published var countingIn = false
     @Published var privacy: AVMediaType?
     @Published var cameraFallback = false
     @Published var padIndex: Int?
     @Published var learningZone: Int?
+    struct GuideWarning {
+        let target, rival: String
+        let votes, reviewed: Int
+    }
     @Published var reviewZone: Int?
+    @Published var guideWarning: GuideWarning?
     @Published var guideTaps = 0
     var guideZones: [Int] { setup.zones.indices.filter { !setup.zones[$0].cameraOnly } }
     var canLearn: Bool { canRecord && setup.trigger == .fused && !cameraFallback && !guideZones.isEmpty }
@@ -98,7 +128,9 @@ final class Studio: ObservableObject {
     #endif
     @Published var cameraLabel = ""
     @Published var message: String?
-    @Published var editing = false
+    @Published var editing = false {
+        didSet { if editing { resetPairTiming() } }
+    }
     @Published var drawing = false
     @Published var vertices: [Point] = []
     @Published var history: [Flash] = []
@@ -115,11 +147,50 @@ final class Studio: ObservableObject {
     @Published var checking = false
     @Published var promptZone: Int?
     @Published var progress: PromptScore?
-    @Published var checkResult: PromptScore?
+    @Published private(set) var checkReview: CheckReview?
+    @Published private(set) var micTrial: SensitivityTrial?
+    @Published private(set) var timingTrial: PairTimingTrial?
+    @Published private(set) var timingOffer: PairTimingTrial?
+    @Published private(set) var earlierFrames: Int?
+    private var pairHistory = PairMotionHistory()
+    private var micResponsesOnly = true
+    private var originalFocus: (scene: Focus, delivery: Double)?
+    private var frameSize: (width: Int, height: Int)?
+    @Published private(set) var savedTrial = false
+    private var checkEpoch: UUID?
+    private var currentCheck: Bool {
+        canLearn && checkEpoch == epoch
+    }
+    var sensitivityOffer: SensitivityTrial? {
+        guard micTrial == nil, timingTrial == nil, currentCheck, let checkReview else { return nil }
+        return SensitivityTrial(report: checkReview, setup: setup)
+    }
+    var canSaveTrial: Bool {
+        guard !savedTrial, currentCheck, let micTrial, let checkReview else { return false }
+        return micTrial.improved(checkReview)
+    }
+    var canUseEarlierMotion: Bool {
+        guard currentCheck, micResponsesOnly, let timingTrial, let checkReview else { return false }
+        return timingTrial.improved(checkReview)
+    }
+    var activeFrameOffset: Int? {
+        guard live, !sensor, !cameraFallback, !editing, !guiding, PairTimingTrial.supports(setup) else { return nil }
+        if checking, checkEpoch == epoch, let timingTrial { return timingTrial.framesBack }
+        return earlierFrames
+    }
+    var activeThreshold: Float {
+        if checking, let micTrial, checkEpoch == epoch { return micTrial.threshold }
+        return setup.threshold
+    }
+    var checkResult: PromptScore? { checkReview?.score }
+    var checkedPair: Bool { (checkPattern ?? lastCheck)?.restStart != nil }
+    var returningToCheck: Bool { afterLearning != nil }
     @Published var savedLabels: Int?
     @Published var exportingMovie = false
     @Published var freePlaying = false
     private var checkPattern: GuidedPattern?
+    private var lastCheck: GuidedPattern?
+    private var afterLearning: GuidedPattern?
     private var checkStart: Double = 0
     private var responses = [Hit]()
     private var dropsAtStart = 0
@@ -131,6 +202,12 @@ final class Studio: ObservableObject {
     @Published var linkStatus = ""
     @Published var pairingCode = ""
     @Published var midiOn = false
+    @Published var padStatus = PadTake.Status.idle
+    @Published var padLoop = PadLoopState.idle
+    var looping: Bool { padLoop != .idle }
+    var loopProgress: Double { preview ? 0.58 : audio.loopProgress }
+    private var padTake = PadTake()
+    private let padDirectory: URL
     @Published var availableDevices: [AVCaptureDevice] = []
     private var midi: MIDISource?
     private var recorder: SessionRecorder?
@@ -163,20 +240,24 @@ final class Studio: ObservableObject {
         receive: { [weak self] packet in
             DispatchQueue.main.async { self?.playRemote(packet) }
         })
-    lazy var camera = DrumCamera { [weak self] frame, arrival in
+    lazy var camera = DrumCamera(onRotation: { [weak self] in
+        DispatchQueue.main.async { [weak self] in self?.resetPairTiming() }
+    }) { [weak self] frame, arrival in
         guard let self else { return }
         let (revision, motion, zones) = self.analyzer.analyze(frame, arrival: arrival)
         DispatchQueue.main.async { [weak self] in
             self?.received(frame, arrival: arrival, revision: revision, motion: motion, zones: zones)
         }
     }
-    init(previewSetup: Setup? = nil) {
+    init(previewSetup: Setup? = nil, padDirectory: URL = URL.documentsDirectory.appending(path: "Couch Drums")) {
+        self.padDirectory = padDirectory
         if let previewSetup {
             preview = true
             library = [previewSetup]
             setup = previewSetup
             anchored = previewSetup.zones
             analyzer = LiveAnalyzer(previewSetup)
+            audio.configure(previewSetup)
             return
         }
         let saved = (try? Data(contentsOf: Self.store)).flatMap {
@@ -200,6 +281,10 @@ final class Studio: ObservableObject {
     var quanta: String { "\(audio.backend) · \(audio.frames) frames · \(Int(audio.outputRate)) Hz" }
     var isCalibrating: Bool { calibrating || padIndex != nil || learningZone != nil || reviewZone != nil }
     var busy: Bool { checking || guiding || isCalibrating || testingEcho || testingLatency }
+    var recordingPads: Bool { padStatus.isRecording }
+    var padsOnly: Bool { !live && !editing && !sensor }
+    var lockMix: Bool { busy || recordingPads || looping }
+    var lockSettings: Bool { guiding || checking || recordingPads || looping }
     var canRecord: Bool { live && videoReady && (audio.hasInput || preview) && !busy && !sensor && !editing }
     var roundTrip: RoundTrip? {
         RoundTrip(input: sessionInput, output: sessionOutput, scheduling: latency)
@@ -321,12 +406,14 @@ final class Studio: ObservableObject {
         guard !countingIn else { return }
         do {
             if enabled && !audio.running { try beginAudio(input: false) }
+            beatGuide = BeatGuide()
             metronome = enabled
             updateClick()
         } catch { message = error.localizedDescription }
     }
     private func updateClick() {
         let enabled = (metronome || countingIn) && !checking && !isCalibrating && !testingLatency && !testingEcho
+        if !showingBeatGuide && !beatGuide.offsets.isEmpty { beatGuide = BeatGuide() }
         audio.controls(preferences, metronome: enabled)
     }
 
@@ -339,6 +426,9 @@ final class Studio: ObservableObject {
         source.resume()
     }
     private func configure() {
+        if (isCalibrating || testingLatency || testingEcho) && (earlierFrames != nil || timingTrial != nil) {
+            resetPairTiming()
+        }
         #if os(iOS)
         let muted = (sensor && linkStatus == "Paired") || isCalibrating
         #else
@@ -346,8 +436,14 @@ final class Studio: ObservableObject {
         #endif
         updateClick()
         var active = setup
+        active.threshold = activeThreshold
         if cameraFallback { active.trigger = .camera }
-        audio.configure(active, muted: muted, calibrating: isCalibrating)
+        guard audio.configure(active, muted: muted, calibrating: isCalibrating) else {
+            checkEpoch = nil
+            resetPairTiming()
+            message = "Unable to prepare the drum sounds. Free some memory and choose a kit again."
+            return
+        }
         let assist = !isCalibrating && !testingEcho && !testingLatency && setup.useSurfaceAudio == true && setup.learnedSurfaces >= 2
         audio.captureSurfaces(active.trigger == .fused && (learningZone != nil || assist))
         if isCalibrating {
@@ -366,6 +462,7 @@ final class Studio: ObservableObject {
         try audio.start(
             input: input, quantum: preferences.buffer, inputUID: preferences.inputUID,
             outputUID: preferences.outputUID)
+        beatGuide = BeatGuide()
         latency = nil
         bufferInterval = nil
         acousticPeak = nil
@@ -390,12 +487,60 @@ final class Studio: ObservableObject {
     func tap(_ index: Int, velocity: Int = 100) {
         guard !busy, setup.zones.indices.contains(index) else { return }
         do {
-            if !audio.running { try beginAudio(input: false) }
-            audio.play(index, velocity: velocity, time: hostTime())
+            if !preview && !audio.running { try beginAudio(input: false) }
+            let time = hostTime()
+            let level = min(127, velocity)
+            guard audio.play(index, velocity: level, time: time), recordingPads else { return }
+            let note = setup.sound.mix(for: setup.zones[index]).instrument.note
+            padTake.record(note: note, velocity: level, time: time)
+            padStatus = padTake.status
+            if padTake.atLimit(time: time) { finishPads() }
         } catch { message = error.localizedDescription }
     }
+    func togglePadRecording() {
+        guard padsOnly, !busy, !looping, panel == nil else { return }
+        switch padStatus {
+        case .recording, .retry:
+            finishPads()
+        case .idle, .saved:
+            dismissResult()
+            padTake.begin(bpm: preferences.bpm)
+            padStatus = padTake.status
+        }
+    }
+    func toggleLoop() {
+        guard padsOnly, !busy, !recordingPads, panel == nil else { return }
+        if looping {
+            guard audio.clearLoop() else {
+                message = "The audio queue is full. Try clearing the loop again."
+                return
+            }
+            padLoop = .idle
+            return
+        }
+        if case .retry = padStatus { return }
+        do {
+            if !preview && !audio.running { try beginAudio(input: false) }
+            guard audio.armLoop(bpm: preferences.bpm) else {
+                message = "Couldn’t start a loop. Check the audio output and try again."
+                return
+            }
+            dismissResult()
+            beatGuide = BeatGuide()
+            padLoop = .armed
+        } catch { message = error.localizedDescription }
+    }
+    private func finishPads() {
+        defer { padStatus = padTake.status }
+        do {
+            try padTake.finish(in: padDirectory)
+        } catch {
+            message = "MIDI couldn’t be saved. The take is still in memory. Retry before quitting. "
+                + error.localizedDescription
+        }
+    }
     func select(_ index: Int) {
-        guard !busy else { return }
+        guard !lockMix else { return }
         selected = index
         panel = .sound
     }
@@ -408,6 +553,7 @@ final class Studio: ObservableObject {
         }
     }
     func toggleLive() {
+        guard !recordingPads, !looping else { return }
         if live {
             stopLive()
             return
@@ -416,6 +562,7 @@ final class Studio: ObservableObject {
         // Do not arm a second microphone while receiving phone hits.
         if sensor { pair() }
         #endif
+        dismissPadResult()
         live = true
         privacy = nil
         epoch = UUID()
@@ -451,6 +598,8 @@ final class Studio: ObservableObject {
         }
     }
     private func startCamera() {
+        resetPairTiming()
+        frameSize = nil
         let token = epoch
         watchdog.start(at: hostTime())
         generation = analyzer.reset(setup)
@@ -468,6 +617,10 @@ final class Studio: ObservableObject {
         }
     }
     func stopLive() {
+        resetPairTiming()
+        if recordingPads { finishPads() }
+        padLoop = .idle
+        afterLearning = nil
         epoch = UUID()
         watchdog.stop()
         tutorial = nil
@@ -487,6 +640,7 @@ final class Studio: ObservableObject {
         padIndex = nil
         cameraFallback = false
         metronome = false
+        beatGuide = BeatGuide()
         sessionInput = nil
         sessionOutput = nil
         #if os(macOS)
@@ -530,10 +684,13 @@ final class Studio: ObservableObject {
     {
         guard live, generation == revision else { return }
         watchdog.received(at: arrival)
+        if let frameSize, frameSize != (frame.width, frame.height) { resetPairTiming() }
+        frameSize = (frame.width, frame.height)
         if !videoReady || aspect != Double(frame.width) / Double(frame.height) {
             if videoReady {
                 // A session has a single frame shape. Finalize the old take
                 // before appending the first differently oriented buffer.
+                checkEpoch = nil
                 if guiding || checking { finishTake() }
                 if isCalibrating { cancelCalibration() }
                 lastFocus = nil
@@ -548,9 +705,10 @@ final class Studio: ObservableObject {
         if !editing && anchored != zones { anchored = zones }
         if !editing && !isCalibrating && !testingLatency && !testingEcho {
             audio.observe(motion, at: arrival)
-            if lastFocus != motion.scene {
-                lastFocus = motion.scene
-                audio.focus(motion.scene, at: arrival)
+            let choice = pairFocus(motion, capture: frame.time, delivery: arrival)
+            if lastFocus != choice {
+                lastFocus = choice
+                audio.focus(choice, at: arrival)
             }
             for strike in motion.strikes
             where setup.zones.indices.contains(strike.zone)
@@ -568,6 +726,12 @@ final class Studio: ObservableObject {
         }
     }
     private func poll() {
+        if let originalFocus, hostTime() - originalFocus.delivery >= 0.15 { restoreCameraFocus() }
+        if looping {
+            let snapshot = audio.padLoop
+            if snapshot != .idle && snapshot != padLoop { padLoop = snapshot }
+        }
+        if recordingPads && padTake.atLimit(time: hostTime()) { finishPads() }
         if live && watchdog.stalled(at: hostTime()) {
             interrupt("No camera frames arrived. Check your camera, then tap Go live.")
             return
@@ -626,7 +790,14 @@ final class Studio: ObservableObject {
                 zone: zone.id, name: zone.name, velocity: event.velocity,
                 time: hostTime(), instrument: setup.sound.mix(for: zone).instrument)
             history = Array((history + [flash]).suffix(32))
+            // Repeats light the pads. Only the player's own strokes are
+            // eligible for timing feedback, MIDI output and capture.
+            if event.looped { continue }
+            if showingBeatGuide, panel == nil, let origin = audio.beatOrigin(bpm: preferences.bpm) {
+                beatGuide.observe(time: event.input, origin: origin, bpm: preferences.bpm, grid: preferences.beatGrid)
+            }
             if checking, event.input >= checkStart {
+                if !event.mic { micResponsesOnly = false }
                 responses.append(Hit(event.input - checkStart, zone.id, event.velocity))
             }
             recorder?.append(event, zone: zone.id)
@@ -672,7 +843,10 @@ final class Studio: ObservableObject {
             if score != progress { progress = score }
         }
         let text: String
-        if let start = pattern.freePlayStart, elapsed >= start {
+        if let start = pattern.restStart, elapsed >= start {
+            if promptZone != nil { promptZone = nil }
+            text = "Rest · \(Int(ceil(pattern.duration - elapsed)))s left"
+        } else if let start = pattern.freePlayStart, elapsed >= start {
             if !freePlaying {
                 freePlaying = true
                 promptZone = nil
@@ -682,37 +856,165 @@ final class Studio: ObservableObject {
             let cue = pattern.prompts[i]
             let index = setup.zones.firstIndex { $0.id == cue.zone }
             if promptZone != index { promptZone = index }
-            let name = index.map { setup.zones[$0].name } ?? cue.zone
+            let name = checkName(cue.zone)
             let action = cue.time - elapsed < 0.075 ? "Tap" : "Ready"
-            text = "\(action) · \(name) · \(i % pattern.repetitions + 1)/\(pattern.repetitions)"
+            let repetition = pattern.restStart == nil ? i % pattern.repetitions : i / 2
+            text = "\(action) · \(name) · \(repetition + 1)/\(pattern.repetitions)"
         } else {
             if promptZone != nil { promptZone = nil }
-            text = checking ? "Checking hits…" : "Free play next"
+            text = pattern.restStart != nil ? "Get ready to rest" : checking ? "Checking hits…" : "Free play next"
         }
         if text != prompt { prompt = text }
     }
 
     func dismissResult() {
-        checkResult = nil
+        clearCheck()
         savedLabels = nil
+        dismissPadResult()
+    }
+    private func clearCheck() {
+        if timingTrial != nil { restoreCameraFocus() }
+        checkReview = nil
+        micTrial = nil
+        timingTrial = nil
+        timingOffer = nil
+        if earlierFrames == nil { pairHistory = PairMotionHistory() }
+        checkEpoch = nil
+        savedTrial = false
+        lastCheck = nil
+        if panel == .checkResults { panel = nil }
+    }
+    private func dismissPadResult() {
+        padTake.dismiss()
+        padStatus = padTake.status
     }
 
+    func checkName(_ id: String) -> String {
+        guard let index = setup.zones.firstIndex(where: { $0.id == id }) else { return id }
+        let name = setup.zones[index].name
+        if setup.zones.contains(where: { $0.name == name && $0.id != id }) {
+            return "\(name) · \(index + 1)"
+        }
+        return name
+    }
     func beginCheck() {
+        beginCheck(GuidedPattern(playtest: setup, quick: true))
+    }
+    func beginPair(_ a: String, _ b: String) {
+        guard let first = setup.zones.first(where: { $0.id == a }),
+            let second = setup.zones.first(where: { $0.id == b }),
+            let pattern = GuidedPattern(alternating: first, and: second)
+        else { return }
+        beginCheck(pattern)
+    }
+    func repeatCheck() {
+        if let lastCheck { beginCheck(lastCheck) }
+    }
+    func trySensitivity() {
+        guard let trial = sensitivityOffer, let lastCheck else { return }
+        beginCheck(lastCheck, trial: trial)
+    }
+    func saveSensitivity() {
+        guard canSaveTrial, let micTrial else { return }
+        setup.threshold = micTrial.threshold
+        savedTrial = true
+    }
+    func tryEarlierMotion() {
+        guard currentCheck, let timingOffer, let lastCheck else { return }
+        beginCheck(lastCheck, timing: timingOffer)
+    }
+    func useEarlierMotion() {
+        guard canUseEarlierMotion, let timingTrial else { return }
+        earlierFrames = timingTrial.framesBack
+        clearCheck()
+    }
+    func resetPairTiming() {
+        if checking && checkedPair { checkEpoch = nil }
+        if earlierFrames != nil { earlierFrames = nil }
+        if timingOffer != nil { timingOffer = nil }
+        if timingTrial != nil { timingTrial = nil }
+        pairHistory = PairMotionHistory()
+        restoreCameraFocus()
+    }
+    private func restoreCameraFocus() {
+        guard let originalFocus else { return }
+        self.originalFocus = nil
+        lastFocus = originalFocus.scene
+        if !isCalibrating && !testingLatency && !testingEcho { audio.focus(originalFocus.scene) }
+    }
+    private func pairFocus(_ motion: MotionResult, capture: Double, delivery: Double, now: Double? = nil) -> Focus {
+        let raw = motion.scene
+        let offset = activeFrameOffset
+        let reviewing = checking && checkedPair && checkEpoch == epoch && micTrial == nil && offset == nil
+        guard (reviewing || offset != nil) && PairTimingTrial.supports(setup) else { return raw }
+        pairHistory.append(capture: capture, delivery: delivery, side: motion.pairSide, reviewing: reviewing)
+        guard let offset else { return raw }
+        let choice = pairHistory.route(raw, at: now ?? hostTime(), framesBack: offset)
+        originalFocus = choice == raw ? nil : (raw, delivery)
+        return choice
+    }
+    #if RENDER_SNAPSHOTS
+    /// Drive the same control-queue path with synthetic camera frames only.
+    func previewPairFocus(_ motion: MotionResult, at time: Double) -> Focus {
+        let arrival = checkStart + time
+        let choice = pairFocus(motion, capture: arrival - 0.02, delivery: arrival, now: arrival)
+        lastFocus = choice
+        return choice
+    }
+    var previewCameraFocus: Focus? { lastFocus }
+    #endif
+    func relearn(_ id: String) {
+        guard canLearn, let lastCheck,
+            let index = guideZones.first(where: { setup.zones[$0].id == id })
+        else { return }
+        selected = index
+        dismissResult()
+        learnSurface()
+        if learningZone == index { afterLearning = lastCheck }
+    }
+    private func beginCheck(_ pattern: GuidedPattern, trial: SensitivityTrial? = nil, timing: PairTimingTrial? = nil) {
         guard canRecord else { return }
         dismissResult()
         panel = nil
         tutorial = nil
         responses.removeAll()
+        micResponsesOnly = true
+        checkEpoch = epoch
+        micTrial = trial
+        timingTrial = timing
         checking = true
-        let pattern = GuidedPattern(playtest: setup, quick: true)
         checkPattern = pattern
         checkStart = hostTime()
         lastPrompt = -1
         configure()
         updatePractice(pattern, elapsed: 0)
     }
+    func reviewCheck(_ pattern: GuidedPattern, responses: [Hit], elapsed: Double) {
+        let result = CheckReview(pattern: pattern, responses: responses, elapsed: elapsed)
+        if result.score.prompts > 0 {
+            lastCheck = pattern
+            checkReview = result
+            if checking, micResponsesOnly, checkEpoch == epoch, earlierFrames == nil,
+                timingTrial == nil, micTrial == nil
+            {
+                timingOffer = PairTimingTrial(setup: setup, pattern: pattern, responses: responses,
+                                              elapsed: elapsed, start: checkStart, history: pairHistory)
+            }
+        } else if let timingTrial {
+            lastCheck = pattern
+            checkReview = timingTrial.baseline
+            timingOffer = timingTrial
+            self.timingTrial = nil
+        } else if let micTrial {
+            // Stopping before the first prompt preserves the original result.
+            lastCheck = pattern
+            checkReview = micTrial.baseline
+            self.micTrial = nil
+        }
+    }
 
     func reanchor() {
+        resetPairTiming()
         setup.zones = anchored
         generation = analyzer.reset(setup)
     }
@@ -721,8 +1023,29 @@ final class Studio: ObservableObject {
         selected = guideZones.first { setup.zones[$0].visual?.isScene != true } ?? first
         learnSurface()
     }
+    func checkGuidePair() {
+        guard let i = reviewZone, let warning = guideWarning, !returningToCheck,
+            live, videoReady, audio.hasInput || preview, !sensor, !editing,
+            guideZones.contains(i), setup.zones[i].id == warning.target,
+            guideZones.contains(where: { $0 != i && setup.zones[$0].id == warning.rival })
+        else { return }
+        cancelCalibration()
+        beginPair(warning.target, warning.rival)
+    }
     func continueGuide(retry: Bool = false) {
         guard let current = learningZone ?? reviewZone else { return }
+        if let afterLearning {
+            let reviewed = reviewZone != nil
+            cancelCalibration()
+            if retry {
+                selected = current
+                learnSurface()
+                if learningZone == current { self.afterLearning = afterLearning }
+            } else if reviewed {
+                beginCheck(afterLearning)
+            }
+            return
+        }
         let next = retry ? current : guideZones.first { $0 > current }
         cancelCalibration()
         guard let next else { return }
@@ -744,24 +1067,29 @@ final class Studio: ObservableObject {
     private func endLearning() {
         learningZone = nil
         reviewZone = nil
+        guideWarning = nil
         guideTaps = 0
         analyzer.collect(nil)
         surfaceGuide = SurfaceGuide()
     }
     private func learn(_ time: Double, _ signature: SurfaceSignature) {
         guard let i = learningZone, setup.zones.indices.contains(i) else { return }
-        surfaceGuide.observe(time: time, signature: signature, vector: analyzer.example(at: time + setup.lookAhead))
+        surfaceGuide.observe(time: time, signature: signature, camera: analyzer, deadline: time + setup.lookAhead)
         if !surfaceGuide.complete {
             guideTaps = surfaceGuide.count
             return
         }
         var learned = setup.zones[i]
         surfaceGuide.apply(to: &learned)
+        let review = surfaceGuide.review(in: setup, index: i)
         endLearning()
         prompt = ""
         reviewZone = i
         guideTaps = 6
         setup.zones[i] = learned
+        if let review, let rival = review.conflict, let votes = review.wrong[rival] {
+            guideWarning = GuideWarning(target: review.target, rival: rival, votes: votes, reviewed: review.total)
+        }
     }
     func forgetSurface() {
         var edited = setup
@@ -783,6 +1111,7 @@ final class Studio: ObservableObject {
             + String(calibration.peaks.count % 2 + 1) + "/2"
     }
     func cancelCalibration() {
+        afterLearning = nil
         endLearning()
         padIndex = nil
         calibrating = false
@@ -802,6 +1131,7 @@ final class Studio: ObservableObject {
     }
     func testLatency() {
         guard canRecord, !testingLatency, !testingEcho else { return }
+        resetPairTiming()
         testingLatency = true
         audio.captureSurfaces(false)
         updateClick()
@@ -867,6 +1197,8 @@ final class Studio: ObservableObject {
     }
     func beginTake() {
         guard canRecord else { return }
+        // Session recordings must reproduce with the saved setup.
+        resetPairTiming()
         dismissResult()
         tutorial = nil
         panel = nil
@@ -911,20 +1243,31 @@ final class Studio: ObservableObject {
         prompt = ""
         message = error.localizedDescription
     }
+    func finishCheck(responses: [Hit], elapsed: Double) {
+        guard let pattern = checkPattern else { return }
+        let wasTimingTrial = timingTrial != nil
+        reviewCheck(pattern, responses: responses, elapsed: elapsed)
+        checking = false
+        if wasTimingTrial { restoreCameraFocus() }
+        if earlierFrames == nil { pairHistory = PairMotionHistory() }
+        checkPattern = nil
+        progress = nil
+        self.responses.removeAll()
+        promptZone = nil
+        prompt = ""
+        configure()
+        if (micTrial != nil || timingOffer != nil || timingTrial != nil) && currentCheck
+            && checkReview?.finished == true { panel = .checkResults }
+    }
     func finishTake() {
+        if checkPattern != nil {
+            finishCheck(responses: responses, elapsed: hostTime() - checkStart)
+            return
+        }
         defer { configure() }
         promptZone = nil
         prompt = ""
         freePlaying = false
-        if let pattern = checkPattern {
-            let score = PromptScore(pattern: pattern, responses: responses, elapsed: hostTime() - checkStart)
-            if score.prompts > 0 { checkResult = score }
-            checking = false
-            checkPattern = nil
-            progress = nil
-            responses.removeAll()
-            return
-        }
         if countingIn {
             audio.countIn(0)
             countingIn = false
@@ -961,6 +1304,7 @@ final class Studio: ObservableObject {
         } catch { endFailedRecording(error) }
     }
     func pair() {
+        guard !recordingPads, !looping else { return }
         if sensor {
             network.stop()
             sensor = false
@@ -982,6 +1326,7 @@ final class Studio: ObservableObject {
         network.connect(code: pairingCode)
         if !live { toggleLive() }
         #endif
+        resetPairTiming()
         sensor = true
         configure()
     }
@@ -1010,6 +1355,7 @@ final class Studio: ObservableObject {
         panel = nil
     }
     func choose(_ new: Setup) {
+        resetPairTiming()
         dismissResult()
         do {
             try new.validate()

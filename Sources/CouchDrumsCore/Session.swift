@@ -51,8 +51,25 @@ public struct GuidedPattern {
     public let prompts: [Hit]
     public let freePlayStart: Double?
     public let repetitions: Int
-    public var duration: Double { freePlayStart.map { $0 + 30 } ?? ((prompts.last?.time ?? 0) + 0.8) }
+    public private(set) var restStart: Double?
+    public var duration: Double {
+        if let restStart { return restStart + 2 }
+        return freePlayStart.map { $0 + 30 } ?? ((prompts.last?.time ?? 0) + 0.8)
+    }
     let radius: Double
+
+    /// Alternate physical zones in selection order, then listen for stray notes.
+    public init?(alternating first: Zone, and second: Zone) {
+        guard first.id != second.id else { return nil }
+        repetitions = 4
+        radius = 0.3
+        freePlayStart = nil
+        let spacing = 0.8
+        prompts = (0..<(2 * repetitions)).map { index in
+            Hit(1.5 + Double(index) * spacing, index.isMultiple(of: 2) ? first.id : second.id, 0)
+        }
+        restStart = prompts.last.map { $0.time + spacing }
+    }
 
     /// Every physical zone gets the same number of prompts, even when two
     /// zones share a drum sound. Leave extra time when changing targets.

@@ -35,7 +35,7 @@ struct SettingsSheet: View {
         switch panel {
         case .setup: return "Setups"
         case .sound: return "Sound & feel"
-        case .settings, .welcome: return "Studio settings"
+        case .settings, .welcome, .checkResults: return "Studio settings"
         }
     }
     private var channel: Binding<Mix> {
@@ -60,7 +60,7 @@ struct SettingsSheet: View {
                 switch panel {
                 case .setup: setups
                 case .sound: mix
-                case .settings, .welcome: EmptyView()
+                case .settings, .welcome, .checkResults: EmptyView()
                 }
             }.formStyle(.grouped)
                 .navigationTitle(title)
@@ -134,6 +134,7 @@ struct SettingsSheet: View {
                 Button("Starter · 5 zones") { studio.choose(.starter) }
                 Button("Couch · 9 zones") { studio.choose(.couch) }
                 Button("Tabletop") { studio.choose(.desk) }
+                Button("Table pair · 2 zones") { studio.choose(.tablePair) }
             }
         }
         Section {
@@ -155,6 +156,10 @@ struct SettingsSheet: View {
             Picker("Kit", selection: sound.kit) {
                 ForEach(Kit.allCases, id: \.self) { kit in Text(kit.rawValue).tag(kit) }
             }.pickerStyle(.segmented)
+            if studio.setup.sound.kit == .felt {
+                Text("Damped drums and short cymbals. Play softly for a brushed attack.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Button("Duplicate setting", systemImage: "plus.square.on.square") {
                 var copy = studio.setup.sound
                 copy.id = UUID()
@@ -264,18 +269,21 @@ struct StudioSettings: View {
     @ObservedObject var studio: Studio
     let compact: Bool
     @State private var page: Page
+    @State private var taps = TapTempo()
+    @State private var firstPad: String?
+    @State private var secondPad: String?
     @State private var copied = false
     @State private var scanning = false
     @State private var resumeLive = false
     @State private var scannerFailed = false
     @State private var scannedKey: String?
-    init(studio: Studio, compact: Bool, showConnect: Bool = false, showPractice: Bool = false) {
+    init(studio: Studio, compact: Bool, initialPage: Page = .audio) {
         self.studio = studio
         self.compact = compact
-        _page = State(initialValue: showConnect ? .connect : showPractice ? .practice : .audio)
+        _page = State(initialValue: initialPage)
     }
     @State private var reset = false
-    private enum Page: String, CaseIterable {
+    enum Page: String, CaseIterable {
         case audio = "Audio"
         case camera = "Camera"
         case playing = "Playing"
@@ -322,8 +330,11 @@ struct StudioSettings: View {
                 }
                 VStack(spacing: 0) {
                     if studio.preview {
-                        content
-                        Spacer(minLength: 0)
+                        GeometryReader { proxy in
+                            content.fixedSize(horizontal: false, vertical: true)
+                                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                                .clipped()
+                        }
                     } else {
                         ScrollView { content }.scrollIndicators(.hidden).id(page)
                     }
@@ -487,7 +498,7 @@ struct StudioSettings: View {
                 } label: {
                     Text(label(option)).foregroundStyle(selected ? .white : dim)
                         .font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                        .frame(maxWidth: .infinity, minHeight: 33)
+                        .frame(maxWidth: .infinity, minHeight: compact ? 44 : 33)
                         .background(
                             selected ? Color.white.opacity(0.16) : Color.clear,
                             in: RoundedRectangle(cornerRadius: 9)
@@ -656,6 +667,63 @@ struct StudioSettings: View {
             }.foregroundStyle(Color.ember)
         }
     }
+    private var chordDetail: String {
+        let zone = studio.zone
+        if zone.cameraOnly { return "Camera-only zones play independently." }
+        guard zone.visual?.isScene == true else { return "Learn motion for \(zone.name) to check its pairs." }
+        let partners = studio.setup.chordPartners(for: studio.selected)
+        guard !partners.isEmpty else {
+            return "No distinct partner for \(zone.name). Separate the outlines or repeat the guide."
+        }
+        return "\(zone.name) can pair with \(partners.formatted())."
+    }
+    private func chordHelp(fused: Bool, learned: Int) -> String {
+        guard fused else {
+            return "Ensemble needs Mic + camera."
+        }
+        guard studio.setup.ensemble == true else {
+            return "Check for up to three strokes at once. Ensemble uses extra camera processing."
+        }
+        guard learned >= 2 else {
+            return "Go live and learn at least two zones with six taps each to use Ensemble."
+        }
+        return "Open can pick up lighter strokes or stray notes. Try Strict if one tap plays two sounds."
+    }
+    @ViewBuilder private var chords: some View {
+        let enabled = studio.setup.ensemble == true
+        let fused = studio.setup.trigger == .fused && !studio.cameraFallback
+        let zones = studio.guideZones
+        let learned = zones.filter { studio.setup.zones[$0].visual?.isScene == true }.count
+        group("Chord tracking") {
+            toggle(
+                "Ensemble",
+                Binding(get: { studio.setup.ensemble == true }, set: { studio.setup.ensemble = $0 })
+            ).disabled(!fused && !enabled)
+            if enabled && fused {
+                rule
+                choice(
+                    ChordResponse.allCases,
+                    Binding(
+                        get: { studio.setup.chordResponse ?? .balanced },
+                        set: { studio.setup.chordResponse = $0 }),
+                    label: { $0.rawValue }
+                ).padding(.vertical, 9)
+                rule
+                HStack {
+                    Text("Motion guides")
+                    Spacer()
+                    Text("\(learned) of \(zones.count)").foregroundStyle(dim).monospacedDigit()
+                }.padding(.vertical, 10).accessibilityElement(children: .combine)
+                if learned < 2 {
+                    action("Learn zones", "hand.tap") { studio.startSurfaceGuide() }.disabled(!studio.canLearn)
+                } else {
+                    Text(chordDetail).font(.caption).foregroundStyle(dim)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                }
+            }
+        }.disabled(studio.busy)
+        Text(chordHelp(fused: fused, learned: learned)).font(.caption).foregroundStyle(dim)
+    }
     @ViewBuilder private var playing: some View {
         group("Trigger") {
             choice(
@@ -675,7 +743,22 @@ struct StudioSettings: View {
         }.disabled(studio.busy)
         Text("More sensitivity lowers the threshold. Look-ahead waits for a newer camera frame and adds delay.")
             .font(.caption).foregroundStyle(dim)
-        group("Velocity") {
+        chords
+        group("Pad velocity") {
+            choice(PadDynamics.allCases, $studio.preferences.padResponse, label: { $0.rawValue })
+                .padding(.vertical, 9)
+            Text(studio.preferences.padResponse.hint)
+                .font(.caption).foregroundStyle(dim)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+            #if os(macOS)
+            if !compact {
+                Text("Hold Option with a pad key for a soft hit or Shift for an accent.")
+                    .font(.caption).foregroundStyle(dim)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+            }
+            #endif
+        }
+        group("Live velocity") {
             menu("Zone", studio.zone.name, "skew") {
                 ForEach(studio.setup.zones.indices, id: \.self) { i in
                     Button(studio.setup.zones[i].name) { studio.selected = i }
@@ -718,6 +801,51 @@ struct StudioSettings: View {
             "Tap each zone six times, half a second apart. These taps set the mic floor and teach motion. Repeat after moving the mic or camera. Optional sound matching needs two zones and adds 5 ms plus processing."
         ).font(.caption).foregroundStyle(dim)
     }
+    @ViewBuilder private var pairCheck: some View {
+        let zones = studio.setup.zones
+        if let first = zones.first(where: { $0.id == firstPad }) ?? zones.first(where: { $0.instrument == .snare })
+            ?? zones.first,
+            let second = zones.first(where: { $0.id == secondPad && $0.id != first.id })
+                ?? zones.first(where: { $0.instrument == .hiHat && $0.id != first.id })
+                ?? zones.first(where: { $0.id != first.id })
+        {
+            group("Check a pair") {
+                if let count = studio.earlierFrames {
+                    action("Turn off earlier motion (\(count) \(count == 1 ? "frame" : "frames"))", "arrow.uturn.backward") {
+                        studio.resetPairTiming()
+                    }
+                    rule
+                }
+                menu("First pad", studio.checkName(first.id), "1.circle") {
+                    ForEach(zones) { zone in
+                        Button(studio.checkName(zone.id)) {
+                            if zone.id == second.id { secondPad = first.id }
+                            firstPad = zone.id
+                        }
+                    }
+                }
+                rule
+                menu("Second pad", studio.checkName(second.id), "2.circle") {
+                    ForEach(zones) { zone in
+                        Button(studio.checkName(zone.id)) {
+                            if zone.id == first.id { firstPad = second.id }
+                            secondPad = zone.id
+                        }
+                    }
+                }
+                rule
+                action("Start pair check", "arrow.left.arrow.right") {
+                    studio.beginPair(first.id, second.id)
+                }.disabled(!studio.canRecord)
+            }
+            Text("Go live with the mic. Alternate four taps per pad, then rest for two seconds. Check which pad each tap triggered. No recording is saved.")
+                .font(.caption).foregroundStyle(dim)
+            if PairTimingTrial.supports(studio.setup), studio.earlierFrames == nil {
+                Text("If both pads consistently trigger each other, you may get a second check using earlier motion.")
+                    .font(.caption).foregroundStyle(dim)
+            }
+        }
+    }
     @ViewBuilder private var practice: some View {
         group("Metronome") {
             toggle("Metronome", Binding(get: { studio.metronome }, set: studio.setMetronome))
@@ -727,11 +855,12 @@ struct StudioSettings: View {
                     "Tempo",
                     Binding(
                         get: { Double(studio.preferences.bpm) },
-                        set: { studio.preferences.bpm = Int($0.rounded()) }), 30...300,
+                        set: { taps = TapTempo(); studio.preferences.bpm = Int($0.rounded()) }), 30...300,
                     "\(studio.preferences.bpm) BPM")
                 HStack(spacing: 0) {
                     ForEach([-1, 1], id: \.self) { step in
                         Button {
+                            taps = TapTempo()
                             studio.preferences.bpm += step
                         } label: {
                             Image(systemName: step == 1 ? "plus" : "minus")
@@ -743,12 +872,41 @@ struct StudioSettings: View {
                 }.buttonStyle(PressStyle()).background(Color.white.opacity(0.06), in: Capsule())
             }
             rule
+            Button {
+                if let bpm = taps.tap(at: ProcessInfo.processInfo.systemUptime) {
+                    studio.preferences.bpm = bpm
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "hand.tap").frame(width: 20)
+                    Text("Tap tempo").fontWeight(.medium)
+                    Spacer()
+                    if taps.count > 0 {
+                        Text(taps.count == 1 ? "Tap again" : "\(studio.preferences.bpm) BPM · \(taps.count) taps")
+                            .foregroundStyle(dim).monospacedDigit()
+                    }
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(PressStyle())
+                .accessibilityHint("Tap at least twice to set beats per minute.")
+            rule
             slider(
                 "Click volume", float($studio.preferences.clickVolume), 0...1,
                 percent(studio.preferences.clickVolume))
             rule
             toggle("Four-beat count-in", $studio.preferences.countIn)
         }.disabled(studio.busy)
+        group("Timing") {
+            toggle("Show beat guide", $studio.preferences.showBeatGuide)
+            if studio.preferences.showBeatGuide {
+                rule
+                choice(BeatGrid.allCases, $studio.preferences.beatGrid, label: { $0.label })
+                    .padding(.vertical, 9)
+            }
+        }
+        Text("Start the metronome to see four beats and the timing of your last 16 strikes. The grid changes the target spacing. Set click volume to zero for a visual pulse.")
+            .font(.caption).foregroundStyle(dim)
+        pairCheck
         group("Playtest") {
             action("Quick check", "checkmark.circle") { studio.beginCheck() }.disabled(!studio.canRecord)
             rule

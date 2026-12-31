@@ -1,4 +1,5 @@
 #include "DrumDSP.h"
+#include <dispatch/dispatch.h>
 #include <stdlib.h>
 #include <stdatomic.h>
 #include <math.h>
@@ -6,14 +7,22 @@
 #include <string.h>
 
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2 && ATOMIC_LLONG_LOCK_FREE == 2, "Requires lock-free atomics");
-enum { layers = 3, alternates = 3, sounds = 27, voices = 40, capacity = 256, history = 1024 };
+enum { layers = 3, alternates = 3, sounds = 36, voices = 40, capacity = 256, history = 1024 };
 typedef struct { float *pcm; int count; double rate; } Sample;
 typedef struct { Sample sample; double position, step; float l, r; } Voice;
 // Normal mode uses a complete visual chord. Only explicit live acoustic
 // calibration diverts an onset to a separate control-thread queue.
-typedef struct { CDChord chord; int velocity; double time, block; float peak; } Command;
+typedef struct { CDChord chord; int velocity; double time, block; float peak; int loop; } Command;
 typedef struct { CDOnset onset; double block, accepted; } Attack;
 typedef struct { _Atomic unsigned head, tail; } Cursor;
+enum { loopCapacity = 128 };
+typedef struct { CDRoute route; int velocity; uint64_t offset; } LoopHit;
+typedef struct {
+    LoopHit hits[loopCapacity];
+    int phase, bpm, count, next;
+    bool full;
+    uint64_t cursor, cycle, boundary;
+} PadLoop;
 
 // Each ring has one producer and one consumer. All indices wrap modulo a
 // power of two. No callback blocks, allocates, calls Swift or releases an object.
@@ -34,6 +43,10 @@ struct CDKit {
     _Atomic float threshold, strikeFloor, bleed, echoGain, master, clickVolume;
     _Atomic double refractory, approach;
     _Atomic int bpm, countCommand, remaining;
+    // A control change invalidates even a render already in flight. The
+    // serial control thread reads only snapshots from its latest request.
+    _Atomic unsigned clockRequest, clockRendered;
+    _Atomic double barOrigin;
     double untilBeat;
     int beatNumber, clickIndex, countLeft, lastTempo;
     bool continueClick, counting;
@@ -51,25 +64,103 @@ struct CDKit {
     Command commands[capacity], focus;
     CDEvent events[capacity];
     CDAudio audio[capacity];
+    uint64_t prepared;
     Sample bank[sounds*layers*alternates];
     // Imported buffers are immutable and retained until engine teardown.
     Sample *custom;
     int customCount, customCapacity;
     unsigned nextVoice, rr[sounds][layers];
     Voice active[voices];
+    PadLoop loop;
+    _Atomic uint64_t loopSnapshot;
     int probeIndex;
     float probePeak;
     double probeStart, measuredAt;
 };
 
+// A struck, damped mode. Precompute the two-pole recurrence once per
+// partial. No trigonometry, random state or synthesis on the render thread.
+typedef struct { double a, b, current, previous; } FeltMode;
+static FeltMode feltMode(double hz, double seconds, double level) {
+    double step=2*M_PI*hz/48000, decay=exp(-6.91/(48000*seconds));
+    return (FeltMode){2*decay*cos(step), -decay*decay, 0, -level*sin(step)/decay};
+}
+static double feltStep(FeltMode *mode) {
+    double next=mode->a*mode->current+mode->b*mode->previous;
+    mode->previous=mode->current;
+    mode->current=next;
+    return mode->previous;
+}
+
+// Felt beaters, a cloth-damped snare and toms, and lightly choked brass.
+// Each stick position changes the relative modes as well as the attack.
+static Sample felt(int drum, int layer, int alt) {
+    static const double pitch[]={56,62,177,139,91,4680,2080,1640,1270};
+    static const double tail[]={.22,.24,.18,.25,.32,.070,.42,.51,.61};
+    bool kick=drum<2, snare=drum==2, brass=drum>=5;
+    double force=.5*layer, position=alt-1;
+    double f=pitch[drum]*(1+.007*position+.023*force);
+    double length=tail[drum]*(.78+.22*force+.018*position);
+    int count=(int)(48000*length);
+    float *data=calloc(count,sizeof(float));
+    if (!data) return (Sample){NULL,0,48000};
+    FeltMode modes[6];
+    if (brass) {
+        static const double ratios[]={.71,1,1.427,1.883,2.431,3.174};
+        for (int j=0;j<6;j++) {
+            double level=(drum==6 ? .29 : .095)*(1+.14*position*(j%2 ? 1 : -1));
+            modes[j]=feltMode(f*ratios[j],length/(1+.25*j),level/(1+.23*j));
+        }
+    } else {
+        modes[0]=feltMode(f,length,snare ? .57 : 1);
+        modes[1]=feltMode(f*1.59,length*.68,.24+.07*position+.09*force);
+        modes[2]=feltMode(f*2.14,length*.44,.15-.04*position+.10*force);
+        // A short, higher head mode gives a rounded pitch drop on impact.
+        modes[3]=feltMode(f*(kick ? 2.65 : 2.92),kick ? .078 : .041,.31+.21*force);
+    }
+
+    uint32_t seed=1681u+drum*5119u+layer*233u+alt*37u;
+    double body=1, tip=1, attack=1, slow=0, fast=0, peak=0;
+    double decay=exp(-6.91/(length*48000)), contact=exp(-6.91/((kick ? .030 : .017)*48000));
+    double rise=exp(-1/((.00026+.00046*(1-force))*48000));
+    for (int i=0;i<count;i++) {
+        seed=seed*1664525u+1013904223u;
+        double noise=seed/2147483648.0-1;
+        slow+=.10*(noise-slow);
+        fast+=(.28+.28*force)*(noise-fast);
+        double grain=fast-slow;
+        double tone=0;
+        for (int j=0;j<(brass ? 6 : 4);j++) tone+=feltStep(&modes[j]);
+        if (brass) {
+            // The ride retains a defined stick tone. Crashes bloom into
+            // filtered noise. The hat closes before a long wash can build.
+            double wash=(drum==6 ? .56 : 1.38)*(grain+.25*force*(noise-fast));
+            tone+=wash*body+(.39+.31*force)*grain*tip;
+        } else {
+            double mallet=kick ? slow : fast;
+            tone+=(.43+.52*force)*mallet*tip;
+            if (snare) tone+=(1.35+.64*force)*grain*body;
+        }
+        double value=(1-attack)*tone;
+        data[i]=(float)value;
+        peak=fmax(peak,fabs(value));
+        body*=decay; tip*=contact; attack*=rise;
+    }
+    double gain=(.46+.12*force)/fmax(peak,1e-8);
+    for (int i=0;i<count;i++) data[i]*=gain;
+    return (Sample){data,count,48000};
+}
+
 // Original modal/noise percussion. Synthesize once, never on a render thread.
 static Sample synth(int kit, int drum, int layer, int alt) {
+    if (kit==3) return felt(drum,layer,alt);
     const double pitch[] = {54,57,186,133,87,6300,3080,2450,2110};
     bool metal = kit==0, electronic = kit==2, cymbal = drum>=5, kick=drum<=1;
     double tail = (double[]){.39,.42,.34,.49,.61,.14,1.45,1.8,2.1}[drum];
     tail *= (electronic ? .78 : 1) * (0.86 + .07*layer);
     int n = (int)(48000*tail);
     float *data = calloc(n,sizeof(float));
+    if (!data) return (Sample){NULL,0,48000};
     double f = pitch[drum]*(1+.009*(alt-1)+.012*layer)*(metal?1.09:electronic?.91:1);
     uint32_t seed = 72191 + 17*drum + alt*513 + layer*31 + kit*473;
     double last = 0, filtered = 0, maxValue = 0;
@@ -104,7 +195,7 @@ static Sample synth(int kit, int drum, int layer, int alt) {
     return (Sample){data,n,48000};
 }
 
-CDKit *cd_create(void) {
+CDKit *cd_createEmpty(void) {
     CDKit *s = calloc(1,sizeof(CDKit));
     mach_timebase_info_data_t info;
     mach_timebase_info(&info);
@@ -114,10 +205,55 @@ CDKit *cd_create(void) {
     s->focus.chord=(CDChord){{.zone=-1},{.zone=-1},{.zone=-1}};
     s->inputRate=s->outputRate=48000;
     cd_settings(s,.018,.004,.18,0,true);
-    for(int i=0;i<sounds*layers*alternates;i++)
-        s->bank[i]=synth(i/81,(i/9)%9,(i/3)%3,i%3);
     return s;
 }
+
+enum { variants = layers * alternates, instruments = 9 };
+static const uint64_t allSounds = (UINT64_C(1) << sounds) - 1;
+typedef struct { CDKit *kit; uint64_t missing; } Preparation;
+
+// One job per velocity layer and alternate. Each job gets a similar mix of
+// long cymbal tails and short drums. Dispatch chooses the actual parallelism.
+static void prepareVariant(void *context, size_t variant) {
+    const Preparation *work=context;
+    for (int sound=0;sound<sounds;sound++) {
+        if (!(work->missing & (UINT64_C(1)<<sound))) continue;
+        work->kit->bank[sound*variants+variant]=synth(
+            sound/instruments,sound%instruments,(int)variant/alternates,(int)variant%alternates);
+    }
+}
+
+uint64_t cd_preparedSounds(const CDKit *s) { return s->prepared; }
+
+bool cd_prepareSounds(CDKit *s, uint64_t mask) {
+    if (mask & ~allSounds) return false;
+    uint64_t missing=mask & ~s->prepared;
+    if (!missing) return true;
+    // Every worker writes disjoint slots that have never been reachable
+    // from a route. Joining them here and publishing via the command ring's
+    // release store lets the callback continue reading old slots unchanged.
+    Preparation work={s,missing};
+    dispatch_apply_f(variants,DISPATCH_APPLY_AUTO,&work,prepareVariant);
+    for (int i=0;i<sounds*variants;i++) {
+        if (!(missing & (UINT64_C(1)<<(i/variants))) || s->bank[i].pcm) continue;
+        // A partially prepared layer must never become playable.
+        for (int j=0;j<sounds*variants;j++) {
+            if (!(missing & (UINT64_C(1)<<(j/variants)))) continue;
+            free(s->bank[j].pcm);
+            s->bank[j]=(Sample){0};
+        }
+        return false;
+    }
+    s->prepared|=missing;
+    return true;
+}
+
+CDKit *cd_create(void) {
+    CDKit *s=cd_createEmpty();
+    cd_prepareSounds(s,allSounds);
+    return s;
+}
+
 void cd_destroy(CDKit *s) {
     for(int i=0;i<sounds*layers*alternates;i++) free(s->bank[i].pcm);
     for(int i=0;i<s->customCount;i++) free(s->custom[i].pcm);
@@ -128,8 +264,11 @@ void cd_prepare(CDKit *s, double inputRate, double outputRate) {
     s->detector=(CDDetector){0};
     s->approach=0;
     s->untilBeat=0; s->clickIndex=480; s->remaining=0; s->countLeft=0;
+    s->barOrigin=NAN;
     s->countCommand=-1; s->lastTempo=0; s->beatNumber=0; s->counting=false;
     s->commandsPos.tail=s->commandsPos.head;
+    s->loop.phase=CDLoopIdle;
+    s->loopSnapshot=0;
     s->focus.chord=(CDChord){{.zone=-1},{.zone=-1},{.zone=-1}};
     s->frames=0; s->inputFrames=0; s->record=false;
     s->lastL=s->lastR=0;
@@ -168,7 +307,14 @@ static bool enqueue(CDKit *s, Command command) {
     PUSH(commands,command);
     return s->commandsPos.head!=before;
 }
+static bool ready(const CDKit *s, CDRoute r) {
+    if (r.zone<0) return true;
+    if (r.sample<0) return false;
+    if (r.sample>=sounds) return r.sample-sounds<s->customCount;
+    return (s->prepared & (UINT64_C(1)<<r.sample))!=0;
+}
 bool cd_scene(CDKit *s, CDChord chord) {
+    if (!ready(s,chord.a) || !ready(s,chord.b) || !ready(s,chord.c)) return false;
     return enqueue(s,(Command){.chord=chord});
 }
 bool cd_focus(CDKit *s, CDRoute a, CDRoute b) {
@@ -176,12 +322,24 @@ bool cd_focus(CDKit *s, CDRoute a, CDRoute b) {
     return cd_scene(s,chord);
 }
 bool cd_play(CDKit *s, CDRoute route, int velocity, double time) {
-    return velocity>0 && enqueue(s,(Command){.chord.a=route,.velocity=velocity,.time=time});
+    return velocity>0 && ready(s,route) && enqueue(s,(Command){.chord.a=route,.velocity=velocity,.time=time});
 }
 bool cd_poll(CDKit *s, CDEvent *event) {
     CDEvent *p=PEEK(events);
     if (!p) return false;
     *event=*p; POP(events); return true;
+}
+bool cd_armLoop(CDKit *s, int bpm) {
+    return bpm>=30 && bpm<=300 && s->outputRate>=1 && isfinite(s->outputRate) &&
+           enqueue(s,(Command){.loop=bpm});
+}
+bool cd_clearLoop(CDKit *s) { return enqueue(s,(Command){.loop=-1}); }
+
+// Only the output callback owns the loop. A single lock-free word publishes
+// a coherent view to both the control poll and the visual playhead.
+CDLoopStatus cd_loopStatus(const CDKit *s) {
+    uint64_t bits=atomic_load_explicit(&s->loopSnapshot,memory_order_relaxed);
+    return (CDLoopStatus){bits&3,(bits>>2)&255,(bits>>10)&1,(bits>>32)/4294967296.0};
 }
 unsigned cd_surfaceMode(CDKit *s, bool enabled) {
     // Each settings change invalidates pending windows on both queues.
@@ -196,6 +354,7 @@ bool cd_readImpact(CDKit *s, CDImpact *impact) {
 }
 const float *cd_impactSamples(const CDImpact *impact) { return impact->pcm; }
 bool cd_routeImpact(CDKit *s, CDRoute route, double time, double block, float peak) {
+    if (!ready(s,route)) return false;
     return enqueue(s,(Command){.chord.a=route,.time=time,.block=block,.peak=peak});
 }
 void cd_record(CDKit *s, bool enable) { s->record=enable; }
@@ -210,15 +369,21 @@ const float *cd_slope(const CDAudio *audio) { return audio->slope; }
 void cd_controls(CDKit *s, float master, double refractory, int bpm, float clickVolume) {
     s->master=fmaxf(0,fminf(1,master));
     s->refractory=fmax(.012,fmin(.18,refractory));
-    s->bpm=(bpm>=30 && bpm<=300) ? bpm : 0;
+    int tempo=(bpm>=30 && bpm<=300) ? bpm : 0;
+    if (tempo!=s->bpm) { s->bpm=tempo; s->clockRequest++; }
     s->clickVolume=fmaxf(0,fminf(1,clickVolume));
 }
 void cd_countIn(CDKit *s,int beats,bool continuous) {
     if(beats < 0 || beats > 16) beats=0;
     s->remaining=beats;
     s->countCommand=beats | (continuous ? 32 : 0);
+    s->clockRequest++;
 }
 int cd_remaining(CDKit *s) { return s->remaining; }
+double cd_beatOrigin(CDKit *s, int bpm) {
+    if (!bpm || bpm!=s->bpm || s->clockRendered!=s->clockRequest) return NAN;
+    return s->barOrigin;
+}
 void cd_mute(CDKit *s, bool mute) { s->muted=mute; }
 void cd_probe(CDKit *s, bool trigger) { s->measure=trigger; s->echo=0; s->echoGain=0; s->probe=true; }
 double cd_echo(CDKit *s) { return s->echo; }
@@ -323,7 +488,7 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
         if (p->count==goal) {PUSH(impacts,*p); p->count=0;}
     }
 }
-static void fire(CDKit *s, CDRoute r, int velocity, float peak, double time, double output, const Attack *attack) {
+static void fire(CDKit *s, CDRoute r, int velocity, float peak, double time, double output, const Attack *attack, bool looped) {
     bool mic=attack!=NULL;
     if (r.zone<0 || r.sample<0 || r.sample>=sounds+s->customCount) return;
     if (mic) velocity=fmaxf(1,cd_velocity(peak,r.soft,r.hard,r.curve));
@@ -340,7 +505,8 @@ static void fire(CDKit *s, CDRoute r, int velocity, float peak, double time, dou
             sample.rate/s->outputRate*exp2(r.tuning/12.0),
             gain*sqrtf(.5f*(1-r.pan)),gain*sqrtf(.5f*(1+r.pan))};
     }
-    CDEvent event={time,output,r.zone,velocity,peak,mic};
+    CDEvent event={.time=time,.output=output,.zone=r.zone,.velocity=velocity,
+                   .peak=peak,.mic=mic,.looped=looped};
     if(attack) {
         event.inputBlock=attack->block;
         event.accepted=attack->accepted;
@@ -348,16 +514,91 @@ static void fire(CDKit *s, CDRoute r, int velocity, float peak, double time, dou
     }
     PUSH(events,event);
 }
+static void mixVoices(CDKit *s, float *left, float *right, int start, int end) {
+    for(int v=0;v<voices;v++) {
+        Voice *a=&s->active[v];
+        for(int i=start;i<end && a->position<a->sample.count-1;i++,a->position+=a->step) {
+            int k=(int)a->position;
+            float f=a->position-k, val=a->sample.pcm[k]*(1-f)+a->sample.pcm[k+1]*f;
+            left[i]+=val*a->l; right[i]+=val*a->r;
+        }
+    }
+}
+
+// Always compute the absolute bar boundary. Rounding a bar to a fixed
+// integer number of frames would drift against the clock at most tempos.
+static uint64_t loopBoundary(const CDKit *s) {
+    return (uint64_t)ceil(s->loop.cycle*240.0*s->outputRate/s->loop.bpm);
+}
+static void loopCommand(CDKit *s, int bpm) {
+    PadLoop *loop=&s->loop;
+    loop->phase=bpm>0 ? CDLoopArmed : CDLoopIdle;
+    loop->bpm=bpm;
+    loop->count=loop->next=0;
+    loop->full=false;
+    loop->cursor=0;
+    loop->cycle=1;
+    atomic_store_explicit(&s->loopSnapshot,loop->phase,memory_order_relaxed);
+}
+static void capturePad(CDKit *s, CDRoute route, int velocity) {
+    PadLoop *loop=&s->loop;
+    if (loop->phase==CDLoopArmed) {
+        loop->phase=CDLoopRecording;
+        loop->boundary=loopBoundary(s);
+        // Align an already enabled click to the player's first downbeat.
+        // Arming a loop never turns on the click.
+        s->untilBeat=0;
+        s->beatNumber=0;
+        s->clickIndex=480;
+    }
+    if (loop->phase!=CDLoopRecording) return;
+    if (loop->count==loopCapacity) { loop->full=true; return; }
+    loop->hits[loop->count++]=(LoopHit){route,velocity,loop->cursor};
+}
+static int renderLoop(CDKit *s, float *left, float *right, int frames, double time) {
+    PadLoop *loop=&s->loop;
+    uint64_t end=loop->cursor+frames;
+    int mixed=0;
+    while (loop->boundary<end) {
+        const LoopHit *hit=&loop->hits[loop->next];
+        uint64_t onset=loop->boundary+hit->offset;
+        if (onset>=end) break;
+        int frame=(int)(onset-loop->cursor);
+        // Render up to this strike before allocating its voice. Even when
+        // stealing the oldest voice, its earlier samples must ring through.
+        if (frame>mixed) mixVoices(s,left,right,mixed,frame);
+        mixed=frame;
+        double at=time+frame/s->outputRate;
+        fire(s,hit->route,hit->velocity,0,at,at,NULL,true);
+        if (++loop->next==loop->count) {
+            loop->next=0;
+            loop->cycle++;
+            loop->boundary=loopBoundary(s);
+        }
+    }
+    loop->cursor=end;
+    double position=end*loop->bpm/(240.0*s->outputRate);
+    if (position>=1) loop->phase=CDLoopPlaying;
+    uint64_t fraction=(uint64_t)((position-floor(position))*4294967296.0);
+    uint64_t bits=loop->phase | (loop->count<<2) | (loop->full<<10) | (fraction<<32);
+    atomic_store_explicit(&s->loopSnapshot,bits,memory_order_relaxed);
+    return mixed;
+}
+
 void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
     s->frames=frames;
     for (int i=0;i<capacity;i++) {
         Command *p=PEEK(commands);
         if(!p) break;
-        if (p->peak>0) {
+        if (p->loop) {
+            loopCommand(s,p->loop);
+        } else if (p->peak>0) {
             Attack a={{p->time,p->peak},p->block,mach_absolute_time()*s->scale};
-            fire(s,p->chord.a,0,p->peak,p->time,time,&a);
-        } else if(p->velocity) fire(s,p->chord.a,p->velocity,0,p->time,time,NULL);
-        else s->focus=*p;
+            fire(s,p->chord.a,0,p->peak,p->time,time,&a,false);
+        } else if(p->velocity) {
+            if (s->loop.phase && p->chord.a.zone>=0) capturePad(s,p->chord.a,p->velocity);
+            fire(s,p->chord.a,p->velocity,0,p->time,time,NULL,false);
+        } else s->focus=*p;
         POP(commands);
     }
     for(int i=0;i<capacity;i++) {
@@ -365,26 +606,25 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
         if(!p || time<p->onset.time+s->lookAhead) break;
         CDChord *chord=&s->focus.chord;
         float peak=cd_splitPeak(p->onset.peak,1+(chord->b.zone>=0)+(chord->c.zone>=0));
-        fire(s,chord->a,0,peak,p->onset.time,time,p);
-        fire(s,chord->b,0,peak,p->onset.time,time,p);
-        fire(s,chord->c,0,peak,p->onset.time,time,p);
+        fire(s,chord->a,0,peak,p->onset.time,time,p,false);
+        fire(s,chord->b,0,peak,p->onset.time,time,p,false);
+        fire(s,chord->c,0,peak,p->onset.time,time,p,false);
         POP(attacks);
     }
     if(atomic_exchange(&s->probe,false)) { s->probeIndex=0; s->probeTime=time; }
     memset(left,0,sizeof(float)*frames); memset(right,0,sizeof(float)*frames);
-    for(int v=0;v<voices;v++) {
-        Voice *a=&s->active[v];
-        for(int i=0;i<frames && a->position<a->sample.count-1;i++,a->position+=a->step) {
-            int k=(int)a->position;
-            float f=a->position-k, val=a->sample.pcm[k]*(1-f)+a->sample.pcm[k+1]*f;
-            left[i]+=val*a->l; right[i]+=val*a->r;
-        }
-    }
+    int mixed=0;
+    if (s->loop.phase>=CDLoopRecording) mixed=renderLoop(s,left,right,frames,time);
+    mixVoices(s,left,right,mixed,frames);
     // When the phone is a sensor, keep a local timing reference for
     // the paired Mac's kit. The actual speaker buffers stay silent.
     bool mute=s->muted;
-    const int tempo=s->bpm;
-    const float master=s->master, click=s->clickVolume;
+    const unsigned clock=s->clockRequest;
+    // Keep the beat phase moving silently with the loop. Toggling the click
+    // mid-bar must not move beat one or start a second, unrelated clock.
+    const int requestedTempo=s->bpm;
+    const int tempo=s->loop.phase>=CDLoopRecording ? s->loop.bpm : requestedTempo;
+    const float master=s->master, click=requestedTempo ? s->clickVolume : 0;
     // A count may be armed just before the UI enables the clock. Consume
     // it only on an enabled render block. Cancellation is always immediate.
     int command=(tempo || s->countCommand==0) ? atomic_exchange(&s->countCommand,-1) : -1;
@@ -395,6 +635,10 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
         s->counting=s->countLeft>0;
     } else if (tempo!=s->lastTempo) {
         s->untilBeat*=s->lastTempo/(double)tempo;
+        // Rebase the bar around the same fractional beat as the renderer.
+        // beatNumber wraps to zero just after the fourth click.
+        int next=s->beatNumber ? s->beatNumber : 4;
+        if (s->countLeft>=0) s->barOrigin=time+s->untilBeat/s->outputRate-next*60.0/tempo;
     }
     s->lastTempo=tempo;
     for(int i=0;i<frames;i++) {
@@ -405,13 +649,14 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
             if(s->countLeft==0 && s->counting) {
                 s->counting=false;
                 s->remaining=0;
-                if(!s->continueClick) s->countLeft=-1;
+                if(!s->continueClick) { s->countLeft=-1; s->barOrigin=NAN; }
             }
             if(s->countLeft>=0) {
                 if(s->countLeft>0) { s->remaining=s->countLeft; s->countLeft--; }
                 s->untilBeat+=60.0*s->outputRate/tempo;
                 s->clickIndex=0;
                 s->beatNumber=(s->beatNumber+1)%4;
+                if (s->beatNumber==1) s->barOrigin=time+i/s->outputRate;
             }
         }
         if(s->clickIndex<480) {
@@ -440,4 +685,5 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
         if (old!=packed) atomic_store_explicit(slot,packed,memory_order_relaxed);
         if (mute) left[i]=right[i]=0;
     }
+    if (tempo && frames>0 && s->clockRendered!=clock) s->clockRendered=clock;
 }

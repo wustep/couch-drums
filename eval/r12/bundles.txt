@@ -1,0 +1,6 @@
+Mac signature verified · ad hoc · arm64 · iOS Simulator 27.2
+SceneMotion.swift SHA-256 83eff9637b2656190fb7bbd2ae8773d579fc296d441e3b5073178fc9b3c243dc
+CouchDrums arm64 · camera, guide, mic gate and sensor v2 present
+CouchDrumsIOS x86_64 · camera, guide, mic gate and sensor v2 present
+CouchDrumsIOS arm64 · camera, guide, mic gate and sensor v2 present
+couch-drums-eval arm64 · camera, guide, mic gate and sensor v2 present

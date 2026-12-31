@@ -1,5 +1,10 @@
 import Foundation
 
+private enum PromptOutcome {
+    case missed, correct
+    case wrong(String?)
+}
+
 /// Prompts are intentions. The live check scores the first response in a
 /// disjoint window, without feeding the requested zone to the classifier.
 public struct PromptScore: Codable, Equatable, Sendable {
@@ -9,26 +14,98 @@ public struct PromptScore: Codable, Equatable, Sendable {
     public private(set) var extras = 0
 
     public init(pattern: GuidedPattern, responses: [Hit], elapsed: Double) {
+        self.init(pattern: pattern, responses: responses, elapsed: elapsed) { _, _ in }
+    }
+
+    fileprivate init(
+        pattern: GuidedPattern, responses: [Hit], elapsed: Double,
+        report: (String, PromptOutcome) -> Void
+    ) {
         let end = min(elapsed, pattern.freePlayStart ?? pattern.duration)
         let closed = pattern.prompts.prefix { $0.time + pattern.radius <= end }
         prompts = closed.count
         // Hold the open window out of all four counters until it closes.
         let next = pattern.prompts.dropFirst(prompts).first
-        let limit = min(end, next.map { $0.time - pattern.radius } ?? end)
-        let heard = responses.filter { $0.time >= 0 && $0.time <= limit }
+        let openStart = next.map { $0.time - pattern.radius } ?? .infinity
+        let heard = responses.filter { $0.time >= 0 && $0.time <= end && $0.time < openStart }
         for cue in closed {
-            let attempts = heard.filter { abs($0.time - cue.time) <= pattern.radius }
-            guard let first = attempts.min(by: { $0.time < $1.time }) else { continue }
+            let window = (cue.time - pattern.radius)...(cue.time + pattern.radius)
+            let attempts = heard.filter { window.contains($0.time) }
+            guard let first = attempts.min(by: { $0.time < $1.time }) else {
+                report(cue.zone, .missed)
+                continue
+            }
             hits += 1
-            // A chord is not a correct single response merely because the
-            // requested voice happens to be one of its members.
-            if first.zone == cue.zone
-                && !attempts.contains(where: { $0.time == first.time && $0.zone != cue.zone })
-            {
+            // A chord counts as one wrong response. Its other voices remain
+            // extras, and the order they arrived in cannot pick a wrong zone.
+            if attempts.contains(where: { $0.time == first.time && $0.zone != first.zone }) {
+                report(cue.zone, .wrong(nil))
+            } else if first.zone == cue.zone {
                 correct += 1
+                report(cue.zone, .correct)
+            } else {
+                report(cue.zone, .wrong(first.zone))
             }
         }
         extras = heard.count - hits
+    }
+}
+
+/// Per-zone results for closed prompts, in order of first appearance.
+public struct CheckReview: Equatable, Sendable {
+    public struct Row: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let prompts, correct, missed, wrong: Int
+        /// Only a unique most frequent single-zone mistake gets a name.
+        public let mistakenFor: String?
+
+        fileprivate init(id: String, outcomes: [PromptOutcome]) {
+            self.id = id
+            prompts = outcomes.count
+            var successes = 0
+            var misses = 0
+            var mistakes = [String: Int]()
+            for outcome in outcomes {
+                switch outcome {
+                case .correct: successes += 1
+                case .missed: misses += 1
+                case .wrong(let other):
+                    if let other { mistakes[other, default: 0] += 1 }
+                }
+            }
+            correct = successes
+            missed = misses
+            wrong = prompts - correct - missed
+            let highest = mistakes.values.max() ?? 0
+            let leaders = mistakes.filter { $0.value == highest }
+            mistakenFor = leaders.count == 1 ? leaders.keys.first : nil
+        }
+    }
+
+    public let score: PromptScore
+    public let rows: [Row]
+    /// Emissions during the observed portion of the rest are also score extras.
+    public let restHits: Int
+    public let restDuration: Double
+    public let finished: Bool
+
+    public init(pattern: GuidedPattern, responses: [Hit], elapsed: Double) {
+        var order = [String]()
+        var outcomes = [String: [PromptOutcome]]()
+        score = PromptScore(pattern: pattern, responses: responses, elapsed: elapsed) { id, result in
+            if outcomes[id] == nil { order.append(id) }
+            outcomes[id, default: []].append(result)
+        }
+        rows = order.map { Row(id: $0, outcomes: outcomes[$0] ?? []) }
+        finished = elapsed >= pattern.duration
+        if let start = pattern.restStart, elapsed >= start {
+            let end = min(elapsed, pattern.duration)
+            restDuration = end - start
+            restHits = responses.filter { $0.time >= start && $0.time <= end }.count
+        } else {
+            restDuration = 0
+            restHits = 0
+        }
     }
 }
 

@@ -6,7 +6,11 @@ public final class DrumCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
     private let queue = DispatchQueue(label: "CouchDrums.video", qos: .userInteractive)
     private let output = AVCaptureVideoDataOutput()
     private let handler: (GrayFrame, Double) -> Void
-    public init(frame: @escaping (GrayFrame, Double) -> Void) { handler = frame }
+    private let onRotation: (() -> Void)?
+    public init(onRotation: (() -> Void)? = nil, frame: @escaping (GrayFrame, Double) -> Void) {
+        self.onRotation = onRotation
+        handler = frame
+    }
 
     public static var devices: [AVCaptureDevice] {
         #if os(macOS)
@@ -114,6 +118,7 @@ public final class DrumCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                 c.videoRotationAngle != angle
             else { return }
             c.videoRotationAngle = angle
+            self.onRotation?()
         }
     }
     #endif

@@ -1,0 +1,67 @@
+name: CouchDrums
+options:
+  xcodeVersion: "27.2"
+  defaultConfig: Release
+  settingPresets: none
+packages:
+  CouchDrumsCore:
+    path: .
+settings:
+  base:
+    ALWAYS_SEARCH_USER_PATHS: NO
+    CLANG_ENABLE_MODULES: YES
+    CLANG_ENABLE_OBJC_ARC: YES
+    SWIFT_VERSION: "5.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    PRODUCT_NAME: "$(TARGET_NAME)"
+    INFOPLIST_FILE: Apps/Info.plist
+    GENERATE_INFOPLIST_FILE: NO
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  configs:
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+      GCC_OPTIMIZATION_LEVEL: 0
+    Release:
+      SWIFT_COMPILATION_MODE: wholemodule
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+targetTemplates:
+  App:
+    type: application
+    deploymentTarget: "26.0"
+    sources:
+      - path: Apps
+        excludes:
+          - Info.plist
+          - PrivacyInfo.xcprivacy
+    dependencies:
+      - package: CouchDrumsCore
+    scheme: {}
+targets:
+  CouchDrumsMac:
+    templates: [App]
+    platform: macOS
+    productName: CouchDrums
+    settings:
+      base:
+        SDKROOT: macosx
+        SUPPORTED_PLATFORMS: macosx
+        PRODUCT_NAME: CouchDrums
+        PRODUCT_BUNDLE_IDENTIFIER: com.wustep.couchdrums.mac
+        ARCHS: arm64
+        CODE_SIGN_IDENTITY: "-"
+        ENABLE_APP_SANDBOX: NO
+  CouchDrumsIOS:
+    templates: [App]
+    platform: iOS
+    sources:
+      - path: Apps/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    settings:
+      base:
+        SDKROOT: iphoneos
+        SUPPORTED_PLATFORMS: iphoneos iphonesimulator
+        PRODUCT_BUNDLE_IDENTIFIER: com.wustep.couchdrums.ios
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        CODE_SIGN_STYLE: Automatic

@@ -6,7 +6,7 @@ final class SessionTests: XCTestCase {
     func testTemplatesArePortable() throws {
         for setup in [Setup.couch, .desk] {
             XCTAssertEqual(try Setup.read(setup.json()), setup)
-            XCTAssertEqual(setup.sounds.map(\.kit), [.metal, .acoustic, .electronic])
+            XCTAssertEqual(setup.sounds.map(\.kit), [.metal, .acoustic, .electronic, .felt])
             XCTAssertTrue(setup.zones.allSatisfy { $0.contains($0.center) })
         }
         XCTAssertEqual(Setup.couch.zones.count, 9)

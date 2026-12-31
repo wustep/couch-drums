@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 
 from round9_summary import write
@@ -30,7 +29,7 @@ def build(version):
         subprocess.run(["tar", "-xf", "-"], input=archive, cwd=root, check=True)
         for source in ("main.swift", "SceneBench.swift", "Continuous.swift", "Sweep.swift"):
             path = Path("Sources/DrumsEval")/source
-            shutil.copyfile(path, root/path)
+            (root/path).write_bytes(subprocess.check_output(["git", "show", f"8b5d78b:{path}"]))
     subprocess.run(["swift", "build", "-c", "release", "--product", "couch-drums-eval"], check=True, cwd=root)
     return root/".build/release/couch-drums-eval"
 
@@ -52,17 +51,28 @@ def verify_sources(confirm):
 def run(version, part, out, skip_build=False):
     root = BUILD/"r10" if version == "r10" else Path(".")
     binary = root/".build/release/couch-drums-eval" if skip_build else build(version)
-    if part == "couch":
-        data = subprocess.check_output([binary, "fixture", "fixtures/couch-drums.mp4", "--sweep", "--r7",
-                                        "--r9", "--split", "validation", "--quantum", "64",
-                                        "--lookahead", "0", "--visual-guide"])
-        (out/f"{version}-couch.csv").write_bytes(data)
-        return
-    trace = BUILD/"trace"/version
+    replay(binary, version, part, out, BUILD/"trace")
+
+
+def replay(binary, version, part, out, trace_root, *, flags=(), quantum=64):
+    if quantum not in (32, 64):
+        raise ValueError("Expected 32 or 64 frames")
+    trace = trace_root/version
     trace.mkdir(exist_ok=True, parents=True)
+    if part in ("couch", "varying"):
+        args = [binary, "fixture", "fixtures/couch-drums.mp4", "--sweep", "--r7", "--r9",
+                "--split", "validation", "--quantum", str(quantum), "--lookahead", "0", "--visual-guide"]
+        if part == "varying":
+            args.append("--vary-lag")
+        data = subprocess.check_output([*args, *flags], env=dict(os.environ, COUCH_TRACE=str(trace)))
+        (out/f"{version}-{part}.csv").write_bytes(data)
+        return
+
+    if quantum != 64:
+        flags = (*flags, "--quantum", str(quantum))
 
     def one(name):
-        data = subprocess.check_output([binary, "scenes", "continuous"],
+        data = subprocess.check_output([binary, "scenes", "continuous", *flags],
                                        env=dict(os.environ, COUCH_TRACE=str(trace), COUCH_SCENE=name,
                                                 COUCH_CONFIRM="1" if part == "confirm" else "0"))
         rows = list(csv.DictReader(data.decode().splitlines()))
@@ -73,7 +83,8 @@ def run(version, part, out, skip_build=False):
     names = CONFIRM if part == "confirm" else [
         r["name"] for r in ROSTER if part == "all" or r["name"] in DEV
     ]
-    with ThreadPoolExecutor(4) as pool:
+    # Each video decoder can already run several threads per recording.
+    with ThreadPoolExecutor(2) as pool:
         rows = [r for block in pool.map(one, names) for r in block]
     write(out/f"{version}-{part}.csv", rows)
 

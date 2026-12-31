@@ -2,6 +2,7 @@
 .build/
 .swiftpm/
 build/
+/eval/private_clips/
 DerivedData/
 *.xcarchive
 *.app

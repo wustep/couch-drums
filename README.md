@@ -2,7 +2,16 @@
 
 Play a couch, desk, stack of books or floor with sticks, hands or feet. The Mac and iPhone apps share a Swift package, a native audio engine, a polygon editor and the same setup files. Tap the illustrated pads to try the kits without enabling the camera.
 
-**[Round 11 results](eval/ROUND-11.md) · release blocked.** Continuous replay of nine indoor takes cut unmatched notes from 89 to 67 and kept all 87 detected target contacts. Dense couch playback was identical. On six separate recordings R11 removed 13 unmatched notes and missed four more targets. Loud scrapes still trigger. [Test in your own room](#check-accuracy-and-record-a-playtest) with a fresh six-tap guide.
+### Try it
+
+- **[Loop one bar](eval/ROUND-20.md)** on the pad screen. Your first hit starts the four beats. Play along when the bar repeats.
+- **[Check a pair](eval/ROUND-19.md)** under **Settings → Practice** to see which pads get confused. Relearn one pad and repeat the same check.
+- **[Record MIDI](eval/ROUND-17.md)** saves your playing for a DAW without camera, microphone or virtual MIDI access.
+- Try the softer **[Felt kit](eval/ROUND-16.md)** and **[position-sensitive pads](eval/ROUND-14.md)**. The **[beat guide](eval/ROUND-15.md)** shows when strikes land against the metronome.
+
+**[Camera accuracy](eval/ROUND-22.md) · release blocked.** On a 25–30 fps camera, default tracking can use the direction of a stroke to distinguish two similar learned pads. On four tabletop excerpts it got 64 of 160 notes right with 64-frame audio blocks and [59 with 32-frame blocks](eval/ROUND-24.md). Tile scored 3 of 10. A [new 25 fps notebook recording](eval/ROUND-26.md#an-unseen-notebook-setup) scored 2 of 22 despite 20 matched taps. A [timing study](eval/ROUND-27.md) recovered most of the wrong-side taps on two passages from that recording. Take [guide warnings](eval/ROUND-23.md) seriously and use [Check a pair](eval/ROUND-19.md) to test both sides in your room.
+
+[Round 21](eval/ROUND-21.md) tracks missed attacks and false triggers on scratches. The [Round 13 comparison](eval/ROUND-13.md) covers the edited couch clip, 15 indoor recordings, multi-limb scenes and the opt-in Ensemble tracker. Ensemble can recover quieter chords at the cost of stray notes. [Test in your own room](#check-accuracy-and-record-a-playtest) with a six-tap guide. R11 guides still work.
 
 ## Build and launch
 
@@ -26,6 +35,23 @@ xcodebuild -project CouchDrums.xcodeproj -scheme CouchDrumsIOS \
   -sdk iphonesimulator27.2 -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
+The checked-in Xcode project and shared schemes come from `project.yml`. Run `xcodegen generate` (tested with 2.49.1) after changing targets or app resources. The Swift package remains local.
+
+### iOS privacy and packaging
+
+`Apps/PrivacyInfo.xcprivacy` is an iOS app resource. `Studio` uses app-only defaults for preferences, the selected setup and welcome state (CA92.1). The audio engine, replay measurements and sensor timeout use monotonic clocks for local timing (35F9.1). Sensor messages carry no boot times. The app does not query file timestamps, disk capacity or the active keyboard list. The manifest declares no tracking or developer data collection.
+
+To check an unsigned device build before signing, run the following from the repository root.
+
+```sh
+plutil -lint Apps/PrivacyInfo.xcprivacy
+xcodebuild -project CouchDrums.xcodeproj -scheme CouchDrumsIOS -configuration Release \
+  -derivedDataPath build/DerivedPhone -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+cmp Apps/PrivacyInfo.xcprivacy build/DerivedPhone/Build/Products/Release-iphoneos/CouchDrumsIOS.app/PrivacyInfo.xcprivacy
+```
+
+After building both apps and the Release evaluator, run `python3 eval/check_bundles.py --device-app build/DerivedPhone/Build/Products/Release-iphoneos/CouchDrumsIOS.app` to check the device and simulator identifiers, privacy manifests and export key alongside the Mac build.
+
 ### iPhone Simulator
 
 In Xcode, finish first-launch component installation, install a matching iOS Simulator runtime in Settings → Components, and boot an iPhone simulator. Run the CouchDrumsIOS scheme or install the simulator bundle after running the build script.
@@ -47,17 +73,24 @@ The pad view, editor, JSON and mixer work independently of camera permission. Us
 ## Play and calibrate
 
 - Tap the illustrated pads or use **Q W E**, **A S D** and **Z X C** for the first three rows on Mac. Space toggles live play. The illuminated rim marks the latest pad. The history strip shows the latest velocity and recent hits.
+- Set a tempo in **Settings → Practice**, then tap **Loop** (the repeat arrows on small screens). The first pad or key starts one bar. The 16 lights show progress over four beats. Play freely on top when the bar repeats. The metronome can switch on and off without moving beat one. **Clear loop** stops the repeats and discards the bar. Loops stay in memory and use the first 128 pad strikes. MIDI recording is separate.
+- Choose **Record MIDI**, play the pads or keyboard, then choose **Finish MIDI**. The file starts at the first strike and keeps the timing and velocity of each hit. Set the tempo in **Settings → Practice** before starting. The metronome can be on or off. On Mac use **Show in Finder** for the file in **Documents → Couch Drums**. On iPhone use the share button or look in **Files → On My iPhone → Couch Drums**. Live **Record** still saves the guided camera and microphone playtest.
+- Choose **Fixed**, **Height** or **Center** beside the pad history or under **Settings → Playing → Pad velocity**. Fixed sends 100. Height gets louder toward the top. Center gets softer toward the rim. On iPhone a new finger can strike a pad while another is still touching it. On Mac, hold **Option** with a pad key for a soft hit or **Shift** for an accent. VoiceOver offers both actions on each pad. The setting stays on this device and leaves live strike calibration alone.
 - Choose **Couch** (nine zones), **Starter** (five) or **Tabletop** at top left. For a saved library, find Starter under **Setups → New from template**. Starter groups both foot positions into one sound. It scored lower on the existing couch performance. Set the camera on a steady surface with the strike areas in view. Choose **Go live**. On Mac, Automatic tries Continuity Camera first. The settings panel also lists individual cameras.
 - Choose **Zones** to select and move a polygon. Drag a selected corner to reshape it. Choose **Add zone**, tap three or more corners, then **Close shape**. Select the zone name to rename, assign or remove it. **Re-anchor** keeps the tracked positions and learns fresh visual features. Texture helps. Reposition the corners manually after a large move.
-- Switch sound settings at the top. Choose **Mix** on Mac or the sliders on iPhone for kit selection, per-zone assignments, tuning in semitones, level, pan and velocity controls. **Duplicate setting** creates a separate mix. **Import sample** decodes up to ten seconds of audio supported by AVAudioFile, using the first channel. Importing a new file briefly stops the graph. Switching prepared settings is live.
+- Switch sound settings at the top. Choose **Mix** on Mac or the sliders on iPhone for kit selection, per-zone assignments, tuning in semitones, level, pan and velocity controls. **Duplicate setting** creates a separate mix. **Import sample** decodes up to ten seconds of audio supported by AVAudioFile, using the first channel. Importing a new file briefly stops the graph. The engine prepares just the assigned instruments on first use and keeps them ready until the app quits. [Round 18 measurements](eval/ROUND-18.md) include initial setup and first kit switches. Choosing **Felt** on an older setup adds a new setting and leaves your saved mixes intact. For larger sound libraries use **Add Felt kit** in the sound menu.
 - Set **Soft** just above the quiet floor and **Hard** at a firm strike. Smaller curve values lift light hits. Sensitivity sets the base mic threshold. Six-tap guides also set a minimum attack level, which drops briefly when a pad shows a fresh burst of motion. Once the camera chooses the chord and the mic accepts a strike, a note below its soft floor plays at velocity 1. For pillows and quiet kicks, select **Camera only** globally or for an individual zone. Broad movement can cause extra camera-only notes. The gear opens input, latency, calibration and sensor controls.
 - On first launch, **Set up live play** explains permissions and starts three optional calibration steps. **Try the pads first** needs neither permission. Return through **Quick start** in Settings, under Connect on iPhone. Denying camera access leaves the pads available. Denying the mic keeps camera play available without changing your preferred trigger. Use **Open Settings** to grant access, then restart live play.
 - **Audio** selects a Mac input and output by persistent device ID or follows the system defaults. Choose 32, 64, 128 or 256 requested frames. Hardware may negotiate a different size. The active route shows the actual render quantum. Adjust master volume, toggle speaker rejection and set its strength. Run **Measure return** in a quiet room at playing volume after any change of speaker, device or placement. **Test** plays two short audible clicks to check the return and scheduling. Move the speakers away from the mic if it retriggers.
 - **Camera** selects a device, mirrors the preview and toggles polygons and anchoring. Mirroring keeps saved coordinates and touch targets aligned. Play and editing show the full camera frame. In portrait, a wide feed leaves room for tactile pads below it. Set camera lag to zero for measured frame age or clap visibly over a zone three times, about a second apart. A disconnected or stalled camera, audio interruption or route loss stops capture. Reconnect or choose a working device, then tap **Go live**.
 - **Playing** controls the trigger, sensitivity, threshold, retrigger guard and look-ahead. Sensitivity is the inverse log scale of the same threshold. The default guard is 16 ms. Hits within 60 ms also need a fresh attack above the decaying sound. Increase the guard if rebounds retrigger. Look-ahead starts at zero. More delay buys fresher camera frames. Choose a zone and play two soft and two firm taps to learn its velocity range. This does not train timbre or change zone selection.
-- **Learn zones** appears above the live camera in Mic + camera mode. The first-run guide also offers it after the clap and speaker checks. Tap the highlighted surface six times, about half a second apart. Check the advice, then choose **Next**, **Retry** or **Skip**. Learn at least two zones. The app can flag overlapping outlines, poor or similar motion and similar sounds. For a single target use **Playing → Learn a surface**. **Forget this surface** clears both profiles and its mic level. Repeat after moving the camera, changing microphones, adjusting gain or replacing a surface. Older layouts still open. Repeat pre-R11 guides to enable the learned mic floor.
-- **Use surface audio** starts off. Two or more calibrated mic zones are required. The first 5 ms of an impact can revise an uncertain camera choice when the guides sound distinct. Highly repeatable setups can recover two voices together. Direct contacts, existing visual chords and attacks dominated by the speaker reference retain the camera decision. This adds the capture window and a control queue wait. Quick check and Record honor this switch. The default CLI replay uses vision. Local setups store numerical features. Import clears the profiles and consent.
+- **Learn zones** appears above the live camera in Mic + camera mode. The first-run guide also offers it after the clap and speaker checks. Tap the highlighted surface six times, about half a second apart. Check the advice, then choose **Next**, **Retry** or **Skip**. Learn at least two zones. The app can flag overlapping outlines, poor or similar motion and similar sounds. If most usable guide taps look like one other learned pad, **Check pair** ends the guide and starts eight alternating prompts. **Learn zones** resumes at the first unlearned pad. A clean guide can still miss fast strokes. For a single target use **Playing → Learn a surface**. **Forget this surface** clears both profiles and its mic level. Repeat after moving the camera, changing microphones, adjusting gain or replacing a surface. Older layouts still open. Repeat pre-R11 guides to enable the learned mic floor.
+- **[Use surface audio](eval/ROUND-26.md)** starts off. On four real tabletop excerpts with 64-frame audio blocks it corrected five choices and spoiled five. Compare both settings in your room. Two or more calibrated mic zones are required. The first 5 ms of an impact can revise an uncertain camera choice when the guides sound distinct. Highly repeatable setups can recover two voices together. Direct contacts, existing visual chords and attacks dominated by the speaker reference retain the camera decision. This adds the capture window and a control queue wait. Quick check and Record honor this switch. The default CLI replay uses vision. Local setups store numerical features. Import clears the profiles and consent.
 - **Practice** sets a 30–300 BPM metronome, click volume and optional four-beat count-in. The transport metronome works with the pads too. Use **Quick check** for live scores and **Record** for a local playtest. **Connect** controls Mac Sensor Mode and a virtual CoreMIDI source on channel 10. Select Couch Drums in your DAW. Source active means the virtual endpoint was created. DAW reception is separate.
+- **Check a pair** in Practice alternates two zones, then gives you two seconds to rest. The list button next to either check’s result opens the per-pad breakdown. A miss means no hit was detected in that prompt window. A wrong result means the first hit triggered another pad or multiple pads. **Relearn** takes you through just that pad’s six taps. Choose **Check again** to repeat the original prompts. Checks stay in memory and save no recording.
+- **[Try earlier motion](eval/ROUND-28.md)** can help when two mic pads keep triggering each other. Use **Table pair** or another two-pad setup with Ensemble, surface audio and extra wait off. Complete **Check a pair** and repeat if offered. Choose **Use earlier motion** after both pads improve. Turn it off in the camera bar. Stopping, editing the setup or recording clears it.
+- **[Try a different sensitivity](eval/ROUND-25.md)** in the per-pad results after a completed Quick check or Pair check. If you missed taps or picked up stray hits, the app may offer one repeat at a different mic threshold. Play the same way. Your previous sensitivity returns automatically. Choose **Save sensitivity** after a better check to keep the change for this setup.
+- **Tap tempo** at least twice in Practice, then turn on the metronome. The four numbered lights follow the click clock. Choose **1/4**, **1/8** or **1/16** on the strip to measure timing against that grid. The latest strike is orange, earlier strikes sit left of center and later ones sit right. The history holds 16 strikes. Timing compares input timestamps to the output clock and includes no estimate of speaker travel time. Hide the strip under **Settings → Practice → Show beat guide**.
 - Device choices, preview controls, buffer request, volumes, BPM and count-in are local preferences. Detection and zone calibration travel with each setup. Live capture, network pairing, MIDI and audible clicks start off. **Reset to Defaults** stops the session and resets device choices, detection and calibration for the current setup while preserving saved kits, samples and polygons.
 - Setups save automatically under Application Support/CouchDrums. Use **Save copy** for another layout or **Export JSON** for a portable copy including imported audio. Import makes a new setup. Only share samples you have rights to distribute.
 
@@ -102,7 +135,23 @@ bin="$(swift build -c release --show-bin-path)/couch-drums-eval"
 
 `./scripts/evaluate.sh` runs Release tests, synthetic comparisons and the fixture comparison. Add `--matrix` to print the actual timing assignment by reference zone, including dropped labels, extra predictions and complete simultaneous groups. The additional `synthetic --challenge` scenes mix irregular intervals and kick-plus-hand pairs. The separate latency command uses the default mic and speakers and saves no audio. Five clicks calibrate the median return delay and level. The command checks all 12 triggered responses against that delay and exits with an error on missing or off-time responses. The drop count covers application queues. Grant mic permission to the requesting process. Use a quiet room and an audible, comfortable volume. macOS buffer changes are device-wide. The app restores the prior size on normal stop if nobody else has changed it. The aggregate comparison uses distinct default input and output devices, creates a private aggregate, destroys it on exit and checks the default routes and buffer sizes. It does not set a new default device or change microphone mode.
 
-In fixture and session replay the camera alone routes notes. The rendered soundtrack supplies onset timing and velocity. The shared `automatic` tracker scores each surface from local motion and checks for earlier repetitions when the camera is late. Sparse scenes retain geometric tip tracking. Zoned precision divides correctly timed, correctly assigned voices by **all emissions**. Zoned recall divides by **all reference strikes**. Per-zone recall includes misses. Raw onset F1 compares detected times with distinct impact groups.
+In fixture and session replay the camera alone routes notes. The rendered soundtrack supplies onset timing and velocity. The shared `automatic` tracker compares current and preceding motion with each guided surface. An extra guided voice needs movement in the current frame. Sparse scenes retain geometric tip tracking. Zoned precision divides correctly timed, correctly assigned voices by **all emissions**. Zoned recall divides by **all reference strikes**. Per-zone recall includes misses. Raw onset F1 compares detected times with distinct impact groups.
+
+### Round 13 multi-limb evaluation
+
+For the experimental chord tracker, choose **Mic + camera**, learn at least two separate zones and enable **Settings → Playing → Chord tracking → Ensemble**. Start with Balanced. Try Strict when one motion plays twice or Open when a soft partner disappears. The mode and response are saved per setup. Existing setups keep their original setting.
+
+The [paired report](eval/ROUND-13.md) separates the dense couch video, all 15 indoor controls, five generated rooms and four private excerpts. It compares the archived R11 and R12 engines with both Round 13 modes. [Round 22](eval/ROUND-22.md) adds the current camera scores and two separate rapid exercises. The checked-in scores can be audited without any media. To generate just the new synthetic inputs and replay them, run the following with Python 3.11+, NumPy and Pillow.
+
+```sh
+python3 -m unittest discover -s eval -p 'test_*.py'
+python3 eval/r13_synthetic.py
+python3 eval/round13.py --parts synthetic
+```
+
+### Round 12 camera delay and chords
+
+The [report](eval/ROUND-12.md) includes all 24 chord assignments and a changing-delay replay with a fixed guide. With the local evaluation media, run `python3 eval/round12.py` to compare the R11 squash with the working tree. The Python tests below check the saved tables without media.
 
 ### Round 11 continuous evaluation
 
@@ -273,7 +322,7 @@ Cite [ENST-Drums](https://doi.org/10.5281/zenodo.21506051) and Olivier Gillet an
 
 ### Kit rights
 
-Metal, Acoustic and Electronic use original procedural percussion in `Sources/DrumDSP/Engine.c`. Each kit has nine voices, three velocity layers and three alternates per layer. The sounds use decaying modal oscillators, filtered noise and inharmonic partials. No third-party samples or recordings are embedded. The original inspiration video and its soundtrack remain with their respective owners.
+Metal, Acoustic, Electronic and Felt use original procedural percussion in `Sources/DrumDSP/Engine.c`. Each kit has nine voices, three velocity layers and three alternates per layer. The sounds use decaying modal oscillators, filtered noise and inharmonic partials. No third-party samples or recordings are embedded. The original inspiration video and its soundtrack remain with their respective owners.
 
 ## Source map
 

@@ -1,0 +1,222 @@
+import CouchDrumsCore
+import SwiftUI
+
+/// Keep each physical pad separate, even when two pads play the same note.
+struct CheckResults: View {
+    @ObservedObject var studio: Studio
+    let report: CheckReview
+    let compact: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(studio.checkedPair ? "Pair check" : "Quick check")
+                    .font(.system(size: 23, weight: .bold, design: .rounded))
+                Spacer()
+                Button("Done") { studio.panel = nil }
+                    .buttonStyle(.plain).foregroundStyle(Color.ember)
+                    .frame(minWidth: 48, minHeight: 44).keyboardShortcut(.defaultAction)
+            }.padding(.horizontal, 20).padding(.vertical, 8)
+            Divider()
+            if studio.preview {
+                // ImageRenderer cannot draw the live scroll view. Constrain its
+                // initial viewport so tall cards never displace the fixed bars.
+                GeometryReader { bounds in
+                    content.fixedSize(horizontal: false, vertical: true)
+                        .frame(width: bounds.size.width, height: bounds.size.height, alignment: .top)
+                        .clipped()
+                }
+            } else {
+                ScrollView { content }
+            }
+            Divider()
+            HStack(spacing: 12) {
+                if !studio.canRecord {
+                    Text("Go live with the mic to check again.").font(.callout).foregroundStyle(.secondary)
+                } else {
+                    let saving = studio.canSaveTrial
+                    let earlier = studio.canUseEarlierMotion
+                    Button {
+                        if earlier { studio.useEarlierMotion() }
+                        else if saving { studio.saveSensitivity() }
+                        else { studio.repeatCheck() }
+                    } label: {
+                        Label(earlier ? "Use earlier motion" : saving ? "Save sensitivity" : "Check again",
+                              systemImage: saving || earlier ? "checkmark" : "arrow.clockwise")
+                            .font(.headline).foregroundStyle(.black)
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .background(Color.ember, in: Capsule())
+                    }.buttonStyle(PressStyle())
+                }
+            }.padding(.horizontal, 18).padding(.vertical, 14)
+        }
+        .background(Color.console.ignoresSafeArea())
+        .frame(width: compact ? nil : 490, height: compact ? nil : 570)
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            let score = report.score
+            if !report.finished {
+                Text("Ended early · only finished prompts count").font(.callout).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 12) {
+                metric("Correct taps", "\(score.correct)/\(score.prompts)", .mint)
+                metric("Missed", "\(score.prompts - score.hits)", .white)
+                metric("Extra hits", "\(score.extras)", score.extras > 0 ? .ember : .white)
+            }.accessibilityElement(children: .combine)
+            if report.restDuration > 0 {
+                let duration = String(format: "%.1f", report.restDuration)
+                Label("\(report.restHits) during the \(duration)s rest", systemImage: "pause.circle")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(report.restHits == 0 ? Color.mint : .ember)
+                if report.restHits > 0 {
+                    Text("Rest hits count as extras. Keep the surface still and check for speaker bleed.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            if let trial = studio.timingTrial ?? studio.timingOffer {
+                timing(trial)
+            } else if let trial = studio.micTrial ?? studio.sensitivityOffer {
+                sensitivity(trial)
+            }
+            ForEach(report.rows) { row in
+                padRow(row)
+            }
+            Text(
+                "Each prompt expects one tap. A different pad or a chord on the first strike counts as wrong. Extra notes count separately."
+            )
+            .font(.caption).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func timing(_ trial: PairTimingTrial) -> some View {
+        let frames = trial.framesBack == 1 ? "1 frame" : "\(trial.framesBack) frames"
+        return VStack(alignment: .leading, spacing: 8) {
+            Label("Camera timing", systemImage: "camera.viewfinder").font(.headline)
+            if studio.timingTrial == nil {
+                Text("Both pads kept triggering each other. Motion \(frames) earlier matched \(trial.earlierCorrect) of 8 taps.")
+                Text("Repeat the same taps to try that timing. The sound won’t wait for another frame.")
+                    .foregroundStyle(.secondary)
+                trialButton("Try earlier motion") { studio.tryEarlierMotion() }
+            } else if !report.finished {
+                Text("The trial ended early. Your usual camera timing is back.")
+            } else {
+                Text("Correct taps   \(trial.baseline.score.correct)/8 → \(report.score.correct)/8")
+                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                if studio.canUseEarlierMotion {
+                    Text("Both pads improved. Use this timing until you stop, edit the setup or record. Choose Done to keep your usual timing.")
+                } else {
+                    Text("Your usual timing is back. Aim for three correct taps per pad with no missed or extra hits.")
+                }
+            }
+        }
+        .font(.callout).fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func sensitivity(_ trial: SensitivityTrial) -> some View {
+        func percent(_ threshold: Float) -> String {
+            var setup = studio.setup
+            setup.threshold = threshold
+            return "\(Int((100 * setup.sensitivity).rounded()))%"
+        }
+        let ranTrial = studio.micTrial != nil
+        let direction = trial.direction == .more ? "higher" : "lower"
+        let original = trial.baseline.score
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Label("Mic sensitivity", systemImage: "mic").font(.headline)
+                Spacer(minLength: 0)
+                Text("\(percent(trial.original)) → \(percent(trial.threshold))")
+                    .font(.subheadline.monospacedDigit()).fixedSize()
+                    .accessibilityLabel("From \(percent(trial.original)) to \(percent(trial.threshold))")
+            }
+            if ranTrial {
+                if studio.savedTrial {
+                    Label("Saved \(direction) sensitivity.", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(Color.mint)
+                } else if !report.finished {
+                    Text("Trial ended early. Your previous sensitivity is back.")
+                } else {
+                    Text("Before · \(original.correct) right · \(original.prompts - original.hits) missed · \(original.extras) extra")
+                        .monospacedDigit()
+                    if studio.canSaveTrial {
+                        Text("This check went better. Save the change for this setup or choose Done to keep your previous setting.")
+                    } else {
+                        Text("Your previous sensitivity is back. Check again to try a new comparison.")
+                    }
+                }
+            } else {
+                Text(trial.direction == .more
+                    ? "Repeat the same taps with a more sensitive mic. Listen for extra hits."
+                    : "Repeat the same taps with a less sensitive mic. Check for missed taps.")
+                Text("The trial ends after one check.").foregroundStyle(.secondary)
+                trialButton("Try \(direction) sensitivity") { studio.trySensitivity() }
+            }
+        }
+        .font(.callout).fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func trialButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ember)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Color.ember.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(Rectangle())
+        }.buttonStyle(PressStyle())
+    }
+
+    private func metric(_ label: String, _ value: String, _ tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 24, weight: .bold, design: .rounded))
+                .monospacedDigit().foregroundStyle(tint)
+        }.lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func padRow(_ row: CheckReview.Row) -> some View {
+        let zone = studio.setup.zones.first { $0.id == row.id }
+        let name = studio.checkName(row.id)
+        let other = studio.setup.zones.first { $0.id == row.mistakenFor }
+        let clean = row.correct == row.prompts
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: clean ? "checkmark.circle.fill" : "circle.dashed")
+                    .foregroundStyle(clean ? Color.mint : Color.ember)
+                Text(name).font(.headline)
+                Spacer(minLength: 0)
+                Text("\(row.correct)/\(row.prompts) right").font(.subheadline.weight(.semibold))
+                    .monospacedDigit().fixedSize()
+            }
+            if !clean {
+                Text("\(row.wrong) wrong · \(row.missed) missed").font(.callout).foregroundStyle(.secondary)
+                if let other {
+                    Text(
+                        "Mistaken for \(studio.checkName(other.id)). Check the outlines and keep the other hand still when learning."
+                    )
+                    .font(.callout)
+                } else if row.missed > 0 {
+                    Text("Check the mic level and make sure the contact point is visible.").font(.callout)
+                }
+                if let zone, !zone.cameraOnly && studio.canLearn {
+                    Button {
+                        studio.relearn(zone.id)
+                    } label: {
+                        Label("Relearn \(name)", systemImage: "hand.tap")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Color.ember)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(PressStyle())
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14).padding(.vertical, 13)
+        .background(Color.shell, in: RoundedRectangle(cornerRadius: 16))
+    }
+}

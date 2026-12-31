@@ -11,6 +11,7 @@ let usage = """
     fixture MOVIE --sweep --split validation --blocks (paired 2 s block counts)
     --sweep --r7 [--visual-guide]   # shipped automatic model, one causal row per delay
     --sweep --r7 --r9 [--starter] [--visual-guide] [--lookahead MS]   # onset and playback metrics
+    --sweep --r7 --r9 --visual-guide --vary-lag   # fixed 55 ms guide, 30–80 ms varying playback frame age
     --sweep --r6   # historical visual controls
     --sweep --r5 [--profiles FILE]   # R4, limb detector, automatic and optionally six-shot calibration
     couch-drums-eval fixture MOVIE --audit OUT.csv
@@ -23,15 +24,45 @@ let usage = """
     couch-drums-eval guided-check NEW_DIRECTORY
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
     couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control|home|indoor|continuous [DIRECTORY]
+    couch-drums-eval multi-limb DIRECTORY [--ensemble] [--quantum 32|64]   # frozen guide and scored suffix, four delays
+    --quantum 32|64   # also available for scenes continuous, defaults to 64
+    --higher-sensitivity | --lower-sensitivity   # change playback threshold only after learning the guide
+    --ensemble   # also available for fixture, session and scenes continuous
     couch-drums-eval greatest-hits DIRECTORY   # original Greatest Hits mic WAV and footage
     couch-drums-eval surfaces   # separate synthetic impact experiment
     couch-drums-eval sensor-check   # local Bonjour pairing and 32 quiet test hits
     couch-drums-eval latency [32] [--aggregate]   # uses the mic and plays quiet test clicks
     """
-let args = Array(CommandLine.arguments.dropFirst())
+let ensembleRequested = CommandLine.arguments.dropFirst().contains("--ensemble")
+let trialFlags = ["--higher-sensitivity", "--lower-sensitivity"]
+let sensitivityRequest = CommandLine.arguments.dropFirst().filter { trialFlags.contains($0) }
+let args = CommandLine.arguments.dropFirst().filter { $0 != "--ensemble" && !trialFlags.contains($0) }
+
+func applyTrialSensitivity(_ setup: inout Setup) throws {
+    #if CURRENT_REPLAY
+    guard let requested = sensitivityRequest.first else { return }
+    let direction: SensitivityTrial.Direction = requested == trialFlags[0] ? .more : .less
+    guard let threshold = direction.threshold(from: setup.threshold) else { throw BenchError.invalid }
+    setup.threshold = threshold
+    #else
+    guard sensitivityRequest.isEmpty else { throw BenchError.invalid }
+    #endif
+}
+
 func option(_ name: String) -> String? {
     guard let index = args.firstIndex(of: name), index + 1 < args.count else { return nil }
     return args[index + 1]
+}
+/// Continuous and multi-limb use the same input block size for the
+/// calibration prefix and for scoring. Preserve historical 64-frame runs.
+func replayArguments(_ tail: ArraySlice<String>) throws -> (directory: String?, quantum: Int) {
+    var rest = tail
+    let directory = rest.first?.hasPrefix("--") == false ? rest.removeFirst() : nil
+    if rest.isEmpty { return (directory, 64) }
+    guard rest.count == 2, rest.first == "--quantum", let value = rest.last,
+        let size = Int(value), size == 32 || size == 64
+    else { throw BenchError.invalid }
+    return (directory, size)
 }
 func ffmpeg(_ path: String, _ output: [String]) throws -> Data {
     let process = Process()
@@ -100,6 +131,7 @@ func report(_ name: String, _ trial: Trial, _ reference: [Hit], audioOnly: Bool 
 func evaluate(_ data: Replay, split: ChronologicalSplit? = nil, parts: [ChronologicalSplit.Part] = [.full]) throws
 {
     var data = data
+    try selectReplayMode(&data.session.setup)
     let source = data.session.source
     let labels = data.session.labels
     let override = option("--delay").flatMap(Double.init)
@@ -194,6 +226,16 @@ func enst(_ path: String, _ txt: String) throws {
     report("ENST-Drums", trial, hits, audioOnly: true)
 }
 do {
+    if !sensitivityRequest.isEmpty {
+        let supported = args.first == "multi-limb" || args.starts(with: ["scenes", "continuous"])
+            || (args.first == "fixture" && args.contains("--sweep") && args.contains("--visual-guide"))
+        guard supported && sensitivityRequest.count == 1 else { throw BenchError.invalid }
+    }
+    if ensembleRequested && !["fixture", "session", "multi-limb"].contains(args.first ?? "")
+        && !args.starts(with: ["scenes", "continuous"])
+    {
+        throw BenchError.invalid
+    }
     if args.contains("--blocks") {
         guard args.first == "fixture", args.contains("--sweep"),
             ["validation", "heldout"].contains(option("--split") ?? "")
@@ -205,13 +247,16 @@ do {
         print(header)
     }
     switch args.first {
+    case "scenes" where args.starts(with: ["scenes", "continuous"]):
+        let options = try replayArguments(args.dropFirst(2))
+        try continuousReplay(root: options.directory ?? "build/eval-media/vis-data", quantum: options.quantum)
     case "scenes" where (2...3).contains(args.count):
         let root = args.count == 3 ? args[2] : "build/eval-media/vis-data"
-        if args[1] == "continuous" {
-            try continuousReplay(root: root)
-        } else {
-            try sceneSweep(args[1], root: root)
-        }
+        try sceneSweep(args[1], root: root)
+    case "multi-limb":
+        let options = try replayArguments(args.dropFirst())
+        guard let folder = options.directory else { throw BenchError.invalid }
+        try multiLimbReplay(at: URL(fileURLWithPath: folder), quantum: options.quantum)
     case "greatest-hits" where args.count == 2: try greatestHits(URL(fileURLWithPath: args[1]))
     case "surfaces": try surfaceCheck()
     case "sensor-check": try sensorCheck()

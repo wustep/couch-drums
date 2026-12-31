@@ -6,22 +6,13 @@ struct PadBank: View {
     @ObservedObject var studio: Studio
     let compact: Bool
     var mini = false
-    private let keys = Array("qweasdzxc").map(String.init)
-    private var layout: [Int] {
-        let order: [Instrument] = [
-            .crash1, .ride, .crash2, .hiHat, .rackTom, .floorTom, .leftKick, .snare, .rightKick,
-        ]
-        return studio.setup.zones.indices.sorted {
-            let a = order.firstIndex(of: studio.setup.zones[$0].instrument) ?? 0
-            let b = order.firstIndex(of: studio.setup.zones[$1].instrument) ?? 0
-            return a == b ? $0 < $1 : a < b
-        }
-    }
+    static let keys = Array("qweasdzxc").map(String.init)
+    private var layout: [Int] { studio.setup.padOrder }
     var body: some View {
         GeometryReader { proxy in
             let gap: CGFloat = proxy.size.width > 600 ? 12 : 8
             let rows = max(1, min(3, (layout.count + 2) / 3))
-            let minimum: CGFloat = mini ? 46 : 96
+            let minimum: CGFloat = mini ? 46 : compact && layout.count <= 9 ? 60 : 96
             let height = max(minimum, (proxy.size.height - gap * CGFloat(rows - 1)) / CGFloat(rows))
             if layout.count <= 9 && proxy.size.height >= CGFloat(rows) * minimum + CGFloat(rows - 1) * gap {
                 grid(gap: gap, height: height)
@@ -41,12 +32,13 @@ struct PadBank: View {
                             zone: zone, instrument: studio.setup.sound.mix(for: zone).instrument,
                             last: studio.history.last { $0.zone == zone.id },
                             latest: studio.history.last?.zone == zone.id,
+                            dynamics: studio.preferences.padResponse, edit: { studio.select(index) },
                             key: compact
                                 ? nil
                                 : indices.firstIndex(of: index).flatMap {
-                                    keys.indices.contains($0) ? keys[$0] : nil
+                                    Self.keys.indices.contains($0) ? Self.keys[$0] : nil
                                 }
-                        ) { studio.tap(index) }
+                        ) { velocity in studio.tap(index, velocity: velocity) }
                         .frame(height: height)
                         .contextMenu { Button("Edit \(zone.name)") { studio.select(index) } }
                     }
@@ -60,10 +52,15 @@ private struct Pad: View {
     let zone: Zone, instrument: Instrument
     let last: Studio.Flash?
     let latest: Bool
+    let dynamics: PadDynamics
+    let edit: () -> Void
     let key: String?
-    let play: () -> Void
+    let play: (Int) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var down = false
+    #if os(macOS)
+    @GestureState private var pressing = false
+    #endif
     @State private var lit = false
 
     var body: some View {
@@ -105,6 +102,14 @@ private struct Pad: View {
                         .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 6)
                         .padding(.bottom, proxy.size.height > 66 ? (big ? 13 : 10) : (proxy.size.height - 15) / 2)
                 }
+                if dynamics != .fixed && proxy.size.height >= (proxy.size.width < 160 ? 120 : 82) {
+                    let narrow = proxy.size.width < 160
+                    DynamicsMark(response: dynamics, tint: ink, level: latest || lit ? last?.velocity : nil)
+                        .frame(width: 15, height: narrow ? 21 : 32)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: narrow ? .topTrailing : .trailing)
+                        .padding(.top, narrow ? 10 : 0)
+                        .padding(.trailing, big ? 13 : 10).allowsHitTesting(false)
+                }
                 if latest || accent {
                     VStack {
                         Spacer()
@@ -118,17 +123,30 @@ private struct Pad: View {
             .scaleEffect(down && !reduce ? 0.981 : 1)
             .animation(reduce ? nil : .easeOut(duration: 0.075), value: down)
             .contentShape(shape)
-            .onLongPressGesture(
-                minimumDuration: .infinity, maximumDistance: 36,
-                pressing: { pressed in
-                    if pressed && !down { play() }
-                    down = pressed
-                }, perform: {}
+            #if os(iOS)
+            .overlay {
+                FingerSurface(down: $down, response: dynamics, play: play)
+                    .clipShape(shape).accessibilityHidden(true)
+            }
+            #else
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($pressing) { _, active, _ in active = true }
+                    .onChanged { value in
+                        guard !down else { return }
+                        down = true
+                        play(dynamics.velocity(
+                            x: value.startLocation.x / max(1, proxy.size.width),
+                            y: value.startLocation.y / max(1, proxy.size.height)))
+                    }
+                    .onEnded { _ in down = false }
             )
+            .onChange(of: pressing) { _, pressed in if !pressed { down = false } }
+            #endif
             .overlay(alignment: .topLeading) {
                 #if os(macOS)
                 if let key, let char = key.first {
-                    Button(action: play) {
+                    Button { play(PadDynamics.normal) } label: {
                         Text(key.uppercased()).font(.system(size: 11, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.6)).frame(width: 23, height: 22)
                             .background(.black.opacity(0.19), in: RoundedRectangle(cornerRadius: 6))
@@ -140,7 +158,10 @@ private struct Pad: View {
                 #endif
             }
             .accessibilityElement(children: .ignore).accessibilityLabel(zone.name)
-            .accessibilityAddTraits(.isButton).accessibilityAction { play() }
+            .accessibilityAddTraits(.isButton).accessibilityAction { play(PadDynamics.normal) }
+            .accessibilityAction(named: "Play softly") { play(PadDynamics.soft) }
+            .accessibilityAction(named: "Play accent") { play(PadDynamics.accent) }
+            .accessibilityAction(named: "Edit pad") { edit() }
             .task(id: last?.id) {
                 guard let last, CMClockGetTime(CMClockGetHostTimeClock()).seconds - last.time < 0.15 else {
                     return

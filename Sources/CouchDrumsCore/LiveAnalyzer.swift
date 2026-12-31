@@ -14,7 +14,12 @@ public final class LiveAnalyzer {
     private var lookAhead: Double
     private var generation = 0
     private var learning: Int?
-    private var examples: [(time: Double, vector: [Float])] = []
+    struct Sample {
+        let time: Double
+        let vector: [Float]
+        let observation: SceneMotion.Observation?
+    }
+    private var examples = [Sample]()
     public func collect(_ index: Int?) {
         lock.lock()
         defer { lock.unlock() }
@@ -22,9 +27,12 @@ public final class LiveAnalyzer {
         examples = []
     }
     public func example(at time: Double) -> [Float]? {
+        sample(at: time)?.vector
+    }
+    func sample(at time: Double) -> Sample? {
         lock.lock()
         defer { lock.unlock() }
-        return examples.last(where: { $0.time <= time && time - $0.time < 0.15 })?.vector
+        return examples.last(where: { $0.time <= time && time - $0.time < 0.15 })
     }
     public init(_ setup: Setup) {
         tracker = MotionTracker(setup)
@@ -47,8 +55,11 @@ public final class LiveAnalyzer {
         let age = lag > 0 ? lag : max(0, arrival - frame.time)
         let result = tracker.process(frame, lag: max(0, age - lookAhead))
         if let learning, let vector = tracker.visualExample(zone: learning) {
-            examples.append((arrival, vector))
+            examples.append(Sample(time: arrival, vector: vector,
+                                   observation: tracker.guideObservation(lag: max(0, age - lookAhead))))
             examples.removeAll { arrival - $0.time > 0.4 }
+            // Bound memory even if the camera repeats a delivery timestamp.
+            if examples.count > 128 { examples.removeFirst(examples.count - 128) }
         }
         return (generation, result, tracker.zones)
     }

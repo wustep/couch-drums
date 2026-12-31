@@ -29,6 +29,10 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
     if calibrated && (split == nil || !args.contains("--r7") || data.session.setup.useSurfaceAudio == true) {
         throw BenchError.invalid
     }
+    let varying = args.contains("--vary-lag")
+    if varying && (!calibrated || !r9 || args.contains("--blocks") || args.contains("--profiles")) {
+        throw BenchError.invalid
+    }
     let r7 = args.contains("--r7")
     let r6 = args.contains("--r6")
     let r5 = args.contains("--r5")
@@ -48,17 +52,22 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
     var raw: [Double]?
     for model in models {
         pipeline.model = model
-        for (bin, ms) in [0, 30, 50, 80].enumerated() {
+        let delays = varying ? [55] : [0, 30, 50, 80]
+        for (bin, ms) in delays.enumerated() {
             var take = data
             var accepted = [Int]()
+            var sounds = [SurfaceSignature?]()
             if calibrated, let split {
                 take.session.labels = []
                 if guideOnsets == nil { guideOnsets = try pipeline.run(take).onsets }
-                accepted = try couchGuide(
+                (accepted, sounds) = try learnFromSingles(
                     &take, dev: split.select(labels, .dev),
                     onsets: guideOnsets!.filter { $0 + max(0.005, take.session.setup.lookAhead) < split.boundary },
                     lag: Double(ms) / 1000)
             }
+            #if CURRENT_REPLAY
+            try applyTrialSensitivity(&take.session.setup)
+            #endif
             if model == .guided, let profiles {
                 for (i, zone) in data.session.setup.zones.enumerated() {
                     if let example = profiles[bin][zone.id] {
@@ -68,6 +77,15 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
                 }
             }
             pipeline.delay = Double(ms) / 1000
+            if varying {
+                // One fixed guide at 55 ms. Simulate ordered delivery varying
+                // between 30 and 80 ms, on a clock independent of the marks.
+                take.session.source += "-varying"
+                take.session.frameArrivals = take.session.frameTimes.map { t in
+                    t + pipeline.delay + 0.025 * sin(2 * .pi * t / 1.3)
+                }
+                pipeline.useArrivalTimes = true
+            }
             for prediction in ((r5 || r6 || r7) ? [true] : [false, true]) {
                 if args.contains("--blocks") && (!prediction || ms == 0) { continue }
                 pipeline.predict = prediction
@@ -86,6 +104,12 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
                     let score =
                         split?.score(part, reference: labels, predicted: events)
                         ?? Score(reference: labels, predicted: events)
+                    #if CURRENT_REPLAY
+                    if let split, part == .validation, calibrated && r9 {
+                        try compareSurfaces(trial, take: take, sounds: sounds, visual: score,
+                                            span: split.boundary..<Double.infinity, ms: ms)
+                    }
+                    #endif
                     if args.contains("--blocks") {
                         guard let split, part == .validation, let end = data.session.frameTimes.last else {
                             throw BenchError.invalid
@@ -97,6 +121,14 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
                         let onset =
                             split?.score(part, reference: times, predicted: predicted)
                             ?? Score(reference: times, predicted: predicted)
+                        if r9, let directory = ProcessInfo.processInfo.environment["COUCH_TRACE"] {
+                            // Record the actual one-to-one assignment. Keep
+                            // unmatched emissions separate from chord voices.
+                            let pairs = score.pairs.map { [$0.reference, $0.prediction] }
+                            let url = URL(fileURLWithPath: directory)
+                                .appendingPathComponent("\(part.rawValue)-\(ms).json")
+                            try JSONEncoder().encode(pairs).write(to: url)
+                        }
                         row(take, pipeline, part, score, trial, onset, accepted)
                     }
                 }
@@ -185,9 +217,12 @@ private func blocks(_ score: Score, pipeline: Evaluation, start: Double, end: Do
 }
 
 // The clip contains no prompted calibration take. Use only isolated,
-// labelled prefix opportunities as prompts. No waveform or velocity is
-// passed into this path. Unfinished guides stay cold, including rare pads.
-private func couchGuide(_ take: inout Replay, dev: [Hit], onsets: [Double], lag: Double) throws -> [Int] {
+// labelled prefix opportunities as prompts. The mic windows come from
+// detected crossings. Unfinished guides stay cold, including rare pads.
+func learnFromSingles(_ take: inout Replay, dev: [Hit], onsets: [Double], lag: Double,
+                      didAccept: ((Int, Double) -> Void)? = nil) throws
+    -> (counts: [Int], sounds: [SurfaceSignature?])
+{
     let groups = Dictionary(grouping: dev, by: \.time)
     let setup = take.session.setup
     guard setup.learnedSurfaces == 0, setup.lookAhead == 0 || args.contains("--r9") else {
@@ -217,12 +252,25 @@ private func couchGuide(_ take: inout Replay, dev: [Hit], onsets: [Double], lag:
         let end = start + Int((0.005 * rate).rounded())
         guard end <= take.mic.count else { throw BenchError.invalid }
         let sound = SurfaceSignature(samples: Array(take.mic[start..<end]), rate: rate)
+        let previous = guides[i].count
+        #if CURRENT_REPLAY
+        guides[i].observe(time: t, signature: sound, camera: camera, deadline: t + setup.lookAhead)
+        #else
         guides[i].observe(time: t, signature: sound, vector: camera.example(at: t + setup.lookAhead))
+        #endif
+        if guides[i].count > previous { didAccept?(i, t) }
     }
+    // Keep a separate copy for the optional comparison. The visual replay
+    // never receives an acoustic template.
+    var sounds = [SurfaceSignature?]()
     for i in guides.indices {
         guides[i].apply(to: &take.session.setup.zones[i])
+        sounds.append(take.session.setup.zones[i].acoustic)
         take.session.setup.zones[i].acoustic = nil
     }
     guard take.session.setup.learnedSurfaces == 0 else { throw BenchError.invalid }
-    return guides.map(\.count)
+    #if CURRENT_REPLAY
+    reportGuide(guides, setup: take.session.setup, lag: lag)
+    #endif
+    return (guides.map(\.count), sounds)
 }

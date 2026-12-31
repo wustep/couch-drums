@@ -9,6 +9,21 @@ public struct StudioPreferences: Codable, Equatable, Sendable {
     public var bpm = 110
     public var clickVolume: Float = 0.35
     public var countIn = false
+    private var padDynamics: PadDynamics?
+    private var timingGrid: BeatGrid?
+    private var hideTiming: Bool?
+    public var beatGrid: BeatGrid {
+        get { timingGrid ?? .quarter }
+        set { timingGrid = newValue == .quarter ? nil : newValue }
+    }
+    public var showBeatGuide: Bool {
+        get { hideTiming != true }
+        set { hideTiming = newValue ? nil : true }
+    }
+    public var padResponse: PadDynamics {
+        get { padDynamics ?? .fixed }
+        set { padDynamics = newValue == .fixed ? nil : newValue }
+    }
     public static let buffers: [UInt32] = [32, 64, 128, 256]
     public init() { buffer = DrumAudio.preferredQuantum }
     public static func restore(_ data: Data?) -> Self {
@@ -96,6 +111,8 @@ extension Setup {
         retrigger = nil
         rejectSpeaker = nil
         useSurfaceAudio = nil
+        ensemble = nil
+        chordResponse = nil
         bleedDelay = base.bleedDelay
         bleedGain = base.bleedGain
         anchor = true

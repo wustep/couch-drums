@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// A causal view of the entire gesture, including the approach outside a pad.
@@ -7,11 +8,42 @@ struct SceneMotion {
     static let columns = 40, rows = 24
     static let cells = columns * rows
     static let width = 8 * cells + ImpactLocator.count
+    static let motionDecay = 0.052
+    static let instantGain: Float = 0.85
     private var locator = ImpactLocator()
     private var temporalResolution: Float = 0
     private var recent = [Float](repeating: 0, count: 3 * cells)
     private var context = [Float](repeating: 0, count: cells)
+    // At about 30 fps the template drops signed flow. Keep this frame's
+    // raw motion weight and vertical flow available for local comparisons.
+    private var vertical = [SIMD2<Float>]()
+    private var sparse: Bool { temporalResolution < 0.001 }
     private(set) var vector = [Float]()
+
+    /// Numeric evidence for one calibration deadline. Never holds the
+    /// locator's source frames, or a history that could include later taps.
+    struct Observation: Sendable {
+        let vector, density: [Float]
+        let vertical: [SIMD2<Float>]
+        let resolution: Float
+        let lag: Double
+
+        func classify(_ zones: [Zone], ensemble: ChordResponse?) -> [Int] {
+            var frame = SceneMotion()
+            frame.vector = vector
+            frame.temporalResolution = resolution
+            frame.vertical = vertical
+            frame.locator = ImpactLocator(density: density)
+            return frame.locate(zones, fallback: [], sources: LocalSource.learn(zones), lag: lag,
+                                ensemble: ensemble).zones
+        }
+    }
+
+    func observation(lag: Double) -> Observation? {
+        guard !vector.isEmpty else { return nil }
+        return Observation(vector: vector, density: locator.density, vertical: sparse ? vertical : [],
+                           resolution: temporalResolution, lag: lag)
+    }
 
     mutating func advance(_ frame: GrayFrame, previous: GrayFrame, exposure: Int) {
         let dt = frame.time - previous.time
@@ -45,14 +77,18 @@ struct SceneMotion {
                 map[2 * n + j] += u * gy
             }
         }
-        let fast = Float(exp(-dt / 0.052))
+        let fast = Float(exp(-dt / Self.motionDecay))
         let slow = Float(exp(-dt / 0.15))
         // At low frame rates a stick can cross several cells between
         // exposures. Trust the longer path over the instantaneous velocity
         // and emphasize the largest displacements in the difference map.
         let sparseTime = Float(min(1, max(0, (dt - 1.0 / 60) * 60)))
         temporalResolution = 1 - sparseTime
-        let instant = 0.85 - 0.40 * sparseTime
+        if sparse {
+            if vertical.isEmpty { vertical = Array(repeating: .zero, count: n) }
+            for i in 0..<n { vertical[i] = SIMD2(map[i], map[2 * n + i]) }
+        }
+        let instant = Self.instantGain - 0.40 * sparseTime
         for i in 0..<n {
             let scale = 2 * (1 - sparseTime) / sqrt(map[i] + 1)
             let level = sqrt(map[i])
@@ -86,57 +122,211 @@ struct SceneMotion {
         locate(zones, fallback: fallback, sources: LocalSource.learn(zones), lag: 0).zones
     }
 
-    func locate(_ zones: [Zone], fallback: [Int], sources: [LocalSource], lag: Double) -> Focus {
-        guard sources.count >= 2, vector.count == Self.width,
-            fallback.allSatisfy({ zones[$0].visual?.isScene == true })
-        else { return Focus(fallback) }
+    private typealias Proposal = (index: Int, rank: Float, local: Float, attack: Float, global: Float, source: Int)
+
+    static func historyWeight(age: Float, locality: Float) -> Float {
+        // Blend in two frames of approach, then fade the path once the
+        // delivered frame itself is older than the motion accumulator.
+        let decay = Float(motionDecay)
+        return min(age * 30, decay / max(decay, age)) * locality
+    }
+
+    static func supportsPartner(attack: Float, local: Float, locality: Float, freshness: Float) -> Bool {
+        // Always require an independent current attack. When the frame
+        // is late, a coherent approach can corroborate a quieter attack.
+        attack > 0.40 + 0.24 * (1 - locality) && max(attack, local) > 0.40 + 0.24 * (1 - freshness)
+    }
+
+    func locate(
+        _ zones: [Zone], fallback: [Int], sources: [LocalSource], lag: Double,
+        ensemble: ChordResponse? = nil
+    ) -> Focus {
+        guard sources.count >= 2, vector.count == Self.width else { return Focus(fallback) }
         let locality = temporalResolution
-        // At low frame rates there is little instantaneous flow. Give the
-        // contact estimate more weight, diminishing it with camera age.
-        let prior = (0.56 - 0.34 * locality) / Float(1 + lag / 0.03)
-        var proposals = [(index: Int, rank: Float, local: Float, global: Float)]()
-        for source in sources {
+        // A late frame can catch the pause between lift and descent. Fade in
+        // the preceding movement over two 60 Hz frames. At low frame rates
+        // there is little directional information, so retain the contact prior.
+        let age = Float(max(0, lag))
+        let history = Self.historyWeight(age: age, locality: locality)
+        let prior = (0.56 - 0.34 * locality) / (1 + age / 0.03)
+        var proposals = [Proposal]()
+        for (slot, source) in sources.enumerated() {
             let i = source.index
             let global = zones[i].visual!.similarity(vector)
-            let local = source.score(vector)
-            let rank = global + prior * locator.support(zones[i]) + 1.6 * locality * local
-            proposals.append((i, rank, local, global))
+            let score = source.score(vector, history: history, locality: locality)
+            let rank = global + prior * locator.support(zones[i]) + 1.6 * locality * score.local
+            proposals.append((i, rank, score.local, score.attack, global, slot))
         }
         // Sources were sorted by geometry at calibration. Swift's stable
         // sort retains that order even if two guides are identical.
         proposals.sort { $0.rank > $1.rank }
         guard let first = proposals.first, first.global > 0.12 || first.local > 0.3 else { return Focus(fallback) }
+        // An unlearned pad still owns an ambiguous regional guess. Let a
+        // positive local match beat it, without ever inventing a cold guide.
+        if fallback.contains(where: { zones[$0].visual?.isScene != true }),
+            first.local * locality <= 0.40 || first.global <= 0.1
+        {
+            return Focus(fallback)
+        }
         var result = [first.index]
+        let freshness = locality * max(0, 1 - age / 0.15)
+        let evidence = Dictionary(uniqueKeysWithValues: proposals.map { ($0.index, $0.rank) })
+        if let ensemble {
+            let chord = separate(proposals, zones: zones, response: ensemble, freshness: freshness)
+            return Focus(chord, evidence: evidence)
+        }
         for next in proposals.dropFirst() {
             let candidate = zones[next.index]
             // A single broad motion can match several overlapping guides.
             // Require a separately localized peak for each additional voice.
-            guard next.local > 0.40 + 0.24 * (1 - locality), next.global > 0.1,
-                result.allSatisfy({ other in
-                    let primary = zones[other]
-                    let distance = (primary.center - candidate.center).length
-                    return distance > primary.radius + candidate.radius
-                        && primary.visual!.similarity(candidate.visual!.template) < 0.68
-                })
+            guard next.global > 0.1,
+                Self.supportsPartner(attack: next.attack, local: next.local, locality: locality, freshness: freshness),
+                result.allSatisfy({ zones[$0].canPair(with: candidate) })
             else { continue }
             result.append(next.index)
             if result.count == 3 { break }
         }
-        let evidence = Dictionary(uniqueKeysWithValues: proposals.map { ($0.index, $0.rank) })
+        // A descending hand can look just like its rising neighbor at low
+        // cadence. Only break a single-pad tie between disjoint guides that
+        // resemble each other. Leave chords and acoustic evidence intact.
+        if sparse && result.count == 1 {
+            let leading = sources[first.source]
+            let direction = leading.direction(vertical)
+            var best = first.rank
+            for next in proposals.dropFirst() {
+                guard next.global > 0.12, zones[first.index].isSeparated(from: zones[next.index])
+                else { continue }
+                let delta = sources[next.source].direction(vertical) - direction
+                let rank = next.rank + prior * leading.similarity[next.source] * delta
+                if rank > best {
+                    best = rank
+                    result[0] = next.index
+                }
+            }
+        }
         return Focus(result, evidence: evidence)
+    }
+
+    /// Greedy nonnegative matching pursuit. Preserve the primary, then ask
+    /// how much of the current frame each additional guide can explain after
+    /// removing the selected gestures. History can rank the first voice but
+    /// cannot supply the energy for a chord. No future frames are consulted.
+    private func separate(
+        _ proposals: [Proposal], zones: [Zone], response: ChordResponse, freshness: Float
+    ) -> [Int] {
+        // Instantaneous magnitude and x/y flow only. A change in lighting
+        // polarity must not turn an otherwise identical tap into a new voice.
+        let count = 3 * Self.cells
+        func dot(_ a: [Float], _ b: [Float]) -> Float {
+            var sum: Float = 0
+            vDSP_dotpr(a, 1, b, 1, &sum, vDSP_Length(count))
+            return sum
+        }
+        let floor: Float
+        switch response {
+        case .strict: floor = 0.42
+        case .balanced: floor = 0.30
+        case .open: floor = 0.22
+        }
+        let minimum = floor + 0.20 * (1 - freshness)
+        var remaining = Array(vector.prefix(count))
+        var result = [proposals[0].index]
+        while result.count < 3 {
+            let selected = zones[result[result.count - 1]].visual!.template
+            let power = dot(selected, selected)
+            guard power > 1e-6 else { break }
+            let gain = max(0, dot(remaining, selected) / power)
+            for i in remaining.indices { remaining[i] -= gain * selected[i] }
+            let length = sqrt(dot(remaining, remaining))
+            guard length > 0.001 else { break }
+            var best: (index: Int, strength: Float)?
+            for candidate in proposals.dropFirst() {
+                let zone = zones[candidate.index]
+                guard candidate.attack > minimum, candidate.global > 0.1,
+                    !result.contains(candidate.index), result.allSatisfy({ zones[$0].canPair(with: zone) }),
+                    let motion = zone.visual
+                else { continue }
+                let norm = sqrt(dot(motion.template, motion.template))
+                guard norm > 0.001 else { continue }
+                // Very quiet residuals can be perfectly aligned. Compare
+                // them against a guide-scale energy floor as well.
+                let typical = norm * (motion.typicalLevel ?? 1)
+                let fit = dot(remaining, motion.template) / (norm * max(length, 0.62 * typical))
+                guard fit > minimum * 0.5 else { continue }
+                let strength = fit * candidate.attack
+                if strength > (best?.strength ?? 0) { best = (candidate.index, strength) }
+            }
+            guard let best else { break }
+            result.append(best.index)
+        }
+        return result
     }
 }
 
-/// One linear detector per physical patch. Learn the signed approach from
-/// that pad's six prompts, treating motion during all other prompts as
-/// interference. Precompute the matched and contrast filters off the camera
-/// hot path. No layout, limb names or instrument roles select these filters.
+/// Two views of each guided patch. The instantaneous one can corroborate
+/// another voice. The longer one helps rank pads even during a reversal.
+/// Both use the same persisted scene vector, including pre-R12 guides.
 struct LocalSource {
     let index: Int
-    private let offsets: [Int]
-    private let weights: [Float]
-    private let filter: [Float]
-    private let floor: Float
+    private let cells: [Cell]
+    private let instant, trajectory: Filter
+    private let region: [Int]
+    private let guideMass: Float
+    fileprivate let similarity: [Float]
+
+    fileprivate func direction(_ motion: [SIMD2<Float>]) -> Float {
+        var total = SIMD2<Float>.zero
+        for i in region { total += motion[i] }
+        // Apply the same quiet-patch floor as the instantaneous detector.
+        return total.y / max(1, total.x, 0.62 * guideMass)
+    }
+
+    private struct Cell {
+        let offset: Int
+        let weight: Float
+
+        // The 52 ms moving average includes the current frame. Subtract its
+        // nominal 60 Hz contribution on *both* sides of the comparison to
+        // keep present and preceding flow distinct. This is an approximation
+        // for other cadences. The mix fades out toward 30 Hz.
+        static let currentShare = Float(1 - exp(-1 / (60 * SceneMotion.motionDecay))) / SceneMotion.instantGain
+
+        func sample(_ vector: [Float]) -> SIMD8<Float> {
+            let n = SceneMotion.cells
+            let i = offset
+            let now = SIMD4(vector[i], vector[i + n], vector[i + 2 * n], 0)
+            let recent = SIMD4(vector[i + 3 * n], vector[i + 4 * n], vector[i + 5 * n], 0)
+            // Restore contrast lost to temporal averaging. The signed luma
+            // channel helps distinguish phases but depends on which side of
+            // a stick faces the camera, so keep it out of the attack test.
+            var earlier = 2 * (recent - Self.currentShare * now)
+            earlier[3] = vector[i + 7 * n]
+            return SIMD8(lowHalf: now, highHalf: earlier) * weight
+        }
+    }
+
+    /// Contrast a pad's motion with motion at the same place during the
+    /// other prompts. Fit once per setup, never on an audio callback.
+    private struct Filter {
+        let coefficients: [SIMD8<Float>]
+        let level: Float
+
+        init(target: [SIMD8<Float>], others: [[SIMD8<Float>]], typicalLevel: Float) {
+            func length(_ x: [SIMD8<Float>]) -> Float {
+                max(1e-6, sqrt(x.reduce(SIMD8<Float>.zero) { $0 + $1 * $1 }.sum()))
+            }
+            let power = length(target)
+            let positive = target.map { $0 / power }
+            var contrast = positive
+            for other in others {
+                let scale = 1 / (Float(others.count) * length(other))
+                for k in contrast.indices { contrast[k] -= other[k] * scale }
+            }
+            let scale = 1 / length(contrast)
+            coefficients = positive.indices.map { 0.5 * (positive[$0] + contrast[$0] * scale) }
+            level = power * typicalLevel
+        }
+    }
 
     static func learn(_ zones: [Zone]) -> [Self] {
         let ids = zones.indices.filter { !zones[$0].cameraOnly && zones[$0].visual?.isScene == true }.sorted {
@@ -153,49 +343,60 @@ struct LocalSource {
         let c = zone.center
         let rx = max(0.02, zone.points.map { abs($0.x - c.x) }.max()! * 1.25)
         let ry = max(0.02, zone.points.map { abs($0.y - c.y) }.max()! * 1.25)
-        var indices = [Int]()
-        var mask = [Float]()
+        var patch = [Cell]()
         for i in 0..<SceneMotion.cells {
             let x = ((Double(i % SceneMotion.columns) + 0.5) / Double(SceneMotion.columns) - c.x) / rx
             let y = ((Double(i / SceneMotion.columns) + 0.5) / Double(SceneMotion.rows) - c.y) / ry
             let distance = x * x + y * y
             if distance > 6.25 { continue }
-            let value = Float(exp(-0.5 * distance))
-            for channel in [0, 1, 2, 7] {
-                indices.append(i + channel * SceneMotion.cells)
-                mask.append(value)
-            }
+            patch.append(Cell(offset: i, weight: Float(exp(-0.5 * distance))))
         }
-        offsets = indices
-        weights = mask
-        func length(_ x: [Float]) -> Float { max(1e-6, sqrt(x.reduce(0) { $0 + $1 * $1 })) }
-        func patch(_ i: Int) -> [Float] {
+        cells = patch
+        func samples(_ i: Int) -> [SIMD8<Float>] {
             let template = zones[i].visual!.template
-            return indices.indices.map { template[indices[$0]] * mask[$0] }
+            return patch.map { $0.sample(template) }
         }
-        let target = patch(index)
-        let power = length(target)
-        let positive = target.map { $0 / power }
-        var contrast = positive
-        for other in ids where other != index {
-            let distractor = patch(other)
-            let scale = 1 / (Float(ids.count - 1) * length(distractor))
-            for k in contrast.indices { contrast[k] -= distractor[k] * scale }
+        func current(_ samples: [SIMD8<Float>]) -> [SIMD8<Float>] {
+            samples.map { SIMD8(lowHalf: $0.lowHalf, highHalf: .zero) }
         }
-        let scale = 1 / length(contrast)
-        filter = positive.indices.map { 0.5 * (positive[$0] + contrast[$0] * scale) }
-        floor = max(0.001, 0.62 * power * (zone.visual?.typicalLevel ?? 1))
+        // Only complete scene guides enter learn(). Cache in geometric
+        // source order, independent of the user's zone numbering.
+        let profile = zone.visual!
+        let level = profile.typicalLevel ?? 1
+        similarity = ids.map { max(0, min(1, profile.similarity(zones[$0].visual!.template))) }
+        region = (0..<SceneMotion.cells).filter { i in
+            zone.contains(Point(
+                (Double(i % SceneMotion.columns) + 0.5) / Double(SceneMotion.columns),
+                (Double(i / SceneMotion.columns) + 0.5) / Double(SceneMotion.rows)))
+        }
+        // Estimate typical raw weight from the saved low-rate brightness
+        // channel, 0.45 * weight^(3/4) / 6. No stored guide format changes.
+        guideMass = region.reduce(Float.zero) { sum, i in
+            sum + powf(max(0, profile.template[i] * level * 6 / 0.45), 4.0 / 3.0)
+        }
+        let target = samples(index)
+        let others = ids.filter { $0 != index }.map(samples)
+        instant = Filter(target: current(target), others: others.map(current), typicalLevel: level)
+        trajectory = Filter(target: target, others: others, typicalLevel: level)
     }
 
-    func score(_ vector: [Float]) -> Float {
-        var energy: Float = 0
-        var product: Float = 0
-        for i in offsets.indices {
-            let x = vector[offsets[i]] * weights[i]
+    func score(_ vector: [Float], history: Float, locality: Float) -> (local: Float, attack: Float) {
+        var energy = SIMD8<Float>.zero
+        var current = SIMD4<Float>.zero
+        var path = SIMD8<Float>.zero
+        for k in cells.indices {
+            let x = cells[k].sample(vector)
             energy += x * x
-            product += x * filter[i]
+            current += x.lowHalf * instant.coefficients[k].lowHalf
+            path += x * trajectory.coefficients[k]
         }
-        return product / max(floor, sqrt(energy))
+        let magnitude = max(0.001, sqrt(energy.lowHalf.sum()))
+        let now = current.sum() / max(magnitude, 0.62 * instant.level)
+        let recent = path.sum() / max(0.001, sqrt(energy.sum()), 0.62 * trajectory.level)
+        // For an additional voice require a fresh patch with guide-scale
+        // energy. A strong history alone may only select the primary pad.
+        let attack = current.sum() / max(magnitude, (0.62 + 0.38 * locality) * instant.level)
+        return (now + history * (recent - now), attack)
     }
 }
 
@@ -204,6 +405,7 @@ struct LocalSource {
 public struct SurfaceGuide {
     private var sound = [SurfaceSignature]()
     private var motion = [[Float]]()
+    private var observations = [SceneMotion.Observation]()
     private var last = -Double.infinity
     public init() {}
     public private(set) var count = 0
@@ -214,6 +416,35 @@ public struct SurfaceGuide {
         count += 1
         if let signature { sound.append(signature) }
         if let vector, VisualProfile(examples: [vector])?.isScene == true { motion.append(vector) }
+    }
+    public mutating func observe(time: Double, signature: SurfaceSignature?, camera: LiveAnalyzer, deadline: Double) {
+        let sample = camera.sample(at: deadline)
+        let previous = motion.count
+        observe(time: time, signature: signature, vector: sample?.vector)
+        if motion.count > previous, let observation = sample?.observation { observations.append(observation) }
+    }
+
+    /// Compare each camera example to a guide learned without that example.
+    /// A single shared motion winning two or more voices is inconclusive.
+    public func review(in setup: Setup, index: Int) -> GuideReview? {
+        guard complete, setup.zones.indices.contains(index), !setup.zones[index].cameraOnly,
+              observations.count == motion.count, motion.count >= 4,
+              setup.zones.indices.contains(where: {
+                  $0 != index && !setup.zones[$0].cameraOnly && setup.zones[$0].visual?.isScene == true
+              })
+        else { return nil }
+        let response = setup.ensemble == true && setup.trigger == .fused ? setup.chordResponse ?? .balanced : nil
+        var results = [String?]()
+        var zones = setup.zones
+        for i in observations.indices {
+            var rest = motion
+            rest.remove(at: i)
+            guard let held = VisualProfile(examples: rest) else { return nil }
+            zones[index].visual = held
+            let voices = observations[i].classify(zones, ensemble: response)
+            results.append(voices.count == 1 ? zones[voices[0]].id : nil)
+        }
+        return GuideReview(target: zones[index].id, results: results)
     }
     public func apply(to target: inout Zone) {
         guard complete else { return }
@@ -226,13 +457,31 @@ public struct SurfaceGuide {
 }
 
 extension Zone {
-    fileprivate var radius: Double {
-        let c = center
-        return points.map { ($0 - c).length }.max() ?? 0
+    fileprivate func canPair(with other: Zone) -> Bool {
+        guard !cameraOnly, !other.cameraOnly, let a = visual, a.isScene, let b = other.visual, b.isScene
+        else { return false }
+        return isSeparated(from: other) && a.similarity(b.template) < 0.68
+    }
+
+    // A gap on the line joining the centers proves that the polygons do
+    // not overlap. Bounding circles can overlap even on adjacent desk pads.
+    fileprivate func isSeparated(from other: Zone) -> Bool {
+        let axis = other.center - center
+        func project(_ p: Point) -> Double { p.x * axis.x + p.y * axis.y }
+        guard let end = points.map(project).max(), let start = other.points.map(project).min() else {
+            return false
+        }
+        return end < start
     }
 }
 
 extension Setup {
+    /// Use the same geometry and profile check as the live camera matcher.
+    public func chordPartners(for index: Int) -> [String] {
+        guard zones.indices.contains(index) else { return [] }
+        return zones.filter { zones[index].canPair(with: $0) }.map(\.name)
+    }
+
     /// Recompute after each guide so the second zone can explain a collision
     /// with the first. Only compare physical targets in this camera view.
     public func guidance(for index: Int) -> [String] {

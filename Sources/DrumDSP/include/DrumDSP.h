@@ -17,7 +17,13 @@ int cd_velocity(float peak, float soft, float hard, float curve);
 CDOnset cd_detect(CDDetector *d, const float *x, int n, double time, double rate,
                   float threshold, float reference, float slopeReference);
 typedef struct CDKit CDKit;
+// cd_create prepares every built-in sound for direct C callers. Apps can
+// start empty, then prepare the active routes before putting them on a
+// queue. One control thread owns all preparation, queries and enqueueing.
 CDKit *cd_create(void);
+CDKit *cd_createEmpty(void);
+bool cd_prepareSounds(CDKit *s, uint64_t mask);
+uint64_t cd_preparedSounds(const CDKit *s);
 void cd_destroy(CDKit *s);
 void cd_prepare(CDKit *s, double inputRate, double outputRate);
 int cd_import(CDKit *s, const float *x, int n, double rate);
@@ -31,6 +37,7 @@ typedef struct {
     float peak;
     bool mic;
     double inputBlock, accepted, scheduled;
+    bool looped;
 } CDEvent;
 typedef struct { double time; int count; float samples[256], speaker[256], slope[256]; } CDAudio;
 void cd_approach(CDKit *s, double arrival);
@@ -41,6 +48,12 @@ bool cd_scene(CDKit *s, CDChord chord);
 bool cd_focus(CDKit *s, CDRoute primary, CDRoute secondary);
 bool cd_play(CDKit *s, CDRoute route, int velocity, double time);
 bool cd_poll(CDKit *s, CDEvent *event);
+// One bar of manual pad commands. Arm and clear are ordered with strikes.
+enum { CDLoopIdle, CDLoopArmed, CDLoopRecording, CDLoopPlaying };
+typedef struct { int phase, count; bool full; double progress; } CDLoopStatus;
+bool cd_armLoop(CDKit *s, int bpm);
+bool cd_clearLoop(CDKit *s);
+CDLoopStatus cd_loopStatus(const CDKit *s);
 // Opt-in, live-only early mic window. Captured after native onset/bleed gating.
 typedef struct { double time, block; float peak, monitorBound; int count; unsigned generation; float pcm[960]; } CDImpact;
 unsigned cd_surfaceMode(CDKit *s, bool enabled);
@@ -55,6 +68,8 @@ const float *cd_slope(const CDAudio *audio);
 void cd_controls(CDKit *s, float master, double refractory, int bpm, float clickVolume);
 void cd_countIn(CDKit *s, int beats, bool continuous);
 int cd_remaining(CDKit *s);
+// Output host seconds of beat one at this tempo, or NaN until rendered.
+double cd_beatOrigin(CDKit *s, int bpm);
 void cd_mute(CDKit *s, bool mute);
 void cd_probe(CDKit *s, bool trigger);
 double cd_echo(CDKit *s);

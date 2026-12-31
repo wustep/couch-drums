@@ -29,10 +29,18 @@ public enum Kit: String, CaseIterable, Codable, Sendable {
     case metal = "Metal"
     case acoustic = "Acoustic"
     case electronic = "Electronic"
+    case felt = "Felt"
 }
 public enum Trigger: String, Codable, CaseIterable, Sendable {
     case fused = "Mic + camera"
     case camera = "Camera only"
+}
+
+/// How much independent movement a second or third voice needs in Ensemble.
+public enum ChordResponse: String, Codable, CaseIterable, Sendable {
+    case strict = "Strict"
+    case balanced = "Balanced"
+    case open = "Open"
 }
 
 public struct Calibration: Codable, Equatable, Sendable {
@@ -127,6 +135,8 @@ public struct Setup: Identifiable, Codable, Equatable, Sendable {
     public var retrigger: Double?
     public var rejectSpeaker: Bool?
     public var useSurfaceAudio: Bool?
+    public var ensemble: Bool?
+    public var chordResponse: ChordResponse?
     public var lookAhead = 0.0
     public var lag = 0.0
     #if os(macOS)
@@ -142,6 +152,16 @@ public struct Setup: Identifiable, Codable, Equatable, Sendable {
         self.zones = zones
     }
     public var sound: SoundSetting { sounds[activeSound] }
+    /// Keep saved setups intact until the player chooses an additional kit.
+    public mutating func selectOrAddKit(_ kit: Kit) {
+        if let index = sounds.firstIndex(where: { $0.kit == kit }) {
+            activeSound = index
+        } else {
+            sounds.append(SoundSetting(kit))
+            activeSound = sounds.count - 1
+        }
+    }
+
     public func zone(at p: Point) -> Zone? { zones.last { $0.contains(p) } }
     public func json() throws -> Data {
         let encoder = JSONEncoder()
@@ -221,6 +241,14 @@ public struct Setup: Identifiable, Codable, Equatable, Sendable {
                 pad(.ride, 0.83, 0.34, 0.25, 0.27), pad(.snare, 0.31, 0.69, 0.35, 0.3),
                 pad(.rightKick, 0.7, 0.69, 0.35, 0.3),
             ])
+    }
+
+    /// A front-facing pair with a gap down the middle of the table.
+    public static var tablePair: Setup {
+        Setup(name: "Table pair", zones: [
+            pad(.hiHat, 0.26, 0.56, 0.44, 0.72),
+            pad(.snare, 0.74, 0.56, 0.44, 0.72),
+        ])
     }
 }
 

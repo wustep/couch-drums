@@ -88,7 +88,7 @@ struct SceneRun {
 
     func reviewed(_ t: Double) -> Bool { ranges.contains { $0.contains(t) } }
 
-    func signature(_ replay: Replay, at time: Double) -> SurfaceSignature? {
+    static func signature(_ replay: Replay, at time: Double) -> SurfaceSignature? {
         let rate = replay.session.rate
         let start = Int((time * rate).rounded())
         let end = start + Int((0.005 * rate).rounded())
@@ -108,7 +108,8 @@ struct SceneRun {
         #endif
     }
 
-    func learn(onsets: [Double], delay: Double, wait: Double = 0) -> (Setup, [Int]) {
+    func learn(onsets: [Double], delay: Double, wait: Double = 0,
+               didAccept: ((Int, Double) -> Void)? = nil) -> (Setup, [Int]) {
         var setup = training.session.setup
         setup.lookAhead = wait
         let camera = LiveAnalyzer(setup)
@@ -117,7 +118,7 @@ struct SceneRun {
         for t in onsets {
             guard let prompt = prompts.first(where: { $0.times.contains(t) }),
                 !guides[prompt.zone].complete, t + 0.005 <= prompt.times.upperBound,
-                let sound = signature(training, at: t)
+                let sound = Self.signature(training, at: t)
             else { continue }
             // Begin collecting before this zone's first tap. The example is
             // taken only from a frame delivered by the decision deadline.
@@ -128,16 +129,25 @@ struct SceneRun {
                 _ = camera.analyze(training.frame(frame), arrival: arrival)
                 frame += 1
             }
+            #if CURRENT_REPLAY
+            let previous = guides[prompt.zone].count
+            guides[prompt.zone].observe(time: t, signature: sound, camera: camera, deadline: t + wait)
+            if guides[prompt.zone].count > previous { didAccept?(prompt.zone, t) }
+            #else
             guides[prompt.zone].observe(time: t, signature: sound, vector: camera.example(at: t + wait))
+            #endif
         }
         for i in guides.indices { guides[i].apply(to: &setup.zones[i]) }
+        #if CURRENT_REPLAY
+        reportGuide(guides, setup: setup, lag: delay)
+        #endif
         return (setup, guides.map(\.count))
     }
 
     func assisted(_ trial: Trial, setup: Setup, within interval: Range<Double>? = nil) -> [Hit] {
         var hits = [Hit]()
         for (t, focus) in zip(trial.onsets, trial.proposals) where interval?.contains(t) ?? reviewed(t) {
-            for i in setup.surfaceRoutes(focus: focus, signature: signature(play, at: t)) {
+            for i in setup.surfaceRoutes(focus: focus, signature: Self.signature(play, at: t)) {
                 hits.append(Hit(t, setup.zones[i].id, 0))
             }
         }
