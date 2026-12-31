@@ -147,6 +147,9 @@ final class Studio: ObservableObject {
     @Published var linkStatus = ""
     @Published var pairingCode = ""
     @Published var midiOn = false
+    @Published var padStatus = PadTake.Status.idle
+    private var padTake = PadTake()
+    private let padDirectory: URL
     @Published var availableDevices: [AVCaptureDevice] = []
     private var midi: MIDISource?
     private var recorder: SessionRecorder?
@@ -186,13 +189,15 @@ final class Studio: ObservableObject {
             self?.received(frame, arrival: arrival, revision: revision, motion: motion, zones: zones)
         }
     }
-    init(previewSetup: Setup? = nil) {
+    init(previewSetup: Setup? = nil, padDirectory: URL = URL.documentsDirectory.appending(path: "Couch Drums")) {
+        self.padDirectory = padDirectory
         if let previewSetup {
             preview = true
             library = [previewSetup]
             setup = previewSetup
             anchored = previewSetup.zones
             analyzer = LiveAnalyzer(previewSetup)
+            audio.configure(previewSetup)
             return
         }
         let saved = (try? Data(contentsOf: Self.store)).flatMap {
@@ -216,6 +221,10 @@ final class Studio: ObservableObject {
     var quanta: String { "\(audio.backend) · \(audio.frames) frames · \(Int(audio.outputRate)) Hz" }
     var isCalibrating: Bool { calibrating || padIndex != nil || learningZone != nil || reviewZone != nil }
     var busy: Bool { checking || guiding || isCalibrating || testingEcho || testingLatency }
+    var recordingPads: Bool { padStatus.isRecording }
+    var padsOnly: Bool { !live && !editing && !sensor }
+    var lockMix: Bool { busy || recordingPads }
+    var lockSettings: Bool { guiding || checking || recordingPads }
     var canRecord: Bool { live && videoReady && (audio.hasInput || preview) && !busy && !sensor && !editing }
     var roundTrip: RoundTrip? {
         RoundTrip(input: sessionInput, output: sessionOutput, scheduling: latency)
@@ -409,12 +418,38 @@ final class Studio: ObservableObject {
     func tap(_ index: Int, velocity: Int = 100) {
         guard !busy, setup.zones.indices.contains(index) else { return }
         do {
-            if !audio.running { try beginAudio(input: false) }
-            audio.play(index, velocity: velocity, time: hostTime())
+            if !preview && !audio.running { try beginAudio(input: false) }
+            let time = hostTime()
+            let level = min(127, velocity)
+            guard audio.play(index, velocity: level, time: time), recordingPads else { return }
+            let note = setup.sound.mix(for: setup.zones[index]).instrument.note
+            padTake.record(note: note, velocity: level, time: time)
+            padStatus = padTake.status
+            if padTake.atLimit(time: time) { finishPads() }
         } catch { message = error.localizedDescription }
     }
+    func togglePadRecording() {
+        guard padsOnly, !busy, panel == nil else { return }
+        switch padStatus {
+        case .recording, .retry:
+            finishPads()
+        case .idle, .saved:
+            dismissResult()
+            padTake.begin(bpm: preferences.bpm)
+            padStatus = padTake.status
+        }
+    }
+    private func finishPads() {
+        defer { padStatus = padTake.status }
+        do {
+            try padTake.finish(in: padDirectory)
+        } catch {
+            message = "MIDI couldn’t be saved. The take is still in memory. Retry before quitting. "
+                + error.localizedDescription
+        }
+    }
     func select(_ index: Int) {
-        guard !busy else { return }
+        guard !lockMix else { return }
         selected = index
         panel = .sound
     }
@@ -427,6 +462,7 @@ final class Studio: ObservableObject {
         }
     }
     func toggleLive() {
+        guard !recordingPads else { return }
         if live {
             stopLive()
             return
@@ -435,6 +471,7 @@ final class Studio: ObservableObject {
         // Do not arm a second microphone while receiving phone hits.
         if sensor { pair() }
         #endif
+        dismissPadResult()
         live = true
         privacy = nil
         epoch = UUID()
@@ -487,6 +524,7 @@ final class Studio: ObservableObject {
         }
     }
     func stopLive() {
+        if recordingPads { finishPads() }
         epoch = UUID()
         watchdog.stop()
         tutorial = nil
@@ -588,6 +626,7 @@ final class Studio: ObservableObject {
         }
     }
     private func poll() {
+        if recordingPads && padTake.atLimit(time: hostTime()) { finishPads() }
         if live && watchdog.stalled(at: hostTime()) {
             interrupt("No camera frames arrived. Check your camera, then tap Go live.")
             return
@@ -718,6 +757,11 @@ final class Studio: ObservableObject {
     func dismissResult() {
         checkResult = nil
         savedLabels = nil
+        dismissPadResult()
+    }
+    private func dismissPadResult() {
+        padTake.dismiss()
+        padStatus = padTake.status
     }
 
     func beginCheck() {
@@ -984,6 +1028,7 @@ final class Studio: ObservableObject {
         } catch { endFailedRecording(error) }
     }
     func pair() {
+        guard !recordingPads else { return }
         if sensor {
             network.stop()
             sensor = false

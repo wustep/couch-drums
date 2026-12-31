@@ -3,10 +3,38 @@ import CouchDrumsCore
 import SwiftUI
 
 /// The same stage, controls and canvas as the apps. No camera permissions,
-/// audio devices, preferences or recordings are touched by this process.
+/// audio devices, preferences or user recordings are touched by this process.
 @main
 struct Render {
+    /// Exercise the real controller and silent DSP command queue. Do not
+    /// wait for a render or poll between the last pad and Finish.
+    @MainActor static func verifyPadTake() throws {
+        let temp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        var setup = Setup.couch
+        setup.sounds[setup.activeSound].channels[setup.zones[0].id] = Mix(.floorTom)
+        let studio = Studio(previewSetup: setup, padDirectory: temp)
+        studio.tap(0)
+        studio.togglePadRecording()
+        studio.tap(0, velocity: 0)
+        studio.tap(-1)
+        precondition(studio.padStatus == .recording(0) && studio.lockMix && studio.lockSettings)
+        studio.select(0)
+        precondition(studio.panel == nil && !studio.busy && !studio.live)
+        studio.tap(0, velocity: 87)
+        studio.togglePadRecording()
+        guard case .saved(1, let url) = studio.padStatus else { throw CocoaError(.fileWriteUnknown) }
+        var reference = MIDIClip(bpm: studio.preferences.bpm)
+        reference.append(note: Instrument.floorTom.note, velocity: 87, time: 0)
+        let matches = try Data(contentsOf: url) == reference.data()
+        precondition(matches && !studio.lockMix && !studio.lockSettings)
+        studio.dismissResult()
+        precondition(studio.padStatus == .idle)
+        print("MIDI controller · immediate Finish, remap and velocity verified")
+    }
+
     @MainActor static func main() throws {
+        try verifyPadTake()
         let labels = URL(fileURLWithPath: "eval/labels/couch-drums-labels.json")
         let hits = try JSONDecoder().decode([Hit].self, from: Data(contentsOf: labels))
         guard
@@ -52,8 +80,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "felt", "center", "wide-pads", "beats", "wide-beats", "small-beats", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "felt", "center", "beats", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "felt", "center", "wide-pads", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "felt", "center", "beats", "midi", "saved-midi", "settings", "connect", "paired"])
             {
                 studio.learningZone = view == "guide" ? setup.zones.firstIndex { $0.id == "snare" } : nil
                 studio.guideTaps = view == "guide" ? 3 : 0
@@ -86,7 +114,10 @@ struct Render {
                     studio.pairingCode = phone ? "" : "0123456789ABCDEF0123456789ABCDEF"
                     studio.linkStatus = view == "paired" ? "Paired" : "Waiting for iPhone"
                 }
-                let beats = ["beats", "wide-beats", "small-beats"].contains(view)
+                let midi = view.hasSuffix("midi")
+                studio.padStatus = view == "saved-midi" ? .saved(36, URL(fileURLWithPath: "/preview.mid"))
+                    : midi ? .recording(36) : .idle
+                let beats = ["beats", "wide-beats", "small-beats", "small-midi", "wide-midi"].contains(view)
                 studio.metronome = beats
                 studio.preferences.beatGrid = beats ? .eighth : .quarter
                 if beats {
@@ -96,12 +127,12 @@ struct Render {
                         studio.beatGuide.observe(time: t, origin: 0, bpm: studio.preferences.bpm, grid: .eighth)
                     }
                 }
-                let manual = beats || ["pads", "felt", "center", "wide-pads"].contains(view)
+                let manual = midi || beats || ["pads", "felt", "center", "wide-pads"].contains(view)
                 studio.setup.activeSound = view == "felt" ? (studio.setup.sounds.firstIndex { $0.kit == .felt } ?? 0) : 0
                 studio.videoReady = !manual
                 studio.live = !manual
                 studio.preferences.padResponse = !manual ? .fixed : view == "center" ? .center : .height
-                let wide = ["landscape", "wide-pads", "wide-beats"].contains(view)
+                let wide = ["landscape", "wide-pads", "wide-beats", "wide-midi"].contains(view)
                 let canvas = Group {
                     if settings {
                         StudioSettings(studio: studio, compact: phone, initialPage: page)
@@ -110,8 +141,8 @@ struct Render {
                     }
                 }
                 .frame(
-                    width: view == "small-beats" ? 320 : wide ? 844 : phone ? 393 : settings ? 770 : 1120,
-                    height: view == "small-beats" ? 550 : wide ? 390 : phone ? 789 : settings ? 708 : 790
+                    width: view.hasPrefix("small-") ? 320 : wide ? 844 : phone ? 393 : settings ? 770 : 1120,
+                    height: view.hasPrefix("small-") ? 550 : wide ? 390 : phone ? 789 : settings ? 708 : 790
                 )
                 .background(Color.console).environment(\.colorScheme, .dark).tint(.ember)
                 let renderer = ImageRenderer(content: canvas)

@@ -111,7 +111,7 @@ struct Console: View {
             if compact {
                 HStack(spacing: 10) {
                     setupButton(hideIcon: small).frame(maxWidth: small ? 78 : 94)
-                    sounds.disabled(studio.guiding || studio.checking)
+                    sounds.disabled(studio.lockSettings)
                 }
             }
             if video && !studio.editing { cameraBar }
@@ -147,6 +147,8 @@ struct Console: View {
     @ViewBuilder private func footer(narrow: Bool) -> some View {
         if studio.editing {
             editBar
+        } else if studio.padsOnly && studio.padStatus != .idle {
+            midiRecording(narrow: narrow)
         } else if let i = studio.learningZone ?? studio.reviewZone {
             guide(i)
         } else if let score = studio.progress ?? studio.checkResult {
@@ -186,6 +188,50 @@ struct Console: View {
         }.lineLimit(1).minimumScaleFactor(0.75)
             .padding(.leading, 14).padding(.trailing, studio.checking ? 14 : 2).padding(.vertical, 7)
             .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func midiRecording(narrow: Bool) -> some View {
+        HStack(spacing: 8) {
+            switch studio.padStatus {
+            case .idle:
+                EmptyView()
+            case .recording(let count):
+                Image(systemName: "record.circle.fill").foregroundStyle(Color.ember)
+                takeLabel(count == 0 ? "MIDI ready" : "Recording MIDI · \(hitCount(count))",
+                          count == 0 ? "Tap a pad to start" : "Pads only · \(studio.preferences.bpm) BPM")
+                Spacer(minLength: 0)
+                DynamicsMenu(studio: studio, narrow: narrow)
+            case .retry(let count):
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.ember)
+                takeLabel("Unsaved MIDI · \(hitCount(count))", "Retry before quitting")
+                Spacer(minLength: 0)
+            case .saved(let count, let url):
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.mint)
+                takeLabel("MIDI saved · \(hitCount(count))",
+                          compact ? "Files / Couch Drums" : "Documents / Couch Drums")
+                Spacer(minLength: 0)
+                if compact {
+                    ShareLink(item: url) { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
+                        .accessibilityLabel("Share MIDI file")
+                } else {
+                    #if os(macOS)
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                        .buttonStyle(.bordered)
+                    #endif
+                }
+                dismiss
+            }
+        }.frame(minHeight: 44).padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 5)
+            .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func hitCount(_ count: Int) -> String { count == 1 ? "1 hit" : "\(count) hits" }
+
+    private func takeLabel(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.subheadline.bold()).monospacedDigit()
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+        }.lineLimit(1).minimumScaleFactor(0.8).accessibilityElement(children: .combine)
     }
 
     private var recording: some View {
@@ -245,7 +291,8 @@ struct Console: View {
                     prompt
                 }
                 if studio.editing || studio.isCalibrating || studio.tutorial != nil || studio.guiding
-                    || studio.checking || studio.checkResult != nil || studio.savedLabels != nil { footer(narrow: true) }
+                    || studio.checking || studio.checkResult != nil || studio.savedLabels != nil
+                    || (studio.padsOnly && studio.padStatus != .idle) { footer(narrow: true) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             VStack(spacing: 9) {
                 HStack(spacing: 6) {
@@ -256,15 +303,15 @@ struct Console: View {
                     } label: {
                         Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44).background(
                             Color.shell, in: Circle())
-                    }.disabled(studio.busy).accessibilityLabel("Mix")
+                    }.disabled(studio.lockMix).accessibilityLabel("Mix")
                     Button {
                         studio.panel = .settings
                     } label: {
                         Image(systemName: "gearshape").frame(width: 44, height: 44).background(
                             Color.shell, in: Circle())
-                    }.disabled(studio.guiding || studio.checking).accessibilityLabel("Studio settings")
+                    }.disabled(studio.lockSettings).accessibilityLabel("Studio settings")
                 }.buttonStyle(PressStyle()).font(.system(size: 17, weight: .medium))
-                sounds.disabled(studio.guiding || studio.checking)
+                sounds.disabled(studio.lockSettings)
                 Spacer(minLength: 0)
                 if studio.sensor {
                     Label(studio.linkStatus, systemImage: "iphone.radiowaves.left.and.right").font(.caption)
@@ -417,7 +464,7 @@ struct Console: View {
                 Divider().frame(height: 21).padding(.horizontal, 3)
                 setupButton()
                 Spacer(minLength: 0)
-                sounds.disabled(studio.guiding || studio.checking)
+                sounds.disabled(studio.lockSettings)
             }
             if studio.sensor {
                 Image(systemName: "iphone.radiowaves.left.and.right")
@@ -434,7 +481,7 @@ struct Console: View {
                 }
                 .padding(.horizontal, compact ? 0 : 13).frame(minWidth: 44, minHeight: compact ? 44 : 38)
                 .background(Color.shell, in: Capsule())
-            }.buttonStyle(PressStyle()).disabled(studio.busy).accessibilityLabel(
+            }.buttonStyle(PressStyle()).disabled(studio.lockMix).accessibilityLabel(
                 "Edit kit, samples and zone calibration"
             ).help(
                 "Sound & feel")
@@ -444,7 +491,7 @@ struct Console: View {
                 Image(systemName: "gearshape").font(.system(size: 18, weight: .medium))
                     .frame(width: compact ? 44 : 38, height: compact ? 44 : 38)
                     .background(Color.shell, in: Circle())
-            }.buttonStyle(PressStyle()).disabled(studio.guiding || studio.checking).accessibilityLabel("Audio, camera and sensor settings").help(
+            }.buttonStyle(PressStyle()).disabled(studio.lockSettings).accessibilityLabel("Audio, camera and sensor settings").help(
                 "Studio settings")
         }
     }
@@ -467,7 +514,7 @@ struct Console: View {
                 horizontal: false, vertical: true
             )
             .contentShape(Rectangle())
-        }.buttonStyle(PressStyle()).disabled(studio.busy).help("Switch or manage setups")
+        }.buttonStyle(PressStyle()).disabled(studio.lockMix).help("Switch or manage setups")
     }
 
     @ViewBuilder private var sounds: some View {
@@ -560,7 +607,7 @@ struct Console: View {
             }.frame(minWidth: 40, idealWidth: 120, maxWidth: .infinity).frame(height: 30).accessibilityHidden(
                 true)
             if !video && !studio.live {
-                DynamicsMenu(studio: studio, narrow: narrow)
+                if !studio.recordingPads { DynamicsMenu(studio: studio, narrow: narrow) }
             } else if let timing = studio.roundTrip {
                 Button {
                     studio.panel = .settings
@@ -630,6 +677,7 @@ struct Console: View {
             .background(Color.ember.gradient, in: Capsule()).overlay(
                 Capsule().strokeBorder(.white.opacity(0.14)))
         }.buttonStyle(PressStyle()).keyboardShortcut(.space, modifiers: []).accessibilityLabel(name)
+            .disabled(studio.recordingPads)
     }
     @ViewBuilder private func transportActions(wide: Bool) -> some View {
         transportButton("\(studio.preferences.bpm) BPM", "metronome", studio.metronome) {
@@ -642,17 +690,32 @@ struct Console: View {
             studio.editing.toggle()
             studio.drawing = false
             studio.vertices = []
-        }.disabled(studio.busy)
-        transportButton("Re-anchor", "scope", false) { studio.reanchor() }.disabled(
-            !studio.videoReady || studio.busy)
-        transportButton(
-            studio.checking ? "End check" : studio.guiding ? "Finish" : "Record",
-            studio.guiding || studio.checking ? "stop.circle.fill" : "record.circle",
-            studio.guiding || studio.checking, showText: !wide && studio.live
-        ) {
-            if studio.guiding || studio.checking { studio.finishTake() } else { studio.beginTake() }
-        }.disabled(!studio.guiding && !studio.checking && !studio.canRecord)
-            .accessibilityHint(studio.busy ? "End this activity" : "Save prompted taps and free play with camera and microphone")
+        }.disabled(studio.lockMix)
+        if studio.padsOnly {
+            let active = studio.recordingPads
+            let (text, hint) = switch studio.padStatus {
+            case .retry: ("Retry MIDI", "Try saving the previous take again")
+            case .recording: ("Finish MIDI", "Save played notes to a MIDI file")
+            default: ("Record MIDI", "Pads only. No camera or microphone.")
+            }
+            transportButton(
+                text,
+                active ? "stop.circle.fill" : "record.circle", active, showText: true
+            ) {
+                studio.togglePadRecording()
+            }.disabled(studio.busy).accessibilityHint(hint)
+        } else {
+            transportButton("Re-anchor", "scope", false) { studio.reanchor() }.disabled(
+                !studio.videoReady || studio.busy)
+            transportButton(
+                studio.checking ? "End check" : studio.guiding ? "Finish" : "Record",
+                studio.guiding || studio.checking ? "stop.circle.fill" : "record.circle",
+                studio.guiding || studio.checking, showText: !wide && studio.live
+            ) {
+                if studio.guiding || studio.checking { studio.finishTake() } else { studio.beginTake() }
+            }.disabled(!studio.guiding && !studio.checking && !studio.canRecord)
+                .accessibilityHint(studio.busy ? "End this activity" : "Save prompted taps and free play with camera and microphone")
+        }
     }
     private func transportButton(
         _ text: String, _ icon: String, _ active: Bool, showText: Bool = false,
