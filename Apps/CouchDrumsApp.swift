@@ -44,6 +44,7 @@ struct PressStyle: ButtonStyle {
         }
         .defaultSize(width: 1080, height: 760)
         .windowStyle(.hiddenTitleBar)
+        .commands { PadCommands(studio: studio) }
         #else
         WindowGroup {
             Console(studio: studio)
@@ -265,7 +266,7 @@ struct Console: View {
                     Label(studio.linkStatus, systemImage: "iphone.radiowaves.left.and.right").font(.caption)
                         .foregroundStyle(.mint)
                 }
-                meter
+                performanceMeter(narrow: true)
                 Spacer(minLength: 0)
                 HStack(spacing: 6) { transportActions(wide: true) }
                 liveButton(wide: true)
@@ -501,7 +502,9 @@ struct Console: View {
         }
     }
 
-    private var meter: some View {
+    private var meter: some View { performanceMeter(narrow: false) }
+
+    private func performanceMeter(narrow: Bool) -> some View {
         HStack(spacing: compact ? 11 : 16) {
             if let hit = studio.history.last {
                 HStack(spacing: 8) {
@@ -538,7 +541,9 @@ struct Console: View {
                 }
             }.frame(minWidth: 40, idealWidth: 120, maxWidth: .infinity).frame(height: 30).accessibilityHidden(
                 true)
-            if let timing = studio.roundTrip {
+            if !video && !studio.live {
+                DynamicsMenu(studio: studio, narrow: narrow)
+            } else if let timing = studio.roundTrip {
                 Button {
                     studio.panel = .settings
                 } label: {

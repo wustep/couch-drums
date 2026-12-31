@@ -37,13 +37,13 @@ def normalize(part, version, row):
                 zones=row.get("zones", ""), input_sha256=row.get("input_sha256", ""))
 
 
-def tables():
+def tables(versions=VERSIONS, parts=PARTS, out=OUT):
     result = []
-    for part in PARTS:
+    for part in parts:
         folders = {json.loads((d/"scene.json").read_text())["name"]: d for d in scenes(part)} if part in NEW else {}
         digests = {name: input_digest(folder) for name, folder in folders.items()}
-        for version in VERSIONS:
-            raw = read(OUT/f"{version}-{part}.csv")
+        for version in versions:
+            raw = read(out/f"{version}-{part}.csv")
             if part in NEW and {r["scene"] for r in raw} != set(folders):
                 raise ValueError(f"Rerun all {part} scenes for {version}")
             if version in ("r11", "r12") and part not in NEW:

@@ -490,7 +490,7 @@ struct StudioSettings: View {
                 } label: {
                     Text(label(option)).foregroundStyle(selected ? .white : dim)
                         .font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                        .frame(maxWidth: .infinity, minHeight: 33)
+                        .frame(maxWidth: .infinity, minHeight: compact ? 44 : 33)
                         .background(
                             selected ? Color.white.opacity(0.16) : Color.clear,
                             in: RoundedRectangle(cornerRadius: 9)
@@ -736,7 +736,21 @@ struct StudioSettings: View {
         Text("More sensitivity lowers the threshold. Look-ahead waits for a newer camera frame and adds delay.")
             .font(.caption).foregroundStyle(dim)
         chords
-        group("Velocity") {
+        group("Pad velocity") {
+            choice(PadDynamics.allCases, $studio.preferences.padResponse, label: { $0.rawValue })
+                .padding(.vertical, 9)
+            Text(studio.preferences.padResponse.hint)
+                .font(.caption).foregroundStyle(dim)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+            #if os(macOS)
+            if !compact {
+                Text("Hold Option with a pad key for a soft hit or Shift for an accent.")
+                    .font(.caption).foregroundStyle(dim)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+            }
+            #endif
+        }
+        group("Live velocity") {
             menu("Zone", studio.zone.name, "skew") {
                 ForEach(studio.setup.zones.indices, id: \.self) { i in
                     Button(studio.setup.zones[i].name) { studio.selected = i }

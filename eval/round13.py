@@ -79,7 +79,7 @@ def scenes(part):
     return inputs
 
 
-def new_replay(version, part, flags):
+def new_replay(version, part, flags, out=OUT):
     def one(folder):
         # Raw private materials, IDs and per-event predictions stay local.
         trace = (folder if part == "private" else BUILD/folder.name) / "trace" / version
@@ -96,17 +96,17 @@ def new_replay(version, part, flags):
 
     with ThreadPoolExecutor(3) as pool:
         rows = [r for block in pool.map(one, scenes(part)) for r in block]
-    write(OUT/f"{version}-{part}.csv", rows)
+    write(out/f"{version}-{part}.csv", rows)
 
 
-def run(version, parts):
-    flags = ("--ensemble",) if version == "ensemble" else ()
+def run(version, parts, *, out=OUT, mode=None):
+    flags = ("--ensemble",) if (mode or version) == "ensemble" else ()
     for part in parts:
         print(f"Scoring {version} · {part}", flush=True)
         if part in ("synthetic", "private"):
-            new_replay(version, part, flags)
+            new_replay(version, part, flags, out)
         else:
-            replay(binary(version), version, part, OUT, BUILD/"trace", flags=flags)
+            replay(binary(version), version, part, out, BUILD/"trace", flags=flags)
 
 
 def validate_inputs(parts):

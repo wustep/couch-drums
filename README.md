@@ -2,6 +2,8 @@
 
 Play a couch, desk, stack of books or floor with sticks, hands or feet. The Mac and iPhone apps share a Swift package, a native audio engine, a polygon editor and the same setup files. Tap the illustrated pads to try the kits without enabling the camera.
 
+**[Round 14 · expressive pads](eval/ROUND-14.md)** adds multi-finger input, position-sensitive pad velocity and Mac keyboard accents. Use the velocity menu beside the hit history to try Height or Center.
+
 **[Round 13 results](eval/ROUND-13.md) · release blocked.** At 50 ms of camera delay, guided vision got 137 of 210 notes right on the edited couch clip, up from 87 in R11. On four new private tabletop excerpts it got just 61 of 160 at native timing. The opt-in Ensemble tracker can recover quieter chords at the cost of stray notes. [Test in your own room](#check-accuracy-and-record-a-playtest) with a six-tap guide. R11 guides still work.
 
 ## Build and launch
@@ -64,6 +66,7 @@ The pad view, editor, JSON and mixer work independently of camera permission. Us
 ## Play and calibrate
 
 - Tap the illustrated pads or use **Q W E**, **A S D** and **Z X C** for the first three rows on Mac. Space toggles live play. The illuminated rim marks the latest pad. The history strip shows the latest velocity and recent hits.
+- Choose **Fixed**, **Height** or **Center** beside the pad history or under **Settings → Playing → Pad velocity**. Fixed sends 100. Height gets louder toward the top. Center gets softer toward the rim. On iPhone a new finger can strike a pad while another is still touching it. On Mac, hold **Option** with a pad key for a soft hit or **Shift** for an accent. VoiceOver offers both actions on each pad. The setting stays on this device and leaves live strike calibration alone.
 - Choose **Couch** (nine zones), **Starter** (five) or **Tabletop** at top left. For a saved library, find Starter under **Setups → New from template**. Starter groups both foot positions into one sound. It scored lower on the existing couch performance. Set the camera on a steady surface with the strike areas in view. Choose **Go live**. On Mac, Automatic tries Continuity Camera first. The settings panel also lists individual cameras.
 - Choose **Zones** to select and move a polygon. Drag a selected corner to reshape it. Choose **Add zone**, tap three or more corners, then **Close shape**. Select the zone name to rename, assign or remove it. **Re-anchor** keeps the tracked positions and learns fresh visual features. Texture helps. Reposition the corners manually after a large move.
 - Switch sound settings at the top. Choose **Mix** on Mac or the sliders on iPhone for kit selection, per-zone assignments, tuning in semitones, level, pan and velocity controls. **Duplicate setting** creates a separate mix. **Import sample** decodes up to ten seconds of audio supported by AVAudioFile, using the first channel. Importing a new file briefly stops the graph. Switching prepared settings is live.

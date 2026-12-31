@@ -52,8 +52,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "center", "wide-pads", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "center", "settings", "connect", "paired"])
             {
                 studio.learningZone = view == "guide" ? setup.zones.firstIndex { $0.id == "snare" } : nil
                 studio.guideTaps = view == "guide" ? 3 : 0
@@ -86,7 +86,11 @@ struct Render {
                     studio.pairingCode = phone ? "" : "0123456789ABCDEF0123456789ABCDEF"
                     studio.linkStatus = view == "paired" ? "Paired" : "Waiting for iPhone"
                 }
-                let wide = view == "landscape"
+                let manual = ["pads", "center", "wide-pads"].contains(view)
+                studio.videoReady = !manual
+                studio.live = !manual
+                studio.preferences.padResponse = !manual ? .fixed : view == "center" ? .center : .height
+                let wide = view == "landscape" || view == "wide-pads"
                 let canvas = Group {
                     if settings {
                         StudioSettings(studio: studio, compact: phone, initialPage: page)
