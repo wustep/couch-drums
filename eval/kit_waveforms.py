@@ -1,7 +1,8 @@
 """Compare legacy stereo renders byte for byte, then measure Acoustic and Felt.
 
 Run on macOS with python3 eval/kit_waveforms.py. Pass --write to refresh the CSV.
-Each strike has three seconds at 48 kHz, unity gain, center pan and no tuning.
+Pass --selective to compare all four selectively loaded banks against the
+fully prepared Round 17 DSP. Each strike has three seconds at 48 kHz, unity gain, center pan and no tuning.
 Peak is the maximum over three alternates. RMS pools all samples including tails
 and silence. T90 is the median time to accumulate 90% of each strike's energy.
 The energy change is 10 log10 of the Felt to Acoustic energy ratio.
@@ -18,30 +19,37 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "ca1a8961911d09a1eb1eb7b0818f34374d861228"
+EAGER = "191c299ee88fba2e5fb88187a494629fca9c2ba9"
 FRAMES = 3 * 48000
 DRUMS = "leftKick rightKick snare rackTom floorTom hiHat ride crash1 crash2".split()
 VELOCITIES = (32, 80, 115)
 
 
 @contextmanager
-def renderer(src, target):
+def renderer(src, target, *, selective=False):
     subprocess.run(["clang", "-O2", "-dynamiclib", "-I", src/"include", src/"Engine.c",
                     src/"Detector.c", ROOT/"eval/kit_waveforms.c", "-o", target], check=True)
     lib = ct.CDLL(str(target))
-    lib.cd_create.argtypes = []
-    lib.cd_create.restype = ct.c_void_p
+    create = lib.cd_createEmpty if selective else lib.cd_create
+    create.argtypes = []
+    create.restype = ct.c_void_p
+    if selective:
+        lib.cd_prepareSounds.argtypes = [ct.c_void_p, ct.c_uint64]
+        lib.cd_prepareSounds.restype = ct.c_bool
     lib.cd_destroy.argtypes = [ct.c_void_p]
     lib.cd_destroy.restype = None
     lib.kit_measure.argtypes = [ct.c_void_p, ct.c_int, ct.c_int, ct.c_int, ct.c_int,
                                 ct.POINTER(ct.c_float), ct.POINTER(ct.c_double)]
     lib.kit_measure.restype = ct.c_int
-    dsp = lib.cd_create()
+    dsp = create()
     pcm = (ct.c_float * (2 * FRAMES))()
     metrics = (ct.c_double * 3)()
     strike = 0
 
     def render(route, velocity):
         nonlocal strike
+        if selective and not lib.cd_prepareSounds(dsp, 1 << route):
+            raise ValueError(f"Cannot prepare {route=}")
         if not lib.kit_measure(dsp, strike, route, velocity, FRAMES, pcm, metrics):
             raise ValueError(f"Invalid event or waveform in {target.name} at {route=} {velocity=} {strike=}")
         strike += 1
@@ -53,12 +61,12 @@ def renderer(src, target):
         lib.cd_destroy(dsp)
 
 
-def measure(before, current):
+def measure(before, current, legacy_routes=27):
     groups = {}
     for route in range(36):
         for velocity in VELOCITIES:
             strikes = [current(route, velocity) for _ in range(4)]
-            if route < 27:
+            if route < legacy_routes:
                 for alt, (pcm, _) in enumerate(strikes):
                     if before(route, velocity)[0] != pcm:
                         raise ValueError(f"Legacy PCM changed at {route=} {velocity=} {alt=}")
@@ -71,18 +79,19 @@ def measure(before, current):
     return groups
 
 
-def audit():
+def audit(*, selective=False):
+    baseline = EAGER if selective else BASE
     scratch = ROOT/"build/r16/audit"
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch) as folder:
         work = Path(folder)
         (work/"include").mkdir()
         for file in ("Engine.c", "Detector.c", "include/DrumDSP.h"):
-            blob = subprocess.check_output(["git", "show", f"{BASE}:Sources/DrumDSP/{file}"], cwd=ROOT)
+            blob = subprocess.check_output(["git", "show", f"{baseline}:Sources/DrumDSP/{file}"], cwd=ROOT)
             (work/file).write_bytes(blob)
         with renderer(work, work/"before.dylib") as before, \
-                renderer(ROOT/"Sources/DrumDSP", work/"current.dylib") as current:
-            return measure(before, current)
+                renderer(ROOT/"Sources/DrumDSP", work/"current.dylib", selective=selective) as current:
+            return measure(before, current, 36 if selective else 27)
 
 
 def paired(groups):
@@ -100,9 +109,13 @@ def paired(groups):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true")
+    parser.add_argument("--selective", action="store_true")
     args = parser.parse_args()
-    rows = list(paired(audit()))
-    print("All 243 legacy stereo renders and 81 cycle repeats match", BASE[:7])
+    rows = list(paired(audit(selective=args.selective)))
+    if args.selective:
+        print("All 324 selective stereo renders and 108 cycle repeats match", EAGER[:7])
+    else:
+        print("All 243 legacy stereo renders and 81 cycle repeats match", BASE[:7])
     print("All 108 route/velocity groups have finite, unclipped, distinct A B C A cycles")
     for v in VELOCITIES:
         selected = [row for row in rows if row["velocity"] == v]

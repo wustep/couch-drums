@@ -17,7 +17,13 @@ int cd_velocity(float peak, float soft, float hard, float curve);
 CDOnset cd_detect(CDDetector *d, const float *x, int n, double time, double rate,
                   float threshold, float reference, float slopeReference);
 typedef struct CDKit CDKit;
+// cd_create prepares every built-in sound for direct C callers. Apps can
+// start empty, then prepare the active routes before putting them on a
+// queue. One control thread owns all preparation, queries and enqueueing.
 CDKit *cd_create(void);
+CDKit *cd_createEmpty(void);
+bool cd_prepareSounds(CDKit *s, uint64_t mask);
+uint64_t cd_preparedSounds(const CDKit *s);
 void cd_destroy(CDKit *s);
 void cd_prepare(CDKit *s, double inputRate, double outputRate);
 int cd_import(CDKit *s, const float *x, int n, double rate);

@@ -374,7 +374,10 @@ final class Studio: ObservableObject {
         updateClick()
         var active = setup
         if cameraFallback { active.trigger = .camera }
-        audio.configure(active, muted: muted, calibrating: isCalibrating)
+        guard audio.configure(active, muted: muted, calibrating: isCalibrating) else {
+            message = "Unable to prepare the drum sounds. Free some memory and choose a kit again."
+            return
+        }
         let assist = !isCalibrating && !testingEcho && !testingLatency && setup.useSurfaceAudio == true && setup.learnedSurfaces >= 2
         audio.captureSurfaces(active.trigger == .fused && (learningZone != nil || assist))
         if isCalibrating {

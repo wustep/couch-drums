@@ -1,4 +1,5 @@
 #include "DrumDSP.h"
+#include <dispatch/dispatch.h>
 #include <stdlib.h>
 #include <stdatomic.h>
 #include <math.h>
@@ -55,6 +56,7 @@ struct CDKit {
     Command commands[capacity], focus;
     CDEvent events[capacity];
     CDAudio audio[capacity];
+    uint64_t prepared;
     Sample bank[sounds*layers*alternates];
     // Imported buffers are immutable and retained until engine teardown.
     Sample *custom;
@@ -148,6 +150,7 @@ static Sample synth(int kit, int drum, int layer, int alt) {
     tail *= (electronic ? .78 : 1) * (0.86 + .07*layer);
     int n = (int)(48000*tail);
     float *data = calloc(n,sizeof(float));
+    if (!data) return (Sample){NULL,0,48000};
     double f = pitch[drum]*(1+.009*(alt-1)+.012*layer)*(metal?1.09:electronic?.91:1);
     uint32_t seed = 72191 + 17*drum + alt*513 + layer*31 + kit*473;
     double last = 0, filtered = 0, maxValue = 0;
@@ -182,7 +185,7 @@ static Sample synth(int kit, int drum, int layer, int alt) {
     return (Sample){data,n,48000};
 }
 
-CDKit *cd_create(void) {
+CDKit *cd_createEmpty(void) {
     CDKit *s = calloc(1,sizeof(CDKit));
     mach_timebase_info_data_t info;
     mach_timebase_info(&info);
@@ -192,10 +195,55 @@ CDKit *cd_create(void) {
     s->focus.chord=(CDChord){{.zone=-1},{.zone=-1},{.zone=-1}};
     s->inputRate=s->outputRate=48000;
     cd_settings(s,.018,.004,.18,0,true);
-    for(int i=0;i<sounds*layers*alternates;i++)
-        s->bank[i]=synth(i/81,(i/9)%9,(i/3)%3,i%3);
     return s;
 }
+
+enum { variants = layers * alternates, instruments = 9 };
+static const uint64_t allSounds = (UINT64_C(1) << sounds) - 1;
+typedef struct { CDKit *kit; uint64_t missing; } Preparation;
+
+// One job per velocity layer and alternate. Each job gets a similar mix of
+// long cymbal tails and short drums. Dispatch chooses the actual parallelism.
+static void prepareVariant(void *context, size_t variant) {
+    const Preparation *work=context;
+    for (int sound=0;sound<sounds;sound++) {
+        if (!(work->missing & (UINT64_C(1)<<sound))) continue;
+        work->kit->bank[sound*variants+variant]=synth(
+            sound/instruments,sound%instruments,(int)variant/alternates,(int)variant%alternates);
+    }
+}
+
+uint64_t cd_preparedSounds(const CDKit *s) { return s->prepared; }
+
+bool cd_prepareSounds(CDKit *s, uint64_t mask) {
+    if (mask & ~allSounds) return false;
+    uint64_t missing=mask & ~s->prepared;
+    if (!missing) return true;
+    // Every worker writes disjoint slots that have never been reachable
+    // from a route. Joining them here and publishing via the command ring's
+    // release store lets the callback continue reading old slots unchanged.
+    Preparation work={s,missing};
+    dispatch_apply_f(variants,DISPATCH_APPLY_AUTO,&work,prepareVariant);
+    for (int i=0;i<sounds*variants;i++) {
+        if (!(missing & (UINT64_C(1)<<(i/variants))) || s->bank[i].pcm) continue;
+        // A partially prepared layer must never become playable.
+        for (int j=0;j<sounds*variants;j++) {
+            if (!(missing & (UINT64_C(1)<<(j/variants)))) continue;
+            free(s->bank[j].pcm);
+            s->bank[j]=(Sample){0};
+        }
+        return false;
+    }
+    s->prepared|=missing;
+    return true;
+}
+
+CDKit *cd_create(void) {
+    CDKit *s=cd_createEmpty();
+    cd_prepareSounds(s,allSounds);
+    return s;
+}
+
 void cd_destroy(CDKit *s) {
     for(int i=0;i<sounds*layers*alternates;i++) free(s->bank[i].pcm);
     for(int i=0;i<s->customCount;i++) free(s->custom[i].pcm);
@@ -247,7 +295,14 @@ static bool enqueue(CDKit *s, Command command) {
     PUSH(commands,command);
     return s->commandsPos.head!=before;
 }
+static bool ready(const CDKit *s, CDRoute r) {
+    if (r.zone<0) return true;
+    if (r.sample<0) return false;
+    if (r.sample>=sounds) return r.sample-sounds<s->customCount;
+    return (s->prepared & (UINT64_C(1)<<r.sample))!=0;
+}
 bool cd_scene(CDKit *s, CDChord chord) {
+    if (!ready(s,chord.a) || !ready(s,chord.b) || !ready(s,chord.c)) return false;
     return enqueue(s,(Command){.chord=chord});
 }
 bool cd_focus(CDKit *s, CDRoute a, CDRoute b) {
@@ -255,7 +310,7 @@ bool cd_focus(CDKit *s, CDRoute a, CDRoute b) {
     return cd_scene(s,chord);
 }
 bool cd_play(CDKit *s, CDRoute route, int velocity, double time) {
-    return velocity>0 && enqueue(s,(Command){.chord.a=route,.velocity=velocity,.time=time});
+    return velocity>0 && ready(s,route) && enqueue(s,(Command){.chord.a=route,.velocity=velocity,.time=time});
 }
 bool cd_poll(CDKit *s, CDEvent *event) {
     CDEvent *p=PEEK(events);
@@ -275,6 +330,7 @@ bool cd_readImpact(CDKit *s, CDImpact *impact) {
 }
 const float *cd_impactSamples(const CDImpact *impact) { return impact->pcm; }
 bool cd_routeImpact(CDKit *s, CDRoute route, double time, double block, float peak) {
+    if (!ready(s,route)) return false;
     return enqueue(s,(Command){.chord.a=route,.time=time,.block=block,.peak=peak});
 }
 void cd_record(CDKit *s, bool enable) { s->record=enable; }
