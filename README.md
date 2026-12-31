@@ -26,6 +26,21 @@ xcodebuild -project CouchDrums.xcodeproj -scheme CouchDrumsIOS \
   -sdk iphonesimulator27.2 -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
+The checked-in Xcode project and shared schemes come from `project.yml`. Run `xcodegen generate` (tested with 2.49.1) after changing targets or app resources. The Swift package remains local.
+
+### iOS privacy and packaging
+
+`Apps/PrivacyInfo.xcprivacy` is an iOS app resource. `Studio` uses app-only defaults for preferences, the selected setup and welcome state (CA92.1). The audio engine, replay measurements and sensor timeout use monotonic clocks for local timing (35F9.1). Sensor messages carry no boot times. The app does not query file timestamps, disk capacity or the active keyboard list. The manifest declares no tracking or developer data collection.
+
+To check an unsigned device build before signing, run the following from the repository root.
+
+```sh
+plutil -lint Apps/PrivacyInfo.xcprivacy
+xcodebuild -project CouchDrums.xcodeproj -scheme CouchDrumsIOS -configuration Release \
+  -derivedDataPath build/DerivedPhone -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+cmp Apps/PrivacyInfo.xcprivacy build/DerivedPhone/Build/Products/Release-iphoneos/CouchDrumsIOS.app/PrivacyInfo.xcprivacy
+```
+
 ### iPhone Simulator
 
 In Xcode, finish first-launch component installation, install a matching iOS Simulator runtime in Settings → Components, and boot an iPhone simulator. Run the CouchDrumsIOS scheme or install the simulator bundle after running the build script.

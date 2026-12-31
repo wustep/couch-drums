@@ -1,6 +1,7 @@
 """Check the actual release binaries after scripts/build.sh and swift build -c release."""
 import hashlib
 from pathlib import Path
+import plistlib
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -19,6 +20,9 @@ def check():
         raise ValueError("Expected an ad-hoc signed arm64 Mac build")
     if output("plutil", "-extract", "DTSDKName", "raw", phone/"Info.plist") != "iphonesimulator27.2":
         raise ValueError("Unexpected simulator SDK")
+    manifest = "PrivacyInfo.xcprivacy"
+    if plistlib.loads((phone/manifest).read_bytes()) != plistlib.loads((Path("Apps")/manifest).read_bytes()):
+        raise ValueError("Bundled iOS privacy manifest differs from Apps/PrivacyInfo.xcprivacy")
     print("Mac signature verified · ad hoc · arm64 · iOS Simulator 27.2")
     core = Path("Sources/CouchDrumsCore")
     print("SceneMotion.swift SHA-256", hashlib.sha256((core/"SceneMotion.swift").read_bytes()).hexdigest())

@@ -1,52 +1,366 @@
 // !$*UTF8*$!
 {
 	archiveVersion = 1;
-	classes = {};
-	objectVersion = 60;
-	objects = {
-        A00000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-        A00000000000000000000002 = {isa = PBXBuildFile; fileRef = A00000000000000000000001; };
-        A00000000000000000000003 = {isa = PBXBuildFile; fileRef = A00000000000000000000001; };
-        A00000000000000000000004 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000002,); runOnlyForDeploymentPostprocessing = 0; };
-        A00000000000000000000005 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000003,); runOnlyForDeploymentPostprocessing = 0; };
-		000000000000000000000001 = {isa = XCLocalSwiftPackageReference; relativePath = "."; };
-		000000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CouchDrumsApp.swift; sourceTree = "<group>"; };
-		000000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Studio.swift; sourceTree = "<group>"; };
-		000000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Stage.swift; sourceTree = "<group>"; };
-		000000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
-		000000000000000000000006 = {isa = PBXGroup; children = (000000000000000000000002, 000000000000000000000003, 000000000000000000000004, 000000000000000000000005, A00000000000000000000001, ); path = Apps; sourceTree = "<group>"; };
-		000000000000000000000007 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CouchDrums.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		000000000000000000000008 = {isa = XCSwiftPackageProductDependency; package = 000000000000000000000001; productName = CouchDrumsCore; };
-		000000000000000000000009 = {isa = PBXBuildFile; productRef = 000000000000000000000008; };
-		00000000000000000000000A = {isa = PBXBuildFile; fileRef = 000000000000000000000002; };
-		00000000000000000000000B = {isa = PBXBuildFile; fileRef = 000000000000000000000003; };
-		00000000000000000000000C = {isa = PBXBuildFile; fileRef = 000000000000000000000004; };
-		00000000000000000000000D = {isa = PBXBuildFile; fileRef = 000000000000000000000005; };
-		00000000000000000000000E = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000000A, 00000000000000000000000B, 00000000000000000000000C, 00000000000000000000000D, ); runOnlyForDeploymentPostprocessing = 0; };
-		00000000000000000000000F = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000009,); runOnlyForDeploymentPostprocessing = 0; };
-		000000000000000000000010 = {isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = macosx; SUPPORTED_PLATFORMS = macosx; MACOSX_DEPLOYMENT_TARGET = 26.0; ARCHS = arm64; CODE_SIGN_IDENTITY = "-"; ENABLE_APP_SANDBOX = NO; PRODUCT_NAME = CouchDrums; PRODUCT_BUNDLE_IDENTIFIER = com.wustep.couchdrums.mac; INFOPLIST_FILE = Apps/Info.plist; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; GENERATE_INFOPLIST_FILE = NO; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; GCC_OPTIMIZATION_LEVEL = 0; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; }; };
-		000000000000000000000011 = {isa = XCBuildConfiguration; name = Release; buildSettings = { SDKROOT = macosx; SUPPORTED_PLATFORMS = macosx; MACOSX_DEPLOYMENT_TARGET = 26.0; ARCHS = arm64; CODE_SIGN_IDENTITY = "-"; ENABLE_APP_SANDBOX = NO; PRODUCT_NAME = CouchDrums; PRODUCT_BUNDLE_IDENTIFIER = com.wustep.couchdrums.mac; INFOPLIST_FILE = Apps/Info.plist; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; GENERATE_INFOPLIST_FILE = NO; SWIFT_COMPILATION_MODE = wholemodule; SWIFT_OPTIMIZATION_LEVEL = "-O"; }; };
-		000000000000000000000012 = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000010, 000000000000000000000011, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		000000000000000000000013 = {isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000012; buildPhases = (00000000000000000000000E,00000000000000000000000F,A00000000000000000000004,); buildRules = (); dependencies = (); name = CouchDrumsMac; packageProductDependencies = (000000000000000000000008,); productName = CouchDrums; productReference = 000000000000000000000007; productType = "com.apple.product-type.application"; };
-		000000000000000000000014 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CouchDrumsIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		000000000000000000000015 = {isa = XCSwiftPackageProductDependency; package = 000000000000000000000001; productName = CouchDrumsCore; };
-		000000000000000000000016 = {isa = PBXBuildFile; productRef = 000000000000000000000015; };
-		000000000000000000000017 = {isa = PBXBuildFile; fileRef = 000000000000000000000002; };
-		000000000000000000000018 = {isa = PBXBuildFile; fileRef = 000000000000000000000003; };
-		000000000000000000000019 = {isa = PBXBuildFile; fileRef = 000000000000000000000004; };
-		00000000000000000000001A = {isa = PBXBuildFile; fileRef = 000000000000000000000005; };
-		00000000000000000000001B = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000017, 000000000000000000000018, 000000000000000000000019, 00000000000000000000001A, ); runOnlyForDeploymentPostprocessing = 0; };
-		00000000000000000000001C = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000016,); runOnlyForDeploymentPostprocessing = 0; };
-		00000000000000000000001D = {isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; IPHONEOS_DEPLOYMENT_TARGET = 26.0; TARGETED_DEVICE_FAMILY = 1; SUPPORTS_MACCATALYST = NO; CODE_SIGN_STYLE = Automatic; PRODUCT_NAME = CouchDrumsIOS; PRODUCT_BUNDLE_IDENTIFIER = com.wustep.couchdrums.ios; INFOPLIST_FILE = Apps/Info.plist; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; GENERATE_INFOPLIST_FILE = NO; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; GCC_OPTIMIZATION_LEVEL = 0; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; }; };
-		00000000000000000000001E = {isa = XCBuildConfiguration; name = Release; buildSettings = { SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; IPHONEOS_DEPLOYMENT_TARGET = 26.0; TARGETED_DEVICE_FAMILY = 1; SUPPORTS_MACCATALYST = NO; CODE_SIGN_STYLE = Automatic; PRODUCT_NAME = CouchDrumsIOS; PRODUCT_BUNDLE_IDENTIFIER = com.wustep.couchdrums.ios; INFOPLIST_FILE = Apps/Info.plist; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; GENERATE_INFOPLIST_FILE = NO; SWIFT_COMPILATION_MODE = wholemodule; SWIFT_OPTIMIZATION_LEVEL = "-O"; }; };
-		00000000000000000000001F = {isa = XCConfigurationList; buildConfigurations = (00000000000000000000001D, 00000000000000000000001E, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		000000000000000000000020 = {isa = PBXNativeTarget; buildConfigurationList = 00000000000000000000001F; buildPhases = (00000000000000000000001B,00000000000000000000001C,A00000000000000000000005,); buildRules = (); dependencies = (); name = CouchDrumsIOS; packageProductDependencies = (000000000000000000000015,); productName = CouchDrumsIOS; productReference = 000000000000000000000014; productType = "com.apple.product-type.application"; };
-		000000000000000000000021 = {isa = PBXGroup; children = (000000000000000000000007, 000000000000000000000014, ); name = Products; sourceTree = "<group>"; };
-		000000000000000000000022 = {isa = PBXGroup; children = (000000000000000000000006,000000000000000000000021,); sourceTree = "<group>"; };
-		000000000000000000000023 = {isa = XCBuildConfiguration; name = Debug; buildSettings = { CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 5.0; ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_OBJC_ARC = YES; ENABLE_USER_SCRIPT_SANDBOXING = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; GCC_OPTIMIZATION_LEVEL = 0; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; }; };
-		000000000000000000000024 = {isa = XCBuildConfiguration; name = Release; buildSettings = { CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 5.0; ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_OBJC_ARC = YES; ENABLE_USER_SCRIPT_SANDBOXING = YES; SWIFT_COMPILATION_MODE = wholemodule; SWIFT_OPTIMIZATION_LEVEL = "-O"; }; };
-		000000000000000000000025 = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000023, 000000000000000000000024, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		000000000000000000000026 = {isa = PBXProject; attributes = { LastUpgradeCheck = 2720; }; buildConfigurationList = 000000000000000000000025; compatibilityVersion = "Xcode 15.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = 000000000000000000000022; productRefGroup = 000000000000000000000021; packageReferences = (000000000000000000000001,); projectDirPath = ""; projectRoot = ""; targets = (000000000000000000000013, 000000000000000000000020, ); };
+	classes = {
 	};
-	rootObject = 000000000000000000000026;
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0322B1B0E457632CDC0E936F /* Studio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90756A5CEA79B3D225962B11 /* Studio.swift */; };
+		0DBA381F13360B796FE88818 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC651998B356E0E82A967989 /* Settings.swift */; };
+		12183A455977B2744AF0DA3C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 07946E782188E3EE9EE61E1C /* Assets.xcassets */; };
+		24178518900CBC29FA25313B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 07946E782188E3EE9EE61E1C /* Assets.xcassets */; };
+		3A9CACCB9AC3F6C820790D3A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 6709D387D4E747F130F41870 /* PrivacyInfo.xcprivacy */; };
+		3DED36D35C9F2C228F8A4847 /* Studio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90756A5CEA79B3D225962B11 /* Studio.swift */; };
+		6D16ED69CC9ACBB98889617C /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC651998B356E0E82A967989 /* Settings.swift */; };
+		71A9460F275E061C4F497567 /* Stage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6794F96B98D82AB82C6CD1EA /* Stage.swift */; };
+		918B2139EC0321AE2FCE55DB /* CouchDrumsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6708800850058DF3F92A8680 /* CouchDrumsApp.swift */; };
+		956D6E6D7D64E56DAD1306F7 /* CouchDrumsCore in Frameworks */ = {isa = PBXBuildFile; productRef = 03AB52A9C626A405D8B5B190 /* CouchDrumsCore */; };
+		99736C49960E494EACE7921F /* CouchDrumsCore in Frameworks */ = {isa = PBXBuildFile; productRef = 6537CF1AADB1088BE20C4316 /* CouchDrumsCore */; };
+		A1CBD38EE105BB93D9C26DC0 /* Stage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6794F96B98D82AB82C6CD1EA /* Stage.swift */; };
+		BD66300CCDC81BDECD03688A /* CouchDrumsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6708800850058DF3F92A8680 /* CouchDrumsApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		07946E782188E3EE9EE61E1C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		094A37BB0CF93484342B0D49 /* CouchDrumsIOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = CouchDrumsIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		604A5F2DB2EAABC9650C380D /* CouchDrums.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CouchDrums.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		6708800850058DF3F92A8680 /* CouchDrumsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CouchDrumsApp.swift; sourceTree = "<group>"; };
+		6709D387D4E747F130F41870 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		6794F96B98D82AB82C6CD1EA /* Stage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Stage.swift; sourceTree = "<group>"; };
+		90756A5CEA79B3D225962B11 /* Studio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Studio.swift; sourceTree = "<group>"; };
+		FC651998B356E0E82A967989 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
+		FDD71076714557F22B362D63 /* couch-drums */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "couch-drums"; path = .; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		8C5CABF4B7818EE3B8CB3500 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				956D6E6D7D64E56DAD1306F7 /* CouchDrumsCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DA84023318255C49B19FBD6E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				99736C49960E494EACE7921F /* CouchDrumsCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		219FDC1480B8A818B4E4BDAA /* Apps */ = {
+			isa = PBXGroup;
+			children = (
+				07946E782188E3EE9EE61E1C /* Assets.xcassets */,
+				6708800850058DF3F92A8680 /* CouchDrumsApp.swift */,
+				6709D387D4E747F130F41870 /* PrivacyInfo.xcprivacy */,
+				FC651998B356E0E82A967989 /* Settings.swift */,
+				6794F96B98D82AB82C6CD1EA /* Stage.swift */,
+				90756A5CEA79B3D225962B11 /* Studio.swift */,
+			);
+			path = Apps;
+			sourceTree = "<group>";
+		};
+		3BAD565AFB21D7108598C24A /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				FDD71076714557F22B362D63 /* couch-drums */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		62BAE23539FA5BD5A290EB09 = {
+			isa = PBXGroup;
+			children = (
+				219FDC1480B8A818B4E4BDAA /* Apps */,
+				3BAD565AFB21D7108598C24A /* Packages */,
+				706FE1C15461B96FC526E066 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		706FE1C15461B96FC526E066 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				604A5F2DB2EAABC9650C380D /* CouchDrums.app */,
+				094A37BB0CF93484342B0D49 /* CouchDrumsIOS.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		1EB99E5D93BC5586F5ADAEAF /* CouchDrumsIOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C61758CCBAF16A8479FCBACE /* Build configuration list for PBXNativeTarget "CouchDrumsIOS" */;
+			buildPhases = (
+				BA44C0E9F698B4DFD03F9ED6 /* Sources */,
+				D494E793C36D53F2493B70D7 /* Resources */,
+				DA84023318255C49B19FBD6E /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CouchDrumsIOS;
+			packageProductDependencies = (
+				6537CF1AADB1088BE20C4316 /* CouchDrumsCore */,
+			);
+			productName = CouchDrumsIOS;
+			productReference = 094A37BB0CF93484342B0D49 /* CouchDrumsIOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+		677DBE3749E0A3AC6E7AED23 /* CouchDrumsMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4CE0CFB280CE658C928517AE /* Build configuration list for PBXNativeTarget "CouchDrumsMac" */;
+			buildPhases = (
+				9AA04C187D99719770713996 /* Sources */,
+				99FD66BB3967C9702384D45D /* Resources */,
+				8C5CABF4B7818EE3B8CB3500 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CouchDrumsMac;
+			packageProductDependencies = (
+				03AB52A9C626A405D8B5B190 /* CouchDrumsCore */,
+			);
+			productName = CouchDrumsMac;
+			productReference = 604A5F2DB2EAABC9650C380D /* CouchDrums.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		AEFF0DF637CD3DDF2D9837BA /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					1EB99E5D93BC5586F5ADAEAF = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = E78EB02D1DFD7AB0612B78C6 /* Build configuration list for PBXProject "CouchDrums" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 62BAE23539FA5BD5A290EB09;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				BBFC0A484081B3F2991AA1E4 /* XCLocalSwiftPackageReference "." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 706FE1C15461B96FC526E066 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				677DBE3749E0A3AC6E7AED23 /* CouchDrumsMac */,
+				1EB99E5D93BC5586F5ADAEAF /* CouchDrumsIOS */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		99FD66BB3967C9702384D45D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				24178518900CBC29FA25313B /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D494E793C36D53F2493B70D7 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				12183A455977B2744AF0DA3C /* Assets.xcassets in Resources */,
+				3A9CACCB9AC3F6C820790D3A /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		9AA04C187D99719770713996 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				918B2139EC0321AE2FCE55DB /* CouchDrumsApp.swift in Sources */,
+				6D16ED69CC9ACBB98889617C /* Settings.swift in Sources */,
+				71A9460F275E061C4F497567 /* Stage.swift in Sources */,
+				0322B1B0E457632CDC0E936F /* Studio.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BA44C0E9F698B4DFD03F9ED6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BD66300CCDC81BDECD03688A /* CouchDrumsApp.swift in Sources */,
+				0DBA381F13360B796FE88818 /* Settings.swift in Sources */,
+				A1CBD38EE105BB93D9C26DC0 /* Stage.swift in Sources */,
+				3DED36D35C9F2C228F8A4847 /* Studio.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		175B730314A287C246A19CA6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_IDENTITY = "-";
+				ENABLE_APP_SANDBOX = NO;
+				INFOPLIST_FILE = Apps/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.wustep.couchdrums.mac;
+				PRODUCT_NAME = CouchDrums;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
+		26367A9D346E67E690C72EFF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Apps/Info.plist;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		2D5664597003899C39CA8161 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_IDENTITY = "-";
+				ENABLE_APP_SANDBOX = NO;
+				INFOPLIST_FILE = Apps/Info.plist;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.wustep.couchdrums.mac;
+				PRODUCT_NAME = CouchDrums;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		B0DFC63B35120EE446354A0E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Apps/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.wustep.couchdrums.ios;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		C728F74DBB9DFEB0987F4390 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Apps/Info.plist;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		CF08E43C6CFB196A0E07F4F4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Apps/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.wustep.couchdrums.ios;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		4CE0CFB280CE658C928517AE /* Build configuration list for PBXNativeTarget "CouchDrumsMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2D5664597003899C39CA8161 /* Debug */,
+				175B730314A287C246A19CA6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C61758CCBAF16A8479FCBACE /* Build configuration list for PBXNativeTarget "CouchDrumsIOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CF08E43C6CFB196A0E07F4F4 /* Debug */,
+				B0DFC63B35120EE446354A0E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E78EB02D1DFD7AB0612B78C6 /* Build configuration list for PBXProject "CouchDrums" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C728F74DBB9DFEB0987F4390 /* Debug */,
+				26367A9D346E67E690C72EFF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		BBFC0A484081B3F2991AA1E4 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		03AB52A9C626A405D8B5B190 /* CouchDrumsCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CouchDrumsCore;
+		};
+		6537CF1AADB1088BE20C4316 /* CouchDrumsCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CouchDrumsCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = AEFF0DF637CD3DDF2D9837BA /* Project object */;
 }
