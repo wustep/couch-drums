@@ -14,11 +14,14 @@ final class Studio: ObservableObject {
         var instrument: Instrument
     }
     enum Panel: String, Identifiable {
-        case sound, setup, settings, welcome
+        case sound, setup, settings, welcome, checkResults
         var id: String { rawValue }
     }
     @Published var setup: Setup {
         didSet {
+            if oldValue.id != setup.id || oldValue.zones.map(\.id) != setup.zones.map(\.id) {
+                clearCheck()
+            }
             if oldValue.trigger != setup.trigger || oldValue.zones != setup.zones || oldValue.lag != setup.lag
                 || oldValue.anchor != setup.anchor
                 || oldValue.ensemble != setup.ensemble || oldValue.chordResponse != setup.chordResponse
@@ -131,11 +134,16 @@ final class Studio: ObservableObject {
     @Published var checking = false
     @Published var promptZone: Int?
     @Published var progress: PromptScore?
-    @Published var checkResult: PromptScore?
+    @Published private(set) var checkReview: CheckReview?
+    var checkResult: PromptScore? { checkReview?.score }
+    var checkedPair: Bool { (checkPattern ?? lastCheck)?.restStart != nil }
+    var returningToCheck: Bool { afterLearning != nil }
     @Published var savedLabels: Int?
     @Published var exportingMovie = false
     @Published var freePlaying = false
     private var checkPattern: GuidedPattern?
+    private var lastCheck: GuidedPattern?
+    private var afterLearning: GuidedPattern?
     private var checkStart: Double = 0
     private var responses = [Hit]()
     private var dropsAtStart = 0
@@ -528,6 +536,7 @@ final class Studio: ObservableObject {
     }
     func stopLive() {
         if recordingPads { finishPads() }
+        afterLearning = nil
         epoch = UUID()
         watchdog.stop()
         tutorial = nil
@@ -737,7 +746,10 @@ final class Studio: ObservableObject {
             if score != progress { progress = score }
         }
         let text: String
-        if let start = pattern.freePlayStart, elapsed >= start {
+        if let start = pattern.restStart, elapsed >= start {
+            if promptZone != nil { promptZone = nil }
+            text = "Rest · \(Int(ceil(pattern.duration - elapsed)))s left"
+        } else if let start = pattern.freePlayStart, elapsed >= start {
             if !freePlaying {
                 freePlaying = true
                 promptZone = nil
@@ -747,39 +759,81 @@ final class Studio: ObservableObject {
             let cue = pattern.prompts[i]
             let index = setup.zones.firstIndex { $0.id == cue.zone }
             if promptZone != index { promptZone = index }
-            let name = index.map { setup.zones[$0].name } ?? cue.zone
+            let name = checkName(cue.zone)
             let action = cue.time - elapsed < 0.075 ? "Tap" : "Ready"
-            text = "\(action) · \(name) · \(i % pattern.repetitions + 1)/\(pattern.repetitions)"
+            let repetition = pattern.restStart == nil ? i % pattern.repetitions : i / 2
+            text = "\(action) · \(name) · \(repetition + 1)/\(pattern.repetitions)"
         } else {
             if promptZone != nil { promptZone = nil }
-            text = checking ? "Checking hits…" : "Free play next"
+            text = pattern.restStart != nil ? "Get ready to rest" : checking ? "Checking hits…" : "Free play next"
         }
         if text != prompt { prompt = text }
     }
 
     func dismissResult() {
-        checkResult = nil
+        clearCheck()
         savedLabels = nil
         dismissPadResult()
+    }
+    private func clearCheck() {
+        checkReview = nil
+        lastCheck = nil
+        if panel == .checkResults { panel = nil }
     }
     private func dismissPadResult() {
         padTake.dismiss()
         padStatus = padTake.status
     }
 
+    func checkName(_ id: String) -> String {
+        guard let index = setup.zones.firstIndex(where: { $0.id == id }) else { return id }
+        let name = setup.zones[index].name
+        if setup.zones.contains(where: { $0.name == name && $0.id != id }) {
+            return "\(name) · \(index + 1)"
+        }
+        return name
+    }
     func beginCheck() {
+        beginCheck(GuidedPattern(playtest: setup, quick: true))
+    }
+    func beginPair(_ a: String, _ b: String) {
+        guard let first = setup.zones.first(where: { $0.id == a }),
+            let second = setup.zones.first(where: { $0.id == b }),
+            let pattern = GuidedPattern(alternating: first, and: second)
+        else { return }
+        beginCheck(pattern)
+    }
+    func repeatCheck() {
+        if let lastCheck { beginCheck(lastCheck) }
+    }
+    func relearn(_ id: String) {
+        guard canLearn, let lastCheck,
+            let index = guideZones.first(where: { setup.zones[$0].id == id })
+        else { return }
+        selected = index
+        dismissResult()
+        learnSurface()
+        if learningZone == index { afterLearning = lastCheck }
+    }
+    private func beginCheck(_ pattern: GuidedPattern) {
         guard canRecord else { return }
         dismissResult()
         panel = nil
         tutorial = nil
         responses.removeAll()
         checking = true
-        let pattern = GuidedPattern(playtest: setup, quick: true)
         checkPattern = pattern
         checkStart = hostTime()
         lastPrompt = -1
         configure()
         updatePractice(pattern, elapsed: 0)
+    }
+    func reviewCheck(_ pattern: GuidedPattern, responses: [Hit], elapsed: Double) {
+        let result = CheckReview(pattern: pattern, responses: responses, elapsed: elapsed)
+        if result.score.prompts > 0 {
+            lastCheck = pattern
+            checkReview = result
+        }
     }
 
     func reanchor() {
@@ -793,6 +847,18 @@ final class Studio: ObservableObject {
     }
     func continueGuide(retry: Bool = false) {
         guard let current = learningZone ?? reviewZone else { return }
+        if let afterLearning {
+            let reviewed = reviewZone != nil
+            cancelCalibration()
+            if retry {
+                selected = current
+                learnSurface()
+                if learningZone == current { self.afterLearning = afterLearning }
+            } else if reviewed {
+                beginCheck(afterLearning)
+            }
+            return
+        }
         let next = retry ? current : guideZones.first { $0 > current }
         cancelCalibration()
         guard let next else { return }
@@ -853,6 +919,7 @@ final class Studio: ObservableObject {
             + String(calibration.peaks.count % 2 + 1) + "/2"
     }
     func cancelCalibration() {
+        afterLearning = nil
         endLearning()
         padIndex = nil
         calibrating = false
@@ -987,8 +1054,7 @@ final class Studio: ObservableObject {
         prompt = ""
         freePlaying = false
         if let pattern = checkPattern {
-            let score = PromptScore(pattern: pattern, responses: responses, elapsed: hostTime() - checkStart)
-            if score.prompts > 0 { checkResult = score }
+            reviewCheck(pattern, responses: responses, elapsed: hostTime() - checkStart)
             checking = false
             checkPattern = nil
             progress = nil

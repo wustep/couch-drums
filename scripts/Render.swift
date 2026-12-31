@@ -33,8 +33,35 @@ struct Render {
         print("MIDI controller · immediate Finish, remap and velocity verified")
     }
 
+    @MainActor static func verifyPairCheck() throws {
+        let setup = Setup.couch
+        let studio = Studio(previewSetup: setup)
+        let a = setup.zones[0], b = setup.zones[1]
+        studio.beginPair(a.id, b.id)
+        precondition(!studio.checking)
+        studio.live = true
+        studio.videoReady = true
+        studio.beginPair(a.id, a.id)
+        precondition(!studio.checking)
+        studio.beginPair(a.id, b.id)
+        precondition(studio.checking && studio.checkedPair && studio.promptZone == 0)
+        studio.finishTake()
+        let pattern = GuidedPattern(alternating: a, and: b)!
+        studio.reviewCheck(pattern, responses: [], elapsed: pattern.duration)
+        precondition(studio.checkReview?.rows.count == 2)
+        studio.relearn(b.id)
+        precondition(studio.learningZone == 1 && studio.returningToCheck)
+        studio.learningZone = nil
+        studio.reviewZone = 1
+        studio.continueGuide()
+        precondition(studio.checking && studio.checkedPair && !studio.returningToCheck)
+        studio.finishTake()
+        print("Pair controller · availability, first cue and return after relearning verified")
+    }
+
     @MainActor static func main() throws {
         try verifyPadTake()
+        try verifyPairCheck()
         let labels = URL(fileURLWithPath: "eval/labels/couch-drums-labels.json")
         let hits = try JSONDecoder().decode([Hit].self, from: Data(contentsOf: labels))
         guard
@@ -80,8 +107,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "felt", "center", "wide-pads", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "felt", "center", "beats", "midi", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "pair-review", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "pair-review", "record", "free", "saved", "practice", "guide", "ensemble", "pads", "felt", "center", "beats", "midi", "saved-midi", "settings", "connect", "paired"])
             {
                 studio.learningZone = view == "guide" ? setup.zones.firstIndex { $0.id == "snare" } : nil
                 studio.guideTaps = view == "guide" ? 3 : 0
@@ -98,8 +125,19 @@ struct Render {
                 studio.checking = view == "check"
                 studio.progress = studio.checking
                     ? PromptScore(pattern: demo, responses: replies, elapsed: demo.prompts[7].time) : nil
-                studio.checkResult = view == "result"
-                    ? PromptScore(pattern: demo, responses: replies, elapsed: demo.duration) : nil
+                studio.dismissResult()
+                if view.hasSuffix("result") {
+                    studio.reviewCheck(demo, responses: replies, elapsed: demo.duration)
+                } else if view == "pair-review",
+                    let first = setup.zones.first(where: { $0.instrument == .snare }),
+                    let second = setup.zones.first(where: { $0.instrument == .hiHat }),
+                    let pair = GuidedPattern(alternating: first, and: second)
+                {
+                    var attempts = Array(pair.prompts.dropLast())
+                    attempts[3].zone = first.id
+                    attempts.append(Hit(pair.duration - 1, first.id, 80))
+                    studio.reviewCheck(pair, responses: attempts, elapsed: pair.duration)
+                }
                 studio.guiding = view == "record" || view == "free"
                 studio.freePlaying = view == "free"
                 studio.savedLabels = view == "saved" ? 51 : nil
@@ -134,15 +172,17 @@ struct Render {
                 studio.preferences.padResponse = !manual ? .fixed : view == "center" ? .center : .height
                 let wide = ["landscape", "wide-pads", "wide-beats", "wide-midi"].contains(view)
                 let canvas = Group {
-                    if settings {
+                    if view == "pair-review", let report = studio.checkReview {
+                        CheckResults(studio: studio, report: report, compact: phone)
+                    } else if settings {
                         StudioSettings(studio: studio, compact: phone, initialPage: page)
                     } else {
                         Console(studio: studio, compact: phone)
                     }
                 }
                 .frame(
-                    width: view.hasPrefix("small-") ? 320 : wide ? 844 : phone ? 393 : settings ? 770 : 1120,
-                    height: view.hasPrefix("small-") ? 550 : wide ? 390 : phone ? 789 : settings ? 708 : 790
+                    width: view.hasPrefix("small-") ? 320 : wide ? 844 : phone ? 393 : view == "pair-review" ? 490 : settings ? 770 : 1120,
+                    height: view.hasPrefix("small-") ? 550 : wide ? 390 : phone ? 789 : view == "pair-review" ? 570 : settings ? 708 : 790
                 )
                 .background(Color.console).environment(\.colorScheme, .dark).tint(.ember)
                 let renderer = ImageRenderer(content: canvas)

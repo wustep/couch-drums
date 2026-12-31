@@ -35,7 +35,7 @@ struct SettingsSheet: View {
         switch panel {
         case .setup: return "Setups"
         case .sound: return "Sound & feel"
-        case .settings, .welcome: return "Studio settings"
+        case .settings, .welcome, .checkResults: return "Studio settings"
         }
     }
     private var channel: Binding<Mix> {
@@ -60,7 +60,7 @@ struct SettingsSheet: View {
                 switch panel {
                 case .setup: setups
                 case .sound: mix
-                case .settings, .welcome: EmptyView()
+                case .settings, .welcome, .checkResults: EmptyView()
                 }
             }.formStyle(.grouped)
                 .navigationTitle(title)
@@ -269,6 +269,8 @@ struct StudioSettings: View {
     let compact: Bool
     @State private var page: Page
     @State private var taps = TapTempo()
+    @State private var firstPad: String?
+    @State private var secondPad: String?
     @State private var copied = false
     @State private var scanning = false
     @State private var resumeLive = false
@@ -798,6 +800,41 @@ struct StudioSettings: View {
             "Tap each zone six times, half a second apart. These taps set the mic floor and teach motion. Repeat after moving the mic or camera. Optional sound matching needs two zones and adds 5 ms plus processing."
         ).font(.caption).foregroundStyle(dim)
     }
+    @ViewBuilder private var pairCheck: some View {
+        let zones = studio.setup.zones
+        if let first = zones.first(where: { $0.id == firstPad }) ?? zones.first(where: { $0.instrument == .snare })
+            ?? zones.first,
+            let second = zones.first(where: { $0.id == secondPad && $0.id != first.id })
+                ?? zones.first(where: { $0.instrument == .hiHat && $0.id != first.id })
+                ?? zones.first(where: { $0.id != first.id })
+        {
+            group("Check a pair") {
+                menu("First pad", studio.checkName(first.id), "1.circle") {
+                    ForEach(zones) { zone in
+                        Button(studio.checkName(zone.id)) {
+                            if zone.id == second.id { secondPad = first.id }
+                            firstPad = zone.id
+                        }
+                    }
+                }
+                rule
+                menu("Second pad", studio.checkName(second.id), "2.circle") {
+                    ForEach(zones) { zone in
+                        Button(studio.checkName(zone.id)) {
+                            if zone.id == first.id { firstPad = second.id }
+                            secondPad = zone.id
+                        }
+                    }
+                }
+                rule
+                action("Start pair check", "arrow.left.arrow.right") {
+                    studio.beginPair(first.id, second.id)
+                }.disabled(!studio.canRecord)
+            }
+            Text("Go live with the mic. Alternate four taps per pad, then rest for two seconds. Check which pad each tap triggered. No recording is saved.")
+                .font(.caption).foregroundStyle(dim)
+        }
+    }
     @ViewBuilder private var practice: some View {
         group("Metronome") {
             toggle("Metronome", Binding(get: { studio.metronome }, set: studio.setMetronome))
@@ -858,6 +895,7 @@ struct StudioSettings: View {
         }
         Text("Start the metronome to see four beats and the timing of your last 16 strikes. The grid changes the target spacing. Set click volume to zero for a visual pulse.")
             .font(.caption).foregroundStyle(dim)
+        pairCheck
         group("Playtest") {
             action("Quick check", "checkmark.circle") { studio.beginCheck() }.disabled(!studio.canRecord)
             rule

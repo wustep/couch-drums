@@ -82,6 +82,10 @@ struct Console: View {
                 switch panel {
                 case .settings: StudioSettings(studio: studio, compact: compact)
                 case .welcome: Welcome(studio: studio, compact: compact)
+                case .checkResults:
+                    if let report = studio.checkReview {
+                        CheckResults(studio: studio, report: report, compact: compact)
+                    }
                 default: SettingsSheet(studio: studio, panel: panel)
                 }
             }
@@ -152,7 +156,7 @@ struct Console: View {
         } else if let i = studio.learningZone ?? studio.reviewZone {
             guide(i)
         } else if let score = studio.progress ?? studio.checkResult {
-            accuracy(score)
+            accuracy(score, narrow: narrow)
         } else if studio.guiding || studio.savedLabels != nil {
             recording
         } else if let step = studio.tutorial, studio.canRecord {
@@ -167,24 +171,35 @@ struct Console: View {
         }.buttonStyle(PressStyle()).accessibilityLabel("Dismiss results")
     }
 
-    private func accuracy(_ score: PromptScore) -> some View {
+    private func accuracy(_ score: PromptScore, narrow: Bool) -> some View {
         func metric(_ label: String, _ count: Int, _ total: Int) -> some View {
             let percent = total > 0 ? "\(Int((100 * Double(count) / Double(total)).rounded()))%" : "—"
             return VStack(alignment: .leading, spacing: 2) {
                 Text(label).font(.caption).foregroundStyle(.secondary)
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(percent).font(.system(size: compact ? 19 : 23, weight: .bold, design: .rounded))
-                    Text("\(count)/\(total)").font(.caption).foregroundStyle(.secondary)
+                    Text(narrow ? "\(count)/\(total)" : percent)
+                        .font(.system(size: narrow ? 16 : compact ? 19 : 23, weight: .bold, design: .rounded))
+                    if !narrow { Text("\(count)/\(total)").font(.caption).foregroundStyle(.secondary) }
                 }.monospacedDigit()
-            }.accessibilityElement(children: .combine)
+            }.accessibilityElement(children: .ignore).accessibilityLabel(label)
+                .accessibilityValue("\(count) of \(total)")
         }
-        return HStack(spacing: compact ? 10 : 24) {
+        return HStack(spacing: narrow ? 6 : compact ? 10 : 24) {
             metric("Hits", score.hits, score.prompts)
             metric("Right zone", score.correct, score.hits)
             Spacer(minLength: 0)
             Text("\(score.extras) extra").font(.subheadline.monospacedDigit())
                 .foregroundStyle(score.extras > 0 ? Color.ember : .secondary)
-            if !studio.checking { dismiss }
+            if !studio.checking {
+                Button { studio.panel = .checkResults } label: {
+                    HStack {
+                        Image(systemName: "list.bullet")
+                        if !compact { Text("Details") }
+                    }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(PressStyle()).foregroundStyle(Color.ember)
+                    .accessibilityLabel("Results by pad").help("See misses and wrong hits for each pad")
+                dismiss
+            }
         }.lineLimit(1).minimumScaleFactor(0.75)
             .padding(.leading, 14).padding(.trailing, studio.checking ? 14 : 2).padding(.vertical, 7)
             .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
@@ -364,13 +379,15 @@ struct Console: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 10) {
                     Text(studio.setup.zones[i].name).font(.headline).lineLimit(1)
-                    Text("Zone \(position + 1) of \(studio.guideZones.count)").font(.caption)
+                    Text(studio.returningToCheck ? "Relearn" : "Zone \(position + 1) of \(studio.guideZones.count)").font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     if reviewing {
                         Button("Retry") { studio.continueGuide(retry: true) }
                     }
-                    Button(reviewing ? (last ? "Done" : "Next") : "Skip") { studio.continueGuide() }
+                    let action = studio.returningToCheck ? (reviewing ? "Check again" : "Cancel")
+                        : reviewing ? (last ? "Done" : "Next") : "Skip"
+                    Button(action) { studio.continueGuide() }
                 }.buttonStyle(.bordered).frame(minHeight: compact ? 40 : 32)
                 HStack(spacing: 5) {
                     ForEach(0..<6, id: \.self) { n in
@@ -390,7 +407,7 @@ struct Console: View {
             HStack(spacing: 8) {
                 Image(systemName: studio.guiding ? "record.circle.fill" : "checkmark.circle")
                     .foregroundStyle(studio.guiding ? Color.ember : .mint)
-                Text(studio.guiding ? "Recording" : "Quick check")
+                Text(studio.guiding ? "Recording" : studio.checkedPair ? "Pair check" : "Quick check")
                     .font(.subheadline).foregroundStyle(.secondary).fixedSize()
                 Spacer(minLength: 0)
                 Text(studio.prompt)
