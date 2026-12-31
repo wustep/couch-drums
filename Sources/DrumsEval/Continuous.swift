@@ -87,7 +87,11 @@ extension SceneRun {
                 let notes = all.filter { interval.contains($0.time) }
                 let score = Score(reference: refs, predicted: notes)
                 #if CURRENT_REPLAY
-                if mode == "vision" && span == "full" { reportAssignments(score, zones: setup.zones, ms: 0) }
+                if mode == "vision" && span == "full" {
+                    reportAssignments(score, zones: setup.zones, ms: 0)
+                    try compareSurfaces(trial, take: calibrated, sounds: setup.zones.map(\.acoustic),
+                                        visual: score, span: interval, ms: 0, prefix: name + "-")
+                }
                 #endif
                 let published = Score(reference: original, predicted: notes)
                 let delay = mode == "vision" ? 0.0 : 0.005

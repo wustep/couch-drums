@@ -88,7 +88,7 @@ struct SceneRun {
 
     func reviewed(_ t: Double) -> Bool { ranges.contains { $0.contains(t) } }
 
-    func signature(_ replay: Replay, at time: Double) -> SurfaceSignature? {
+    static func signature(_ replay: Replay, at time: Double) -> SurfaceSignature? {
         let rate = replay.session.rate
         let start = Int((time * rate).rounded())
         let end = start + Int((0.005 * rate).rounded())
@@ -117,7 +117,7 @@ struct SceneRun {
         for t in onsets {
             guard let prompt = prompts.first(where: { $0.times.contains(t) }),
                 !guides[prompt.zone].complete, t + 0.005 <= prompt.times.upperBound,
-                let sound = signature(training, at: t)
+                let sound = Self.signature(training, at: t)
             else { continue }
             // Begin collecting before this zone's first tap. The example is
             // taken only from a frame delivered by the decision deadline.
@@ -144,7 +144,7 @@ struct SceneRun {
     func assisted(_ trial: Trial, setup: Setup, within interval: Range<Double>? = nil) -> [Hit] {
         var hits = [Hit]()
         for (t, focus) in zip(trial.onsets, trial.proposals) where interval?.contains(t) ?? reviewed(t) {
-            for i in setup.surfaceRoutes(focus: focus, signature: signature(play, at: t)) {
+            for i in setup.surfaceRoutes(focus: focus, signature: Self.signature(play, at: t)) {
                 hits.append(Hit(t, setup.zones[i].id, 0))
             }
         }

@@ -20,6 +20,7 @@ class Exercise:
     digest: str
     contacts: int
     ledger: Path
+    fps: float = 30
 
 
 PEN = Exercise("holdout", "pen-patterns", PRIVATE/"holdout/pen-patterns",
@@ -88,7 +89,7 @@ def audit(rows, case=PEN, versions=VERSIONS):
         if guides.setdefault(ms, guide) != guide:
             raise ValueError("Unpaired guides")
         n = {k: int(row[k]) for k in (*COUNTS, "wrong", "unmatched", "zoned_false_hits")}
-        if not (float(row["fps"]) == 30 and n["expected"] == n["groups"] == n["singles"] == case.contacts
+        if not (float(row["fps"]) == case.fps and n["expected"] == n["groups"] == n["singles"] == case.contacts
                 and n["chords"] == n["complete"] == 0
                 and 0 <= n["onsets_matched"] <= min(n["groups"], n["triggers"])
                 and 0 <= n["correct"] == n["single_correct"] <= n["matched"] <= min(n["expected"], n["detected"])

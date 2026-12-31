@@ -1,0 +1,19 @@
+--- a/Sources/CouchDrumsCore/SceneMotion.swift
++++ b/Sources/CouchDrumsCore/SceneMotion.swift
+@@ -170,7 +170,7 @@
+         }
+         var result = [first.index]
+         let freshness = locality * max(0, 1 - age / 0.15)
+-        let evidence = Dictionary(uniqueKeysWithValues: proposals.map { ($0.index, $0.rank) })
++        var evidence = Dictionary(uniqueKeysWithValues: proposals.map { ($0.index, $0.rank) })
+         if let ensemble {
+             let chord = separate(proposals, zones: zones, response: ensemble, freshness: freshness)
+             return Focus(chord, evidence: evidence)
+@@ -198,6 +198,7 @@
+                 else { continue }
+                 let delta = sources[next.source].direction(vertical) - direction
+                 let rank = next.rank + prior * leading.similarity[next.source] * delta
++                evidence[next.index] = rank
+                 if rank > best {
+                     best = rank
+                     result[0] = next.index

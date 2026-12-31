@@ -56,10 +56,11 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
         for (bin, ms) in delays.enumerated() {
             var take = data
             var accepted = [Int]()
+            var sounds = [SurfaceSignature?]()
             if calibrated, let split {
                 take.session.labels = []
                 if guideOnsets == nil { guideOnsets = try pipeline.run(take).onsets }
-                accepted = try learnFromSingles(
+                (accepted, sounds) = try learnFromSingles(
                     &take, dev: split.select(labels, .dev),
                     onsets: guideOnsets!.filter { $0 + max(0.005, take.session.setup.lookAhead) < split.boundary },
                     lag: Double(ms) / 1000)
@@ -103,6 +104,12 @@ func sweep(_ data: Replay, pipeline: Evaluation, split: ChronologicalSplit?, par
                     let score =
                         split?.score(part, reference: labels, predicted: events)
                         ?? Score(reference: labels, predicted: events)
+                    #if CURRENT_REPLAY
+                    if let split, part == .validation, calibrated && r9 {
+                        try compareSurfaces(trial, take: take, sounds: sounds, visual: score,
+                                            span: split.boundary..<Double.infinity, ms: ms)
+                    }
+                    #endif
                     if args.contains("--blocks") {
                         guard let split, part == .validation, let end = data.session.frameTimes.last else {
                             throw BenchError.invalid
@@ -210,9 +217,11 @@ private func blocks(_ score: Score, pipeline: Evaluation, start: Double, end: Do
 }
 
 // The clip contains no prompted calibration take. Use only isolated,
-// labelled prefix opportunities as prompts. No waveform or velocity is
-// passed into this path. Unfinished guides stay cold, including rare pads.
-func learnFromSingles(_ take: inout Replay, dev: [Hit], onsets: [Double], lag: Double) throws -> [Int] {
+// labelled prefix opportunities as prompts. The mic windows come from
+// detected crossings. Unfinished guides stay cold, including rare pads.
+func learnFromSingles(_ take: inout Replay, dev: [Hit], onsets: [Double], lag: Double) throws
+    -> (counts: [Int], sounds: [SurfaceSignature?])
+{
     let groups = Dictionary(grouping: dev, by: \.time)
     let setup = take.session.setup
     guard setup.learnedSurfaces == 0, setup.lookAhead == 0 || args.contains("--r9") else {
@@ -248,13 +257,17 @@ func learnFromSingles(_ take: inout Replay, dev: [Hit], onsets: [Double], lag: D
         guides[i].observe(time: t, signature: sound, vector: camera.example(at: t + setup.lookAhead))
         #endif
     }
+    // Keep a separate copy for the optional comparison. The visual replay
+    // never receives an acoustic template.
+    var sounds = [SurfaceSignature?]()
     for i in guides.indices {
         guides[i].apply(to: &take.session.setup.zones[i])
+        sounds.append(take.session.setup.zones[i].acoustic)
         take.session.setup.zones[i].acoustic = nil
     }
     guard take.session.setup.learnedSurfaces == 0 else { throw BenchError.invalid }
     #if CURRENT_REPLAY
     reportGuide(guides, setup: take.session.setup, lag: lag)
     #endif
-    return guides.map(\.count)
+    return (guides.map(\.count), sounds)
 }

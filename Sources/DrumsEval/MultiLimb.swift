@@ -82,7 +82,7 @@ func multiLimbReplay(at folder: URL, quantum: Int) throws {
     for ms in [0, 30, 50, 80] {
         pipeline.delay = Double(ms) / 1000
         var take = input
-        let accepted = try learnFromSingles(
+        let (accepted, sounds) = try learnFromSingles(
             &take, dev: scene.guide.map(\.hit), onsets: onsets, lag: pipeline.delay)
         try applyTrialSensitivity(&take.session.setup)
         let trial = try pipeline.run(take)
@@ -101,6 +101,7 @@ func multiLimbReplay(at folder: URL, quantum: Int) throws {
         let zones = take.session.setup.zones
         #if CURRENT_REPLAY
         reportAssignments(score, zones: zones, ms: ms)
+        try compareSurfaces(trial, take: take, sounds: sounds, visual: score, span: span, ms: ms)
         #endif
         let result: [String: Any] = [
             "scene": scene.name, "fps": scene.fps, "lag_ms": ms,
