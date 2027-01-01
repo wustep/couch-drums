@@ -123,7 +123,9 @@ struct Console: View {
             if video && !studio.editing { cameraBar }
             ZStack {
                 if video {
-                    if compact && !studio.editing && studio.aspect > 1.28 {
+                    // Setup is about the camera view. The pads return once it's done.
+                    let settingUp = studio.coachStep.map { $0 != .ready } ?? false
+                    if compact && !studio.editing && !settingUp && studio.aspect > 1.28 {
                         GeometryReader { g in
                             VStack(spacing: 12) {
                                 LiveStage(studio: studio)
@@ -151,7 +153,7 @@ struct Console: View {
         .padding(.vertical, compact ? 8 : 19)
     }
     @ViewBuilder private func footer(narrow: Bool) -> some View {
-        if studio.editing {
+        if studio.editing && studio.tutorial != .outlines {
             editBar
         } else if studio.looping {
             PadLoopStrip(studio: studio, compact: compact)
@@ -163,8 +165,8 @@ struct Console: View {
             accuracy(score, narrow: narrow)
         } else if studio.guiding || studio.savedLabels != nil {
             recording
-        } else if let step = studio.tutorial, studio.canRecord {
-            coach(step)
+        } else if let step = studio.coachStep {
+            SetupCoach(studio: studio, step: step, compact: compact)
         } else {
             performanceMeter(narrow: narrow)
         }
@@ -381,26 +383,6 @@ struct Console: View {
             studio.privacy = nil
         }
     }
-    private func coach(_ step: WalkthroughStep) -> some View {
-        HStack(spacing: 10) {
-            switch step {
-            case .alignment:
-                Text("1/3   Align the camera")
-                Spacer()
-                Button("Clap ×3") { studio.calibrate() }
-            case .speaker:
-                Text("2/3   Check speaker bleed")
-                Spacer()
-                Button("Play click") { studio.testEcho() }
-            case .pad:
-                Text("3/3   Six taps per zone")
-                Spacer()
-                Button("Learn zones") { studio.startSurfaceGuide() }.disabled(!studio.canLearn)
-            }
-            Button("Skip") { studio.tutorial = step.next }.foregroundStyle(.secondary)
-        }.font(.system(size: compact ? 13 : 15, weight: .medium)).buttonStyle(.bordered)
-            .frame(minHeight: 38).lineLimit(1).minimumScaleFactor(0.8)
-    }
     @ViewBuilder private func guide(_ i: Int) -> some View {
         if studio.setup.zones.indices.contains(i), let position = studio.guideZones.firstIndex(of: i) {
             let reviewing = studio.reviewZone != nil
@@ -409,7 +391,7 @@ struct Console: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 10) {
                     Text(studio.setup.zones[i].name).font(.headline).lineLimit(1)
-                    Text(studio.returningToCheck ? "Relearn" : "Zone \(position + 1) of \(studio.guideZones.count)").font(.caption)
+                    Text(studio.returningToCheck ? "Relearn" : "Pad \(position + 1) of \(studio.guideZones.count)").font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     if reviewing {
@@ -798,10 +780,7 @@ struct Console: View {
         transportButton(
             studio.editing ? "Done" : "Zones", studio.editing ? "checkmark" : "skew", studio.editing
         ) {
-            if !studio.editing { studio.reanchor() }
-            studio.editing.toggle()
-            studio.drawing = false
-            studio.vertices = []
+            studio.toggleEditing()
         }.disabled(studio.lockMix)
         if studio.looping {
             loopExport

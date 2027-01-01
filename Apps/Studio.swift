@@ -79,6 +79,10 @@ final class Studio: ObservableObject {
         }
     }
     @Published var tutorial: WalkthroughStep?
+    /// The learning guide was started by setup, so it returns there.
+    private var coached = false
+    @Published var firstRun = false
+    var clapCount: Int { claps.count }
     private var watchdog = FrameWatchdog()
     @Published var metronome = false
     @Published var beatGuide = BeatGuide()
@@ -377,7 +381,10 @@ final class Studio: ObservableObject {
         analyzer = LiveAnalyzer(current)
         preferences = StudioPreferences.restore(UserDefaults.standard.data(forKey: "studio.preferences"))
         observeRoutes()
-        if !UserDefaults.standard.bool(forKey: "studio.welcomed") { panel = .welcome }
+        if !UserDefaults.standard.bool(forKey: "studio.welcomed") {
+            firstRun = true
+            panel = .welcome
+        }
         do { try audio.load(current) } catch { message = error.localizedDescription }
         configure()
     }
@@ -500,13 +507,49 @@ final class Studio: ObservableObject {
         #endif
         privacy = nil
     }
-    func finishIntro(live: Bool) {
-        UserDefaults.standard.set(true, forKey: "studio.welcomed")
-        panel = nil
-        if live {
-            tutorial = .alignment
-            if !self.live { toggleLive() } else if !audio.hasInput { tutorial = nil }
+    func finishIntro(live: Bool, kit: FirstKit?) {
+        // Later visits through Quick start keep the setup in use.
+        if firstRun, let kit, setup.name != kit.template.name {
+            choose(library.first { $0.name == kit.template.name } ?? kit.template)
         }
+        firstRun = false
+        if !preview { UserDefaults.standard.set(true, forKey: "studio.welcomed") }
+        panel = nil
+        guard live else { return }
+        tutorial = .outlines
+        if !self.live { toggleLive() }
+        else if !audio.hasInput && !preview { tutorial = nil }
+        else { placeOutlines() }
+    }
+    /// The step to show now. A clap or speaker check keeps its own card up.
+    var coachStep: WalkthroughStep? {
+        guard let tutorial else { return nil }
+        let working = editing ? tutorial == .outlines : canRecord || calibrating || testingEcho
+        return working ? tutorial : nil
+    }
+    private func placeOutlines() {
+        if tutorial == .outlines, live, videoReady, !editing { toggleEditing() }
+    }
+    /// Finish or skip this step. Skipping the learning step ends setup.
+    func advanceSetup() {
+        let next = tutorial == .learn ? nil : tutorial?.next
+        if tutorial == .outlines && editing { stopEditing() }
+        tutorial = next
+    }
+    func toggleEditing() {
+        if editing {
+            if tutorial == .outlines { advanceSetup() } else { stopEditing() }
+        } else {
+            reanchor()
+            editing = true
+            drawing = false
+            vertices = []
+        }
+    }
+    private func stopEditing() {
+        editing = false
+        drawing = false
+        vertices = []
     }
     func resetPreferences() {
         stopLive()
@@ -791,7 +834,9 @@ final class Studio: ObservableObject {
         afterLearning = nil
         epoch = UUID()
         watchdog.stop()
+        if tutorial == .outlines && editing { stopEditing() }
         tutorial = nil
+        coached = false
         #if os(macOS)
         deviceMonitor = nil
         #else
@@ -876,6 +921,8 @@ final class Studio: ObservableObject {
             }
             videoReady = true
             aspect = Double(frame.width) / Double(frame.height)
+            // Changing the setup resets the analyzer, so let this frame finish.
+            if tutorial == .outlines { DispatchQueue.main.async { [weak self] in self?.placeOutlines() } }
         }
         if !editing && anchored != zones { anchored = zones }
         if learningZone != nil {
@@ -980,7 +1027,7 @@ final class Studio: ObservableObject {
                     result.curve = setup.zones[i].calibration.curve
                     setup.zones[i].calibration = result
                     cancelCalibration()
-                    if tutorial == .pad { tutorial = nil }
+                    if tutorial == .learn { tutorial = nil }
                     message = "Saved the velocity range for " + setup.zones[i].name + "."
                 } else {
                     padPrompt(i)
@@ -1034,7 +1081,7 @@ final class Studio: ObservableObject {
                 calibrating = false
                 configure()
                 prompt = ""
-                if tutorial == .alignment {
+                if tutorial == .clap {
                     tutorial = .speaker
                 } else {
                     message = String(format: "Camera lead set to %.1f ms", estimate * 1000)
@@ -1438,7 +1485,9 @@ final class Studio: ObservableObject {
     func startSurfaceGuide() {
         guard canLearn, let first = guideZones.first else { return }
         selected = guideZones.first { setup.zones[$0].visual?.isScene != true } ?? first
+        let coached = tutorial == .learn || tutorial == .ready
         learnSurface()
+        self.coached = coached
     }
     var guidePair: (target: String, partner: String)? {
         guard let i = reviewZone, !returningToCheck, !keptPreviousGuide, guideZones.contains(i),
@@ -1484,10 +1533,15 @@ final class Studio: ObservableObject {
             return
         }
         let next = retry ? current : guideZones.first { $0 > current }
+        let coached = coached
         cancelCalibration()
-        guard let next else { return }
+        guard let next else {
+            if coached { tutorial = .ready }
+            return
+        }
         selected = next
         learnSurface()
+        self.coached = coached
     }
     func learnSurface() {
         guard canLearn, setup.zones.indices.contains(selected), !zone.cameraOnly,
@@ -1570,6 +1624,7 @@ final class Studio: ObservableObject {
     }
     func cancelCalibration() {
         afterLearning = nil
+        coached = false
         endLearning()
         padIndex = nil
         calibrating = false
@@ -1647,7 +1702,7 @@ final class Studio: ObservableObject {
                 self.acousticPeak = echo.delay
                 self.setup.bleedDelay = echo.delay
                 self.setup.bleedGain = min(2, max(0.02, echo.gain * 1.55))
-                if self.tutorial == .speaker { self.tutorial = .pad }
+                if self.tutorial == .speaker { self.tutorial = .learn }
             } else {
                 self.message = "No click returned. Check the mic and speaker volume."
             }

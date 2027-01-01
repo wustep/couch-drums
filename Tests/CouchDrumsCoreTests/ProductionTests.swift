@@ -235,8 +235,11 @@ extension ProductionTests {
         XCTAssertTrue(camera.stalled(at: 114.1))
         camera.stop()
         XCTAssertFalse(camera.stalled(at: 1000))
-        XCTAssertEqual(WalkthroughStep.alignment.next, .speaker)
-        XCTAssertEqual(WalkthroughStep.speaker.next, .pad)
-        XCTAssertNil(WalkthroughStep.pad.next)
+        XCTAssertEqual(WalkthroughStep.outlines.next, .clap)
+        XCTAssertEqual(WalkthroughStep.clap.next, .speaker)
+        XCTAssertEqual(WalkthroughStep.speaker.next, .learn)
+        XCTAssertEqual(WalkthroughStep.learn.next, .ready)
+        XCTAssertNil(WalkthroughStep.ready.next)
+        XCTAssertEqual(WalkthroughStep.total, 4)
     }
 }

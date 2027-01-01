@@ -1,0 +1,239 @@
+import CouchDrumsCore
+import SwiftUI
+
+/// Layouts offered the first time the app opens.
+enum FirstKit: CaseIterable {
+    case pair, table, couch
+
+    var template: Setup {
+        switch self {
+        case .pair: return .tablePair
+        case .table: return .desk
+        case .couch: return .couch
+        }
+    }
+    var place: String { self == .couch ? "Couch" : "Table" }
+    var pads: Int { template.zones.count }
+    /// Six for every pad the guide will ask for.
+    var taps: Int { template.zones.filter { !$0.cameraOnly }.count * 6 }
+}
+
+private struct FilledButton: View {
+    let title: String
+    var icon: String?
+    var wide = false
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                if let icon { Image(systemName: icon) }
+                Text(title)
+            }
+            .font(wide ? .headline : .subheadline.weight(.semibold)).foregroundStyle(.black.opacity(0.88))
+            .padding(.horizontal, 18).frame(maxWidth: wide ? .infinity : nil, minHeight: wide ? 48 : 40)
+            .background(Color.ember.gradient, in: Capsule()).contentShape(Capsule())
+        }.buttonStyle(PressStyle())
+    }
+}
+
+/// One setup step at a time, in the same place and shape as the learning card.
+struct SetupCoach: View {
+    @ObservedObject var studio: Studio
+    let step: WalkthroughStep
+    let compact: Bool
+
+    private var unlearned: Int { studio.guideZones.filter { studio.setup.zones[$0].visual?.isScene != true }.count }
+    private var title: String {
+        switch step {
+        case .outlines: return "Place the outlines"
+        case .clap: return "Clap three times"
+        case .speaker: return "Check the speaker"
+        case .learn: return "Teach it your pads"
+        case .ready: return unlearned == 0 ? "Ready to play" : "Almost ready"
+        }
+    }
+    private var detail: String {
+        switch step {
+        case .outlines: return "Drag each one onto its surface."
+        case .clap:
+            return studio.calibrating ? "Heard \(studio.clapCount) of 3. Leave a second between claps."
+                : "Clap over any pad, in view of the camera."
+        case .speaker:
+            return studio.testingEcho ? "Listening…" : "Play one click. Skip this with headphones."
+        case .learn:
+            return studio.guideZones.count == 1 ? "Tap it six times." : "Tap each of the \(studio.guideZones.count) pads six times."
+        case .ready:
+            return unlearned == 0 ? "Check it with two taps on each pad."
+                : unlearned == 1 ? "One pad still needs six taps." : "\(unlearned) pads still need six taps."
+        }
+    }
+    @ViewBuilder private var action: some View {
+        switch step {
+        case .outlines: FilledButton(title: "Done") { studio.advanceSetup() }
+        case .clap:
+            if studio.calibrating {
+                Button("Cancel") { studio.cancelCalibration() }.buttonStyle(.bordered).frame(minHeight: 40)
+            } else {
+                FilledButton(title: "Start") { studio.calibrate() }
+            }
+        case .speaker:
+            FilledButton(title: "Play click") { studio.testEcho() }.disabled(studio.testingEcho)
+        case .learn: FilledButton(title: "Start") { studio.startSurfaceGuide() }.disabled(!studio.canLearn)
+        case .ready:
+            if unlearned == 0 {
+                FilledButton(title: "Quick check") { studio.beginCheck() }
+            } else {
+                FilledButton(title: "Learn") { studio.startSurfaceGuide() }.disabled(!studio.canLearn)
+            }
+        }
+    }
+
+    var body: some View {
+        let done = step.rawValue
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 10) {
+                if step == .ready && unlearned == 0 {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.mint).accessibilityHidden(true)
+                }
+                Text(title).font(.headline).lineLimit(1)
+                if step != .ready {
+                    Text("\(done + 1) of \(WalkthroughStep.total)").font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary).accessibilityLabel("Step \(done + 1) of \(WalkthroughStep.total)")
+                }
+                Spacer(minLength: 0)
+                Button(step == .ready ? "Play" : "Skip") { studio.advanceSetup() }
+                    .buttonStyle(.bordered).disabled(studio.calibrating || studio.testingEcho)
+            }.frame(minHeight: compact ? 40 : 32)
+            HStack(spacing: 5) {
+                ForEach(0..<WalkthroughStep.total, id: \.self) { n in
+                    Capsule().fill(n < done ? Color.ember : n == done ? Color.ember.opacity(0.45) : .white.opacity(0.16))
+                        .frame(height: 5)
+                }
+            }.accessibilityHidden(true)
+            HStack(spacing: 10) {
+                Text(detail).font(.subheadline).foregroundStyle(.white.opacity(0.82))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                action.fixedSize()
+            }.padding(.vertical, 2)
+        }.padding(.horizontal, 14).padding(.vertical, 6)
+            .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+struct Welcome: View {
+    @ObservedObject var studio: Studio
+    let compact: Bool
+    /// Nothing is preselected for a setup that isn't one of these layouts.
+    @State private var kit: FirstKit?
+
+    init(studio: Studio, compact: Bool) {
+        self.studio = studio
+        self.compact = compact
+        _kit = State(initialValue: FirstKit.allCases.first { $0.template.name == studio.setup.name })
+    }
+
+    var body: some View {
+        Group {
+            if compact {
+                ViewThatFits(in: [.horizontal, .vertical]) {
+                    column
+                    sideBySide
+                    ScrollView { column }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                column.frame(width: 440)
+            }
+        }
+        .background(Color.console.ignoresSafeArea()).interactiveDismissDisabled()
+    }
+
+    private var column: some View {
+        VStack(alignment: .leading, spacing: compact ? 20 : 24) {
+            heading
+            steps
+            if studio.firstRun { kits }
+            actions
+            privacy.frame(maxWidth: .infinity)
+        }.padding(compact ? 22 : 30)
+    }
+    /// A phone on its side.
+    private var sideBySide: some View {
+        HStack(alignment: .center, spacing: 36) {
+            VStack(alignment: .leading, spacing: 24) {
+                heading
+                steps
+                privacy
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 20) {
+                if studio.firstRun { kits }
+                actions
+            }.frame(maxWidth: .infinity)
+        }.padding(.horizontal, 28).padding(.vertical, 20).frame(minWidth: 620)
+    }
+
+    private var heading: some View {
+        HStack(spacing: 13) {
+            Image(systemName: "waveform").font(.system(size: 22, weight: .bold))
+                .frame(width: 44, height: 44).foregroundStyle(.black).background(
+                    Color.ember.gradient, in: RoundedRectangle(cornerRadius: 13)).accessibilityHidden(true)
+            Text("Play your space").font(.system(size: 28, weight: .bold, design: .rounded))
+                .lineLimit(1).minimumScaleFactor(0.8)
+        }
+    }
+    private var steps: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            step("video", "Point the camera at your surfaces")
+            step("skew", "Drag an outline onto each one")
+            step("hand.tap", "Tap each one six times")
+        }
+    }
+    private var actions: some View {
+        VStack(spacing: 6) {
+            FilledButton(title: studio.live ? "Start setup" : "Set up live play", icon: "video.fill", wide: true) {
+                studio.finishIntro(live: true, kit: kit)
+            }
+            if !studio.live {
+                Button("Try the pads first") { studio.finishIntro(live: false, kit: kit) }
+                    .frame(maxWidth: .infinity, minHeight: 44).buttonStyle(.plain)
+            }
+        }
+    }
+    private var privacy: some View {
+        Label("Video and audio stay on this device.", systemImage: "lock")
+            .font(.footnote).foregroundStyle(.secondary)
+    }
+
+    private var kits: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("How many pads?").font(.subheadline.weight(.semibold))
+            HStack(spacing: 8) {
+                ForEach(FirstKit.allCases, id: \.self) { option in
+                    let chosen = option == kit
+                    Button { kit = option } label: {
+                        VStack(spacing: 2) {
+                            Text("\(option.pads)").font(.system(size: 25, weight: .bold, design: .rounded))
+                            Text(option.place).font(.subheadline)
+                            Text("\(option.taps) taps").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 10).padding(.horizontal, 4)
+                        .background(chosen ? Color.ember.opacity(0.16) : Color.shell, in: RoundedRectangle(cornerRadius: 13))
+                        .overlay(RoundedRectangle(cornerRadius: 13)
+                            .strokeBorder(chosen ? Color.ember : .white.opacity(0.08), lineWidth: chosen ? 2 : 1))
+                        .contentShape(RoundedRectangle(cornerRadius: 13))
+                    }.buttonStyle(PressStyle())
+                        .accessibilityLabel("\(option.pads) pads, \(option.place), \(option.taps) taps to learn")
+                        .accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func step(_ icon: String, _ title: String) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon).font(.title3.weight(.medium)).frame(width: 26).foregroundStyle(Color.ember)
+                .accessibilityHidden(true)
+            Text(title).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}

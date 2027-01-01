@@ -238,54 +238,6 @@ struct SettingsSheet: View {
     }
 }
 
-struct Welcome: View {
-    @ObservedObject var studio: Studio
-    let compact: Bool
-    var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            Image(systemName: "waveform").font(.system(size: 28, weight: .bold))
-                .frame(width: 56, height: 56).foregroundStyle(.black).background(
-                    Color.ember.gradient, in: RoundedRectangle(cornerRadius: 16))
-            Text("Play your space").font(.system(size: 30, weight: .bold, design: .rounded))
-            step(
-                "video", "Frame your surfaces",
-                "The camera follows your movement. The mic times each hit. Pairing sends hit data only. Video and audio stay on this device."
-            )
-            step(
-                "skew", "Line up the zones",
-                "Choose Starter for five zones or Couch for nine. Tap Zones and drag the outlines to fit.")
-            step(
-                "hand.tap", "Learn each zone",
-                "Follow the clap and speaker checks, then tap each highlighted zone six times. Use Learn zones again if the camera moves."
-            )
-            VStack(spacing: 10) {
-                Button {
-                    studio.finishIntro(live: true)
-                } label: {
-                    Label(studio.live ? "Start calibration" : "Set up live play", systemImage: "video.fill")
-                        .font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity, minHeight: 48)
-                        .background(Color.ember.gradient, in: Capsule())
-                }.buttonStyle(PressStyle())
-                if !studio.live {
-                    Button("Try the pads first") { studio.finishIntro(live: false) }
-                        .frame(maxWidth: .infinity, minHeight: 40).buttonStyle(.plain)
-                }
-            }
-        }.padding(compact ? 25 : 32)
-            .frame(width: compact ? nil : 470)
-            .background(Color.console).interactiveDismissDisabled()
-    }
-    private func step(_ icon: String, _ title: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: icon).font(.title3.weight(.medium)).frame(width: 24).foregroundStyle(Color.ember)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.headline)
-                Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
-
 struct StudioSettings: View {
     @ObservedObject var studio: Studio
     let compact: Bool

@@ -160,15 +160,11 @@ public struct CameraViewport: Equatable {
 
 /// First-run steps advance only after the corresponding operation succeeds
 /// or the player explicitly skips it. No synthetic calibration values.
-public enum WalkthroughStep: Equatable, Sendable {
-    case alignment, speaker, pad
-    public var next: Self? {
-        switch self {
-        case .alignment: return .speaker
-        case .speaker: return .pad
-        case .pad: return nil
-        }
-    }
+/// First-run setup in order. `ready` is the finish rather than a step.
+public enum WalkthroughStep: Int, Equatable, Sendable {
+    case outlines, clap, speaker, learn, ready
+    public static let total = WalkthroughStep.ready.rawValue
+    public var next: Self? { Self(rawValue: rawValue + 1) }
 }
 
 public struct FrameWatchdog {
