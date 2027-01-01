@@ -92,8 +92,20 @@ final class Studio: ObservableObject {
     @Published var padIndex: Int?
     @Published var learningZone: Int?
     struct GuideWarning {
+        enum Finding {
+            case conflict(Int)
+            case weak(Int)
+        }
         let target, rival: String
-        let votes, reviewed: Int
+        let finding: Finding
+        let reviewed: Int
+
+        func message(other: String) -> String {
+            switch finding {
+            case .conflict(let count): return "\(count) of \(reviewed) taps looked like \(other)."
+            case .weak(let count): return "Camera chose this pad for \(count) of \(reviewed) taps."
+            }
+        }
     }
     @Published var reviewZone: Int?
     @Published var guideWarning: GuideWarning?
@@ -1101,8 +1113,11 @@ final class Studio: ObservableObject {
         reviewZone = i
         guideTaps = 6
         setup.zones[i] = learned
-        if let review, let rival = review.conflict, let votes = review.wrong[rival] {
-            guideWarning = GuideWarning(target: review.target, rival: rival, votes: votes, reviewed: review.total)
+        guard let review else { return }
+        if let rival = review.conflict, let votes = review.wrong[rival] {
+            guideWarning = GuideWarning(target: review.target, rival: rival, finding: .conflict(votes), reviewed: review.total)
+        } else if let partner = review.weakPair(in: setup) {
+            guideWarning = GuideWarning(target: review.target, rival: partner, finding: .weak(review.correct), reviewed: review.total)
         }
     }
     func forgetSurface() {

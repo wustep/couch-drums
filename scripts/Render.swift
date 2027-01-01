@@ -57,10 +57,18 @@ struct Render {
         precondition(studio.checking && studio.checkedPair && !studio.returningToCheck)
         studio.finishTake()
         studio.reviewZone = 1
-        studio.guideWarning = .init(target: b.id, rival: "missing", votes: 4, reviewed: 6)
+        studio.guideWarning = .init(target: b.id, rival: "missing", finding: .conflict(4), reviewed: 6)
         studio.checkGuidePair()
         precondition(!studio.checking && studio.reviewZone == 1)
-        studio.guideWarning = .init(target: b.id, rival: a.id, votes: 4, reviewed: 6)
+        studio.guideWarning = .init(target: b.id, rival: a.id, finding: .conflict(4), reviewed: 6)
+        studio.checkGuidePair()
+        precondition(studio.checking && studio.checkedPair && studio.promptZone == 1)
+        precondition(studio.reviewZone == nil && studio.guideWarning == nil)
+        studio.finishTake()
+        studio.setup.zones = [a, b]
+        studio.reviewZone = 1
+        studio.guideWarning = .init(target: b.id, rival: a.id, finding: .weak(3), reviewed: 6)
+        precondition(studio.guideWarning?.message(other: a.name) == "Camera chose this pad for 3 of 6 taps.")
         studio.checkGuidePair()
         precondition(studio.checking && studio.checkedPair && studio.promptZone == 1)
         precondition(studio.reviewZone == nil && studio.guideWarning == nil)
@@ -269,13 +277,19 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "timing-offer", "timing-comparison", "record", "free", "saved", "practice", "guide", "guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "timing-offer", "timing-comparison", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
             {
+                let weak = view.hasSuffix("weak-guide-review")
+                let previousZones = studio.setup.zones
+                if weak { studio.setup.zones = setup.zones.filter { $0.id == "snare" || $0.id == "hiHat" } }
+                defer { if weak { studio.setup.zones = previousZones } }
                 studio.learningZone = view == "guide" ? setup.zones.firstIndex { $0.id == "snare" } : nil
                 let reviewing = view.hasSuffix("guide-review")
-                studio.reviewZone = reviewing ? setup.zones.firstIndex { $0.id == "snare" } : nil
-                studio.guideWarning = reviewing ? .init(target: "snare", rival: "hiHat", votes: 5, reviewed: 6) : nil
+                studio.reviewZone = reviewing ? studio.setup.zones.firstIndex { $0.id == "snare" } : nil
+                studio.guideWarning = reviewing ? .init(
+                    target: "snare", rival: "hiHat",
+                    finding: weak ? .weak(2) : .conflict(5), reviewed: 6) : nil
                 studio.guideTaps = reviewing ? 6 : view == "guide" ? 3 : 0
                 let connect = view == "connect" || view == "paired"
                 let settings = ["settings", "practice", "ensemble"].contains(view) || connect
@@ -338,7 +352,7 @@ struct Render {
                 studio.videoReady = !manual
                 studio.live = !manual
                 studio.preferences.padResponse = !manual ? .fixed : view == "center" ? .center : .height
-                let wide = ["landscape", "wide-guide-review", "wide-pads", "wide-beats", "wide-midi", "wide-loop"].contains(view)
+                let wide = view == "landscape" || view.hasPrefix("wide-")
                 let micReview = view.contains("mic-")
                 if micReview {
                     sensitivityCheck(studio, lower: view.hasPrefix("small-"), repeatTrial: view.hasSuffix("comparison"))

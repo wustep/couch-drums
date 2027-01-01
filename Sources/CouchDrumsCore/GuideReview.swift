@@ -22,4 +22,16 @@ public struct GuideReview: Equatable, Sendable {
     public var conflict: String? {
         wrong.first { $0.value > total / 2 }?.key
     }
+
+    /// With only two pads the player can check both without accusing
+    /// either one of stealing taps. Keep the majority test for naming a
+    /// rival, including in layouts with more than two pads.
+    public func weakPair(in setup: Setup) -> String? {
+        guard conflict == nil, total >= 4, correct * 2 <= total, setup.trigger == .fused,
+            setup.zones.count == 2,
+            setup.zones.allSatisfy({ !$0.cameraOnly && $0.visual?.isScene == true }),
+            setup.zones.contains(where: { $0.id == target })
+        else { return nil }
+        return setup.zones.first { $0.id != target }?.id
+    }
 }

@@ -400,7 +400,7 @@ struct Console: View {
                 }.accessibilityElement(children: .ignore).accessibilityLabel("\(studio.guideTaps) of 6 taps")
                 if reviewing, let warning = studio.guideWarning, warning.target == studio.setup.zones[i].id {
                     HStack(spacing: 8) {
-                        Text("\(warning.votes) of \(warning.reviewed) taps looked like \(studio.checkName(warning.rival)).")
+                        Text(warning.message(other: studio.checkName(warning.rival)))
                             .font(.subheadline).foregroundStyle(Color.ember)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)

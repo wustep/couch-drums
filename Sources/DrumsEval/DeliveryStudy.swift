@@ -57,7 +57,8 @@ enum DeliveryPattern: String {
             let age = try route(.age(fps: scene.fps))
             let alternatives = try (1...3).map { try route(.unconditional($0)) }
             let targets = scene.labels.map(\.hit)
-            let before = Score(reference: targets, predicted: trial.hits.filter { span.contains($0.time) })
+            let notes = trial.hits.filter { span.contains($0.time) }
+            let before = Score(reference: targets, predicted: notes)
             let baseline = Score(reference: targets, predicted: fixed.test)
             var result = try fixed.report(against: before)
             for (key, value) in try age.report(against: baseline) where ["corrected", "fixed", "spoiled"].contains(key) {
@@ -76,6 +77,12 @@ enum DeliveryPattern: String {
                 "changed_offset": age.changedOffset, "fallback": age.fallback,
             ]
             result.merge(inputFields) { _, latest in latest }
+            // Optional local traces let two versions be compared note by
+            // note. No recording or per-contact data enters the ledgers.
+            if let directory = ProcessInfo.processInfo.environment["COUCH_TRACE"] {
+                let path = URL(fileURLWithPath: directory).appendingPathComponent("delivery-\(ms).json")
+                try JSONEncoder().encode([notes, fixed.test]).write(to: path)
+            }
             let line = try JSONSerialization.data(withJSONObject: result, options: .sortedKeys)
             print(String(decoding: line, as: UTF8.self))
         }
