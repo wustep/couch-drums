@@ -4,6 +4,17 @@ import XCTest
 @testable import CouchDrumsCore
 
 final class AudioTests: XCTestCase {
+    func testReturningHandNeedsACloserPreviousCrossing() {
+        for returning in [false, true] {
+            XCTAssertFalse(cd_preferShortMotion(-.infinity, 1.25, 1.125, returning))
+            XCTAssertFalse(cd_preferShortMotion(1, 1.25, 1.125, returning))
+            XCTAssertFalse(cd_preferShortMotion(1, 1.25, 1.125.nextUp, returning))
+            XCTAssertEqual(cd_preferShortMotion(1, 1.25, 1.125.nextDown, returning), returning)
+            XCTAssertTrue(cd_preferShortMotion(1.125, 1.25, 1.125, returning))
+            XCTAssertTrue(cd_preferShortMotion(1.2, 1.25, 1.125, returning))
+        }
+    }
+
     func testQueuedAttacksCarrySeparatePredecessorsAcrossTheRenderBoundary() {
         let kit = cd_createEmpty()
         defer { cd_destroy(kit) }
@@ -14,9 +25,9 @@ final class AudioTests: XCTestCase {
         for q: Int32 in [32, 64] {
             cd_prepare(kit, 48_000, 48_000)
             cd_settings(kit, 0.01, 0, 0, 0, true)
-            XCTAssertFalse(cd_reboundScene(kit, a, 0, b, -1, 0))
-            XCTAssertFalse(cd_reboundScene(kit, a, -1, b, -1, .nan))
-            XCTAssertTrue(cd_reboundScene(kit, a, -1, b, -1, 0))
+            XCTAssertFalse(cd_reboundScene(kit, a, 0, b, -1, 0, false))
+            XCTAssertFalse(cd_reboundScene(kit, a, -1, b, -1, .nan, false))
+            XCTAssertTrue(cd_reboundScene(kit, a, -1, b, -1, 0, false))
             var samples = [Float](repeating: 0, count: Int(q))
             var left = samples, right = samples
             samples[0] = 0.65

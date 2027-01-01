@@ -189,7 +189,7 @@ public struct Evaluation {
         var previous = -Double.infinity
         for onset in onsets {
             advance(until: onset.time + setup.lookAhead)
-            let choice = focus.atOnset(previous: previous)
+            let choice = focus.atOnset(previous: previous, current: onset.time)
             previous = onset.time
             trial.proposals.append(choice)
             let routes = choice.zones

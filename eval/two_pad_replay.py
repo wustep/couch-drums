@@ -2,6 +2,7 @@
 import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+import csv
 from dataclasses import replace
 from itertools import groupby
 import json
@@ -114,7 +115,7 @@ def outcomes(notes, labels):
     return matched, correct
 
 
-def compare(before, after, folder, q, fingerprint):
+def compare(before, after, folder, q, fingerprint, *, cues=None):
     def load(root, path):
         return json.loads((Path(root)/path).read_bytes())
 
@@ -145,6 +146,12 @@ def compare(before, after, folder, q, fingerprint):
                 mb, cb = outcomes(after_notes, labels)
                 if (ma, mb, len(ca), len(cb)) != (x["matched"], y["matched"], x["correct"], y["correct"]):
                     raise ValueError("Generated target assignment disagrees with Swift")
+                if cues is not None:
+                    for number, mark in enumerate(labels, 1):
+                        target = mark["time"], mark["zone"]
+                        if (target in ca) != (target in cb):
+                            cues.append(dict(scene=old["scene"], q=q, ms=ms, mode=prefix, cue=number,
+                                             outcome="fixed" if target in cb else "spoiled"))
                 row.update({prefix+"_old": x["correct"], prefix+"_candidate": y["correct"],
                             prefix+"_fixed": len(cb-ca), prefix+"_spoiled": len(ca-cb),
                             prefix+"_changes": sum(h != k for h, k in zip(before_notes, after_notes, strict=True)),
@@ -163,13 +170,19 @@ if __name__ == "__main__":
     parser.add_argument("--after", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--jobs", type=int, default=3)
+    parser.add_argument("--cues", action="store_true", help="List changed target numbers for generated inputs")
     parser.add_argument("--inputs", type=Path, help="Reuse a previously rendered, fingerprinted folder")
-    parser.add_argument("--family", choices=("standard", "rebound", "window"), default="standard")
+    parser.add_argument("--family", choices=("standard", "rebound", "window", "sticking"), default="standard")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    frozen = read(Path("eval/r30/two-frozen.csv" if args.family == "standard" else f"eval/r31/{args.family}-frozen.csv"))
+    manifests = {"standard": "r30/two", "rebound": "r31/rebound", "window": "r31/window",
+                 "sticking": "r33/sticking"}
+    frozen = read(Path(f"eval/{manifests[args.family]}-frozen.csv"))
     if args.inputs:
         camera_inputs = [args.inputs / r["scene"] for r in frozen]
+    elif args.family == "sticking":
+        import sticking_pairs
+        camera_inputs = [sticking_pairs.render(i, args.out/"two") for i in range(sticking_pairs.COUNT)]
     elif args.family == "rebound":
         import rebound_pairs
         camera_inputs = [rebound_pairs.render(i, args.out/"two") for i in range(rebound_pairs.COUNT)]
@@ -190,6 +203,18 @@ if __name__ == "__main__":
         raise ValueError("Generated input fingerprints changed")
     write(args.out/"two-frozen.csv", manifest)
     jobs = [(folder, q, r["sha256"]) for folder, r in zip(camera_inputs, manifest, strict=True) for q in (64, 32)]
+
+    def score(job):
+        cues = []
+        rows = list(compare(args.before, args.after, *job, cues=cues if args.cues else None))
+        return rows, cues
+
     with ThreadPoolExecutor(args.jobs) as pool:
-        results = pool.map(lambda job: list(compare(args.before, args.after, *job)), jobs)
-        write(args.out/"two-paired.csv", [row for group in results for row in group])
+        results = list(pool.map(score, jobs))
+    write(args.out/"two-paired.csv", [row for group, _ in results for row in group])
+    if args.cues:
+        with (args.out/"two-cues.csv").open("w") as stream:
+            writer = csv.DictWriter(stream, fieldnames=("scene", "q", "ms", "mode", "cue", "outcome"), lineterminator="\n")
+            writer.writeheader()
+            for _, cues in results:
+                writer.writerows(cues)

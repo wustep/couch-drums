@@ -393,7 +393,7 @@ public final class DrumAudio {
         let visual = chord(scene.zones)
         if let rebound = scene.rebound, scene.zones.count == 1, routes.indices.contains(rebound.fallback) {
             cd_reboundScene(dsp, visual.a, Int32(scene.originalPairZone ?? -1),
-                            routes[rebound.fallback], Int32(rebound.originalPairZone ?? -1), rebound.start)
+                            routes[rebound.fallback], Int32(rebound.originalPairZone ?? -1), rebound.start, rebound.returning)
         } else if let original = scene.originalPairZone, scene.zones.count == 1 {
             cd_pairScene(dsp, visual.a, Int32(original))
         } else {
@@ -456,7 +456,8 @@ public final class DrumAudio {
             let cutoff = captured.time + setup.lookAhead
             let focus =
                 focusChanges.isEmpty ? activeFocus : focusChanges.last { $0.time <= cutoff }?.scene ?? Focus([])
-            let indices = setup.surfaceRoutes(focus: focus.atOnset(previous: captured.previous), signature: signature)
+            let choice = focus.atOnset(previous: captured.previous, current: captured.time)
+            let indices = setup.surfaceRoutes(focus: choice, signature: signature)
             let peak = cd_splitPeak(captured.peak, Int32(indices.count))
             for i in indices where routes.indices.contains(i) {
                 cd_routeImpact(dsp, routes[i], captured.time, captured.block, peak)

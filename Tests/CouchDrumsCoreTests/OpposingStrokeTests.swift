@@ -111,9 +111,9 @@ final class OpposingStrokeTests: XCTestCase {
         XCTAssertEqual(corrected.zones, [1])
         XCTAssertEqual(corrected.evidence, [0: best, 1: best])
         XCTAssertFalse(corrected.directContact)
-        XCTAssertEqual(corrected.atOnset(previous: -.infinity), corrected)
-        XCTAssertEqual(corrected.atOnset(previous: 0), ordinary)
-        XCTAssertEqual(corrected.atOnset(previous: 0.04), ordinary)
+        XCTAssertEqual(corrected.atOnset(previous: -.infinity, current: 0.084), corrected)
+        XCTAssertEqual(corrected.atOnset(previous: 0, current: 0.084), ordinary)
+        XCTAssertEqual(corrected.atOnset(previous: 0.04, current: 0.084), ordinary)
         XCTAssertEqual(corrected.filter { _ in true }, corrected)
         XCTAssertNil(corrected.filter { $0 == 1 }.rebound)
         XCTAssertNil(corrected.filter { $0 == 0 }.rebound)
@@ -136,7 +136,7 @@ final class OpposingStrokeTests: XCTestCase {
     }
 
     func testPreviousCrossingWithoutAPlayedPadStillEndsAnApproach() throws {
-        let images = frames(times: [0.04, 0.08, 0.12])
+        let images = frames(times: [0.12, 0.16, 0.20])
         let pads = try setup(images)
         var session = Session(setup: pads, rate: 48_000)
         session.width = images[0].width
@@ -146,15 +146,17 @@ final class OpposingStrokeTests: XCTestCase {
         for q in [32, 64] {
             var evaluation = Evaluation()
             evaluation.quantum = q
-            for first in [1919, 1920, 2304] {
-                var mic = [Float](repeating: 0, count: 6400)
+            // The first image is at 120 ms, the new hit at 204 ms. Its
+            // rising then descending neighbor can explain a hit after 36 ms.
+            for first in [480, 1727, 1729, 5760, 6400] {
+                var mic = [Float](repeating: 0, count: 10240)
                 mic[first] = 0.6
-                mic[5952] = 0.6
+                mic[9792] = 0.6
                 let trial = try evaluation.run(Replay(session: session, frames: pixels, mic: mic))
                 XCTAssertEqual(trial.onsets.count, 2)
                 XCTAssertEqual(trial.proposals.first?.zones, [])
-                XCTAssertEqual(trial.hits.map(\.zone), [first < 1920 ? "1" : "0"])
-                XCTAssertEqual(trial.hits.first?.time, 0.124)
+                XCTAssertEqual(trial.hits.map(\.zone), [first < 1728 ? "1" : "0"])
+                XCTAssertEqual(try XCTUnwrap(trial.hits.first).time, 0.204, accuracy: 1e-9)
             }
         }
     }
@@ -165,6 +167,7 @@ final class OpposingStrokeTests: XCTestCase {
         let tracker = MotionTracker(pads)
         let scene = try XCTUnwrap(images.map { tracker.process($0).scene }.last)
         XCTAssertEqual(scene.rebound?.start, 1)
+        XCTAssertEqual(scene.rebound?.returning, true)
         for q in [32, 64] {
             for acoustic in [false, true] {
                 let engine = DrumAudio()
@@ -187,7 +190,7 @@ final class OpposingStrokeTests: XCTestCase {
                     }
                     return output
                 }
-                XCTAssertTrue(tap(at: 1, scene: Focus([])).isEmpty)
+                XCTAssertTrue(tap(at: 0.98, scene: Focus([])).isEmpty)
                 let fallback = tap(at: 1.084, scene: scene)
                 XCTAssertEqual(fallback.map(\.zone), [0])
                 XCTAssertNil(fallback.first?.originalPairZone)

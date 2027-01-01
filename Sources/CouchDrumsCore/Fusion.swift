@@ -1,3 +1,4 @@
+import DrumDSP
 import Foundation
 
 /// A camera choice. A longer motion comparison may straddle two mic
@@ -17,6 +18,7 @@ public struct Focus: Equatable {
         let fallback: Int
         let evidence: [Int: Float]
         var originalPairZone: Int?
+        var returning = false
     }
     let rebound: Rebound?
     init(_ visual: [Int], directContact: Bool = false, evidence: [Int: Float] = [:],
@@ -27,8 +29,9 @@ public struct Focus: Equatable {
         self.evidence = evidence
         self.rebound = rebound
     }
-    func atOnset(previous: Double) -> Focus {
-        guard let rebound, previous >= rebound.start else { return self }
+    func atOnset(previous: Double, current: Double) -> Focus {
+        guard let rebound, cd_preferShortMotion(previous, current, rebound.start, rebound.returning)
+        else { return self }
         return Focus([rebound.fallback], evidence: rebound.evidence, originalPairZone: rebound.originalPairZone)
     }
     public func filter(_ include: (Int) -> Bool) -> Focus {

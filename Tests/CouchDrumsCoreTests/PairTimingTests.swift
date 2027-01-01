@@ -211,7 +211,13 @@ final class PairTimingTests: XCTestCase {
     }
 
     func testEarlierFrameComparesAgainstTheChoiceForThisCrossing() throws {
-        let scene = Focus([1], rebound: .init(start: 1, fallback: 0, evidence: [:]))
+        for returning in [false, true] {
+            try compareEarlierFrame(returning: returning)
+        }
+    }
+
+    private func compareEarlierFrame(returning: Bool) throws {
+        let scene = Focus([1], rebound: .init(start: 1, fallback: 0, evidence: [:], returning: returning))
         for side in [0, 1] {
             var frames = PairMotionHistory()
             for t in [1.01, 1.05, 1.09] {
@@ -219,7 +225,7 @@ final class PairTimingTests: XCTestCase {
             }
             let trial = frames.route(scene, at: 1.09, framesBack: 1)
             for q in [32, 64] {
-                for previous in [0.999, 1] {
+                for previous in [0.85, 0.999, 1] {
                     let engine = DrumAudio()
                     XCTAssertTrue(engine.configure(setup))
                     var pcm = [Float](repeating: 0, count: q)
@@ -230,10 +236,10 @@ final class PairTimingTests: XCTestCase {
                         engine.simulate($0, at: 1.1, scene: trial, left: &left, right: &right)
                     }
                     let event = try XCTUnwrap(engine.poll())
-                    let regular = previous < 1 ? 1 : 0
+                    let regular = previous < (returning ? 0.9 : 1) ? 1 : 0
                     XCTAssertEqual(event.zone, side)
                     XCTAssertEqual(event.originalPairZone, side == regular ? nil : regular)
-                    XCTAssertEqual(event.originalPairZone, trial.atOnset(previous: previous).originalPairZone)
+                    XCTAssertEqual(event.originalPairZone, trial.atOnset(previous: previous, current: 1.1).originalPairZone)
                     XCTAssertNil(engine.poll())
                 }
             }

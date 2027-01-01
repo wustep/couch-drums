@@ -1,6 +1,14 @@
 #include "DrumDSP.h"
 #include <math.h>
 
+// When a hand starts moving back down, its earlier rise can be the
+// release of the previous hit. Assign the oldest picture to the nearer
+// crossing. A tie supplies no new reason to reject the long comparison.
+bool cd_preferShortMotion(double previous, double current, double start, bool returning) {
+    if (!isfinite(previous)) return false;
+    return returning ? start < previous + (current-previous)*0.5 : previous >= start;
+}
+
 // One shared mic peak represents the sum of independent impacts.
 // Divide the estimated power among the notes before per-pad calibration.
 float cd_splitPeak(float peak, int notes) {

@@ -11,7 +11,7 @@ public struct PairMotionHistory: Sendable {
         // callback will know which choice it actually replaced.
         let alternate = raw.rebound.map {
             Focus.Rebound(start: $0.start, fallback: index, evidence: [:],
-                          originalPairZone: index == $0.fallback ? nil : $0.fallback)
+                          originalPairZone: index == $0.fallback ? nil : $0.fallback, returning: $0.returning)
         }
         return Focus([index], originalPairZone: index == raw.zones[0] ? nil : raw.zones[0], rebound: alternate)
     }

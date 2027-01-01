@@ -21,7 +21,7 @@ typedef struct {
     CDRoute fallback;
     double reboundStart;
     int fallbackOriginal;
-    bool checkRebound;
+    bool checkRebound, returning;
 } Command;
 typedef struct { CDOnset onset; double block, accepted, previous; } Attack;
 typedef struct { _Atomic unsigned head, tail; } Cursor;
@@ -333,14 +333,15 @@ bool cd_pairScene(CDKit *s, CDRoute played, int originalZone) {
     return enqueue(s,(Command){.chord=chord,.originalPairZone=originalZone});
 }
 bool cd_reboundScene(CDKit *s, CDRoute played, int originalZone, CDRoute fallback,
-                     int fallbackOriginal, double start) {
+                     int fallbackOriginal, double start, bool returning) {
     if (!isfinite(start) || played.zone<0 || played.zone>1 || fallback.zone<0 || fallback.zone>1 ||
         (originalZone!=-1 && originalZone!=1-played.zone) ||
         (fallbackOriginal!=-1 && fallbackOriginal!=1-fallback.zone) ||
         !ready(s,played) || !ready(s,fallback)) return false;
     CDChord chord={played,{.zone=-1},{.zone=-1}};
     return enqueue(s,(Command){.chord=chord,.originalPairZone=originalZone,.fallback=fallback,
-                              .fallbackOriginal=fallbackOriginal,.reboundStart=start,.checkRebound=true});
+                              .fallbackOriginal=fallbackOriginal,.reboundStart=start,
+                              .checkRebound=true,.returning=returning});
 }
 bool cd_focus(CDKit *s, CDRoute a, CDRoute b) {
     CDChord chord = {a,b,{.zone=-1}};
@@ -636,9 +637,10 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
         if(!p || time<p->onset.time+s->lookAhead) break;
         CDChord *chord=&s->focus.chord;
         float peak=cd_splitPeak(p->onset.peak,1+(chord->b.zone>=0)+(chord->c.zone>=0));
-        bool overlap=s->focus.checkRebound && p->previous>=s->focus.reboundStart;
-        fire(s,overlap ? s->focus.fallback : chord->a,0,peak,p->onset.time,time,p,false,
-             overlap ? s->focus.fallbackOriginal : s->focus.originalPairZone);
+        bool shorter=s->focus.checkRebound && cd_preferShortMotion(
+            p->previous,p->onset.time,s->focus.reboundStart,s->focus.returning);
+        fire(s,shorter ? s->focus.fallback : chord->a,0,peak,p->onset.time,time,p,false,
+             shorter ? s->focus.fallbackOriginal : s->focus.originalPairZone);
         fire(s,chord->b,0,peak,p->onset.time,time,p,false,-1);
         fire(s,chord->c,0,peak,p->onset.time,time,p,false,-1);
         POP(attacks);

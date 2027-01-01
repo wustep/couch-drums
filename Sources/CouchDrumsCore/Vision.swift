@@ -594,14 +594,20 @@ public final class MotionTracker {
                     zones, fallback: focus, sources: sources, lag: horizon, ensemble: ensemble, reboundStart: earlier?.time)
                 focus = localized.zones
                 evidenceByZone = localized.evidence
-                if let comparison = localized.rebound {
+                if var comparison = localized.rebound {
                     // The longer motion can belong to the previous strike.
-                    // When the latest interval independently favors the
-                    // same hand, it needs no help from the older picture.
+                    // A recent reversal matters even if the neighbor also
+                    // descends. Require a measured sign in each interval.
                     let short = comparison.fallback
                     let down = masks[1 - short].strokeDirection(frame, from: prev, exposure: exposure) ?? 0
                     let other = masks[short].strokeDirection(frame, from: prev, exposure: exposure) ?? 0
-                    if down <= other { rebound = comparison }
+                    if other > 0, let earlier,
+                        let first = masks[short].strokeDirection(
+                            prev, from: earlier, exposure: Self.exposure(prev, previous: earlier)), first < 0
+                    {
+                        comparison.returning = true
+                    }
+                    if down <= other || comparison.returning { rebound = comparison }
                 }
             }
         }

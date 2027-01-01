@@ -48,10 +48,11 @@ void cd_settings(CDKit *s, float threshold, double delay, float bleed, double lo
 typedef struct { CDRoute a, b, c; } CDChord;
 bool cd_scene(CDKit *s, CDChord chord);
 bool cd_pairScene(CDKit *s, CDRoute played, int originalZone);
-// A two-pad single. The shorter camera comparison wins if the longer
-// comparison includes another mic attack, even one that played no note.
+// A two-pad single. Both the input-independent camera scene and the
+// actual preceding mic crossing are needed to interpret a returning hand.
+bool cd_preferShortMotion(double previous, double current, double start, bool returning);
 bool cd_reboundScene(CDKit *s, CDRoute played, int originalZone, CDRoute fallback,
-                     int fallbackOriginal, double start);
+                     int fallbackOriginal, double start, bool returning);
 bool cd_focus(CDKit *s, CDRoute primary, CDRoute secondary);
 bool cd_play(CDKit *s, CDRoute route, int velocity, double time);
 bool cd_poll(CDKit *s, CDEvent *event);
