@@ -35,7 +35,7 @@ struct SettingsSheet: View {
         switch panel {
         case .setup: return "Setups"
         case .sound: return "Sound & feel"
-        case .settings, .welcome, .checkResults: return "Studio settings"
+        case .settings, .cameraSettings, .welcome, .checkResults: return "Studio settings"
         }
     }
     private var channel: Binding<Mix> {
@@ -60,7 +60,7 @@ struct SettingsSheet: View {
                 switch panel {
                 case .setup: setups
                 case .sound: mix
-                case .settings, .welcome, .checkResults: EmptyView()
+                case .settings, .cameraSettings, .welcome, .checkResults: EmptyView()
                 }
             }.formStyle(.grouped)
                 .navigationTitle(title)
@@ -632,7 +632,49 @@ struct StudioSettings: View {
             }
         }
     }
+    private func cameraStat(_ name: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name).font(.caption).foregroundStyle(dim)
+            Text(value).font(.system(size: 16, weight: .semibold, design: .rounded))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+    }
+
+    private var cameraDelivery: some View {
+        let stats: (rate: String, age: String, gap: String, detail: String)
+        switch studio.cameraReading {
+        case .measuring:
+            stats = ("—", "—", "—", "Measuring the first frames…")
+        case .waiting:
+            stats = ("—", "—", "—", "Waiting for a new frame…")
+        case .live(let fps, let age, let gap):
+            stats = (
+                String(format: "%.1f fps", fps),
+                age.map { String(format: "%.0f ms", $0 * 1000) } ?? "—",
+                String(format: "%.0f ms", gap * 1000),
+                age == nil
+                    ? "Frame age is unavailable because the camera’s timestamps are unreliable."
+                    : "Age includes analysis and the wait between frames. Measured over up to 2 seconds."
+            )
+        }
+        return group("Live camera") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(studio.cameraLabel.isEmpty ? "Connecting…" : studio.cameraLabel)
+                    .font(.subheadline).foregroundStyle(dim)
+                HStack(spacing: 6) {
+                    cameraStat("Analyzed", stats.rate)
+                    cameraStat("Avg. age", stats.age)
+                    cameraStat("Max gap", stats.gap)
+                }
+                Text(stats.detail).font(.caption).foregroundStyle(dim)
+                    .lineLimit(compact ? 3 : 2, reservesSpace: true).fixedSize(horizontal: false, vertical: true)
+            }.padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     @ViewBuilder private var camera: some View {
+        if studio.live { cameraDelivery }
         group("Capture") {
             let id = studio.preferences.cameraID
             let model = studio.availableDevices.first { $0.uniqueID == id }?.localizedName
@@ -658,7 +700,7 @@ struct StudioSettings: View {
             action("Re-anchor zones", "scope") { studio.reanchor() }.disabled(!studio.videoReady)
         }.disabled(studio.busy)
         Text(
-            "With live mic and camera enabled, clap over a zone three times, one second apart. Auto uses the latest frame age."
+            "With live mic and camera enabled, clap over a zone three times, one second apart. Auto uses each frame’s delay before analysis."
         ).font(.caption).foregroundStyle(dim)
         if !studio.live {
             action("Go live", "video.fill") {

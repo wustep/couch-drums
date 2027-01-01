@@ -81,6 +81,7 @@ struct Console: View {
             Group {
                 switch panel {
                 case .settings: StudioSettings(studio: studio, compact: compact)
+                case .cameraSettings: StudioSettings(studio: studio, compact: compact, initialPage: .camera)
                 case .welcome: Welcome(studio: studio, compact: compact)
                 case .checkResults:
                     if let report = studio.checkReview {
@@ -442,6 +443,15 @@ struct Console: View {
             }.padding(.horizontal, 8).frame(minHeight: compact ? 44 : 32)
         } else { cameraControls }
     }
+    private var cameraStatus: String {
+        switch studio.cameraReading {
+        case .measuring: return "Measuring…"
+        case .waiting: return "Waiting…"
+        case .live(let fps, let age, _):
+            let rate = String(format: "%.0f fps", fps)
+            return age.map { rate + String(format: " · %.0f ms", $0 * 1000) } ?? rate
+        }
+    }
     private var cameraControls: some View {
         HStack(spacing: 8) {
             if !compact || !studio.canLearn || studio.tutorial != nil {
@@ -471,9 +481,14 @@ struct Console: View {
                     .accessibilityHint("Tap when prompted. No recording is saved.")
             }
             if compact { Spacer(minLength: 0) }
-            if let age = studio.cameraAge, !compact {
-                Label(String(format: "%.0f ms", age * 1000), systemImage: "video")
-                    .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
+            if !compact {
+                Button { studio.panel = .cameraSettings } label: {
+                    Label(cameraStatus, systemImage: "video")
+                        .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
+                        .frame(minHeight: 30)
+                }.buttonStyle(PressStyle()).fixedSize()
+                    .help("Analyzed frames and average frame age. Open Camera for details.")
+                    .accessibilityLabel("Camera delivery, " + cameraStatus)
             }
             Button {
                 studio.preferences.mirrored.toggle()
@@ -671,8 +686,12 @@ struct Console: View {
                 )
                 .accessibilityLabel(
                     String(format: "Estimated audio round trip %.1f milliseconds", timing.total * 1000))
-            } else if let age = studio.cameraAge {
-                telemetry("camera", String(format: "%.0f ms", age * 1000)).help("Camera frame age")
+            } else if compact && studio.live, case .live(let fps, _, _) = studio.cameraReading {
+                Button { studio.panel = .cameraSettings } label: {
+                    telemetry("camera", String(format: "%.0f fps", fps)).frame(minHeight: 44)
+                }.buttonStyle(PressStyle())
+                    .accessibilityLabel(String(format: "Camera, %.0f analyzed frames per second", fps))
+                    .accessibilityHint("Open Camera settings")
             } else if !compact {
                 Label(
                     studio.setup.trigger.rawValue, systemImage: studio.setup.trigger == .camera ? "video" : "mic"

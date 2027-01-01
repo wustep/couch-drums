@@ -6,12 +6,15 @@ public struct GrayFrame {
     public let width, height: Int
     public let pixels: [UInt8]
     public let time: Double
-    public init(width: Int, height: Int, pixels: [UInt8], time: Double) {
+    /// A substituted arrival time remains usable by the tracker, but cannot measure frame age.
+    public let hasCaptureTime: Bool
+    public init(width: Int, height: Int, pixels: [UInt8], time: Double, hasCaptureTime: Bool = true) {
         precondition(width > 0 && height > 0 && pixels.count == width * height)
         self.width = width
         self.height = height
         self.pixels = pixels
         self.time = time
+        self.hasCaptureTime = hasCaptureTime
     }
     public var image: CGImage? {
         guard let source = CGDataProvider(data: Data(pixels) as CFData) else { return nil }

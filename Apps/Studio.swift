@@ -14,7 +14,7 @@ final class Studio: ObservableObject {
         var instrument: Instrument
     }
     enum Panel: String, Identifiable {
-        case sound, setup, settings, welcome, checkResults
+        case sound, setup, settings, cameraSettings, welcome, checkResults
         var id: String { rawValue }
     }
     @Published var setup: Setup {
@@ -159,7 +159,7 @@ final class Studio: ObservableObject {
     #if os(macOS)
     @Published var hardware: HardwareLatency?
     #endif
-    @Published var cameraAge: Double?
+    @Published private(set) var cameraReading = CameraDelivery.Reading.measuring
     @Published var prompt = ""
     @Published var lastTake: URL?
     @Published var guiding = false
@@ -292,7 +292,7 @@ final class Studio: ObservableObject {
     private var lastClap = -1.0
     private var visualPeak = 0.0
     private var visualTime = 0.0
-    private var lastAge = 0.0
+    private var delivery = CameraDelivery()
     private var lastPrompt = 0.0
     private var lastFocus: Focus?
     private var saveJob: DispatchWorkItem?
@@ -313,7 +313,10 @@ final class Studio: ObservableObject {
             DispatchQueue.main.async { self?.playRemote(packet) }
         })
     lazy var camera = DrumCamera(onRotation: { [weak self] in
-        DispatchQueue.main.async { [weak self] in self?.resetPairTiming() }
+        DispatchQueue.main.async { [weak self] in
+            self?.resetPairTiming()
+            self?.resetDelivery()
+        }
     }) { [weak self] frame, arrival in
         guard let self else { return }
         let (revision, motion, zones) = self.analyzer.analyze(frame, arrival: arrival)
@@ -691,7 +694,17 @@ final class Studio: ObservableObject {
             }
         }
     }
+    private func resetDelivery() {
+        delivery = CameraDelivery()
+        cameraReading = .measuring
+    }
+    private func updateDelivery(at now: Double) {
+        let value = delivery.poll(at: now)
+        if value != cameraReading { cameraReading = value }
+    }
     private func startCamera() {
+        resetDelivery()
+        cameraLabel = ""
         resetPairTiming()
         frameSize = nil
         let token = epoch
@@ -753,7 +766,7 @@ final class Studio: ObservableObject {
         audio.stop()
         latency = nil
         bufferInterval = nil
-        cameraAge = nil
+        resetDelivery()
         lastFocus = nil
         prompt = ""
         generation = analyzer.reset(setup)
@@ -778,7 +791,11 @@ final class Studio: ObservableObject {
     {
         guard live, generation == revision else { return }
         watchdog.received(at: arrival)
-        if let frameSize, frameSize != (frame.width, frame.height) { resetPairTiming() }
+        if let frameSize, frameSize != (frame.width, frame.height) {
+            resetPairTiming()
+            resetDelivery()
+        }
+        delivery.record(capture: frame.hasCaptureTime ? frame.time : nil, ready: hostTime())
         frameSize = (frame.width, frame.height)
         if !videoReady || aspect != Double(frame.width) / Double(frame.height) {
             if videoReady {
@@ -791,10 +808,6 @@ final class Studio: ObservableObject {
             }
             videoReady = true
             aspect = Double(frame.width) / Double(frame.height)
-        }
-        if arrival - lastAge > 0.35 {
-            cameraAge = max(0, arrival - frame.time)
-            lastAge = arrival
         }
         if !editing && anchored != zones { anchored = zones }
         if !editing && !isCalibrating && !testingLatency && !testingEcho {
@@ -826,9 +839,13 @@ final class Studio: ObservableObject {
             if snapshot != .idle && snapshot != padLoop { padLoop = snapshot }
         }
         if recordingPads && padTake.atLimit(time: hostTime()) { finishPads() }
-        if live && watchdog.stalled(at: hostTime()) {
-            interrupt("No camera frames arrived. Check your camera, then tap Go live.")
-            return
+        if live {
+            let now = hostTime()
+            if watchdog.stalled(at: now) {
+                interrupt("No camera frames arrived. Check your camera, then tap Go live.")
+                return
+            }
+            updateDelivery(at: now)
         }
         if countingIn {
             let beats = audio.beatsRemaining
@@ -1103,6 +1120,23 @@ final class Studio: ObservableObject {
         return choice
     }
     #if RENDER_SNAPSHOTS
+    func previewDelivery(waiting: Bool, timestamps: Bool = true) {
+        precondition(preview)
+        resetDelivery()
+        precondition(cameraReading == .measuring)
+        for index in 0...60 where index != 15 {
+            let ready = Double(index) / 30
+            delivery.record(capture: timestamps ? ready - 0.038 : nil, ready: ready)
+        }
+        updateDelivery(at: 2)
+        guard case .live(let fps, let age, _) = cameraReading else { preconditionFailure() }
+        precondition(fps == 29.5 && (age != nil) == timestamps)
+        if waiting {
+            updateDelivery(at: 2.16)
+            precondition(cameraReading == .waiting)
+        }
+    }
+
     /// Drive the same control-queue path with synthetic camera frames only.
     func previewPairFocus(_ motion: MotionResult, at time: Double) -> Focus {
         let arrival = checkStart + time

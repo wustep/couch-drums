@@ -46,7 +46,7 @@ public final class DrumCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                     let fps = try self.configure(device)
                     self.session.startRunning()
                     if self.session.isRunning {
-                        completed("\(device.localizedName) · \(Int(fps.rounded())) fps")
+                        completed("\(device.localizedName) · \(Int(fps.rounded())) fps target")
                         return
                     }
                     failure = "Could not start \(device.localizedName)"
@@ -172,7 +172,14 @@ public final class DrumCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             }
             guard result == kvImageNoError else { return }
         }
-        let stamp = time.isFinite && abs(arrival - time) < 2 ? time : arrival
-        handler(GrayFrame(width: width, height: height, pixels: pixels, time: stamp), arrival)
+        handler(GrayFrame(width: width, height: height, pixels: pixels, timestamp: time, arrival: arrival), arrival)
+    }
+}
+
+extension GrayFrame {
+    init(width: Int, height: Int, pixels: [UInt8], timestamp: Double, arrival: Double) {
+        let usable = timestamp.isFinite && abs(arrival - timestamp) < 2
+        self.init(width: width, height: height, pixels: pixels, time: usable ? timestamp : arrival,
+                  hasCaptureTime: usable && timestamp <= arrival)
     }
 }

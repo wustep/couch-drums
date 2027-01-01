@@ -432,7 +432,7 @@ struct Render {
             studio.previewImage = frame
             studio.aspect = Double(frame.width) / Double(frame.height)
             studio.snapshotTime = time + 0.006
-            studio.cameraLabel = "Camera · 60 fps"
+            studio.cameraLabel = "Camera · 60 fps target"
             studio.history = hits.prefix { $0.time <= time + 0.001 }.suffix(32).compactMap { hit in
                 guard let zone = studio.setup.zones.first(where: { $0.id == hit.zone }) else { return nil }
                 return Studio.Flash(
@@ -453,8 +453,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
             {
                 let weak = view.hasSuffix("weak-guide-review")
                 let neutral = view.hasSuffix("pair-guide-review")
@@ -480,10 +480,10 @@ struct Render {
                     finding: weak ? .weak(2) : .conflict(5), reviewed: 6) : nil
                 studio.guideTaps = reviewing ? 6 : view == "guide" ? 3 : 0
                 let connect = view == "connect" || view == "paired"
-                let settings = ["settings", "practice", "ensemble"].contains(view) || connect
+                let settings = ["settings", "practice", "ensemble"].contains(view) || connect || view.contains("camera")
                 studio.setup.ensemble = view == "ensemble" ? true : nil
                 let page: StudioSettings.Page = connect ? .connect : view == "practice" ? .practice
-                    : view == "ensemble" ? .playing : .audio
+                    : view == "ensemble" ? .playing : view.contains("camera") ? .camera : .audio
                 // Synthetic responses are only used to lay out preview states.
                 let demo = GuidedPattern(playtest: setup, quick: true)
                 var replies = Array(demo.prompts.dropLast(2))
@@ -542,6 +542,10 @@ struct Render {
                 studio.setup.activeSound = view == "felt" ? (studio.setup.sounds.firstIndex { $0.kit == .felt } ?? 0) : 0
                 studio.videoReady = !manual
                 studio.live = !manual
+                if !manual {
+                    studio.previewDelivery(waiting: view.hasSuffix("camera-wait"),
+                                           timestamps: !view.hasSuffix("camera-unknown"))
+                }
                 studio.preferences.padResponse = !manual ? .fixed : view == "center" ? .center : .height
                 let wide = view == "landscape" || view.hasPrefix("wide-")
                 let pairCue = view.hasSuffix("pair-ready") || view.hasSuffix("pair-tap")
