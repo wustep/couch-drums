@@ -9,7 +9,13 @@
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2 && ATOMIC_LLONG_LOCK_FREE == 2, "Requires lock-free atomics");
 enum { layers = 3, alternates = 3, sounds = 36, voices = 40, capacity = 256, history = 1024 };
 typedef struct { float *pcm; int count; double rate; } Sample;
-typedef struct { Sample sample; double position, step; float l, r; } Voice;
+typedef struct {
+    Sample sample;
+    double position, step;
+    float l, r;
+    int attack;
+    double gain, decay;
+} Voice;
 // Normal mode uses a complete visual chord. Only explicit live acoustic
 // calibration diverts an onset to a separate control-thread queue.
 typedef struct {
@@ -692,9 +698,15 @@ static void fire(CDKit *s, CDRoute r, int velocity, float peak, double time, dou
     } else sample=s->custom[r.sample-sounds];
     {
         float gain=r.level*(.1f+.9f*velocity/127.f);
-        s->active[s->nextVoice++%voices]=(Voice){sample,0,
-            sample.rate/s->outputRate*exp2(r.tuning/12.0),
-            gain*sqrtf(.5f*(1-r.pan)),gain*sqrtf(.5f*(1+r.pan))};
+        // Freeze the envelope at the strike. Damping controls the time
+        // to -60 dB after the first 5 ms, independent of tuning and source rate.
+        double damp = r.damping > 0 ? fmin(1, r.damping) : 0;
+        s->active[s->nextVoice++%voices]=(Voice){
+            .sample=sample, .step=sample.rate/s->outputRate*exp2(r.tuning/12.0),
+            .l=gain*sqrtf(.5f*(1-r.pan)), .r=gain*sqrtf(.5f*(1+r.pan)),
+            .attack=(int)ceil(.005*s->outputRate), .gain=1,
+            .decay=damp > 0 ? exp(-6.907755278982137*damp*damp/(.060*s->outputRate)) : 0
+        };
     }
     CDEvent event={.time=time,.output=output,.zone=r.zone,.velocity=velocity,
                    .peak=peak,.mic=mic,.looped=looped,.originalPairZone=originalPairZone};
@@ -711,6 +723,17 @@ static void mixVoices(CDKit *s, float *left, float *right, int start, int end) {
         for(int i=start;i<end && a->position<a->sample.count-1;i++,a->position+=a->step) {
             int k=(int)a->position;
             float f=a->position-k, val=a->sample.pcm[k]*(1-f)+a->sample.pcm[k+1]*f;
+            if (a->decay > 0) {
+                if (a->attack > 0) a->attack--;
+                else {
+                    a->gain *= a->decay;
+                    if (a->gain < .00001) { // Stop below -100 dB, before denormals.
+                        a->position=a->sample.count;
+                        break;
+                    }
+                    val *= (float)a->gain;
+                }
+            }
             left[i]+=val*a->l; right[i]+=val*a->r;
         }
     }

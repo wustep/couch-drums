@@ -47,6 +47,15 @@ struct SettingsSheet: View {
                 studio.setup.sounds[index].channels[id] = value
             })
     }
+    var dampingPercent: Binding<Float> {
+        Binding(
+            get: { ((channel.wrappedValue.damping ?? 0) * 100).rounded() },
+            set: { channel.wrappedValue.damping = $0 > 0 ? $0 / 100 : nil })
+    }
+    var dampingLabel: String {
+        let percent = Int(dampingPercent.wrappedValue)
+        return percent == 0 ? "Off" : "\(percent)%"
+    }
     private var current: Binding<Zone> {
         Binding(get: { studio.zone }, set: { value in studio.setup.zones[studio.selected] = value })
     }
@@ -189,6 +198,18 @@ struct SettingsSheet: View {
             adjust("Level", channel.level, 0...1.5)
             adjust("Pan", channel.pan, -1...1)
             adjust("Pitch", channel.tuning, -12...12, unit: " st")
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text("Damping").frame(minWidth: 68, alignment: .leading)
+                    Slider(value: dampingPercent, in: 0...100, step: 1)
+                        .accessibilityLabel("Damping").accessibilityValue(dampingLabel)
+                        .accessibilityHint("Higher values shorten the ring after each hit.")
+                    Text(dampingLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .frame(minWidth: 52, alignment: .trailing).accessibilityHidden(true)
+                }
+                Text("Turn up damping to shorten this pad’s ring. The attack stays the same.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Button("Audition", systemImage: "speaker.wave.2.fill") { studio.tap(studio.selected) }
         }
         Section("Velocity") {

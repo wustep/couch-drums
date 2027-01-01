@@ -64,7 +64,7 @@ final class FeltKitTests: XCTestCase {
 
         func render(_ sample: Int32) -> [Float] {
             cd_prepare(dsp, 48000, 48000)
-            let route = CDRoute(zone: 0, sample: sample, level: 1, pan: -1, tuning: 0, soft: 0, hard: 1, curve: 1)
+            let route = CDRoute(zone: 0, sample: sample, level: 1, pan: -1, tuning: 0, soft: 0, hard: 1, curve: 1, damping: 0)
             XCTAssertTrue(cd_play(dsp, route, 127, 1))
             var left = [Float](repeating: 0, count: 128)
             var right = left
@@ -117,7 +117,7 @@ final class FeltKitTests: XCTestCase {
                 let slot = Int32(base + drum.index)
                 let route = CDRoute(
                     zone: Int32(index), sample: slot, level: mix.level, pan: -1, tuning: 0, soft: 0, hard: 1,
-                    curve: 1)
+                    curve: 1, damping: 0)
                 XCTAssertTrue(cd_play(reference, route, 127, time))
                 var expected = silence
                 var right = silence

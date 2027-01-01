@@ -211,7 +211,7 @@ extension ProductionTests {
         cd_controls(dsp, 1, 0.04, 120, 0.5)
         cd_output(dsp, &l, &r, 128, 1.003)
         XCTAssertGreaterThan(l.max() ?? 0, 0.01)
-        let pad = CDRoute(zone: 1, sample: 0, level: 1, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1)
+        let pad = CDRoute(zone: 1, sample: 0, level: 1, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1, damping: 0)
         XCTAssertTrue(cd_play(dsp, pad, 127, 1.006))
         cd_prepare(dsp, 48000, 44100)
         cd_controls(dsp, 1, 0.04, 0, 0.5)

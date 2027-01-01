@@ -19,7 +19,7 @@ final class AudioTests: XCTestCase {
         let kit = cd_createEmpty()
         defer { cd_destroy(kit) }
         let sample = cd_import(kit, [0.125, 0], 2, 48_000)
-        let a = CDRoute(zone: 0, sample: sample, level: 1, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1)
+        let a = CDRoute(zone: 0, sample: sample, level: 1, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1, damping: 0)
         var b = a
         b.zone = 1
         for q: Int32 in [32, 64] {
@@ -89,7 +89,7 @@ final class AudioTests: XCTestCase {
     func testMixerAndRealRenderReference() throws {
         let s = cd_create()
         defer { cd_destroy(s) }
-        let route = CDRoute(zone: 4, sample: 2, level: 1, pan: -1, tuning: 0, soft: 0.001, hard: 0.3, curve: 0.75)
+        let route = CDRoute(zone: 4, sample: 2, level: 1, pan: -1, tuning: 0, soft: 0.001, hard: 0.3, curve: 0.75, damping: 0)
         var other = route
         other.zone = -1
         func render(_ time: Double) -> [Float] {
@@ -150,7 +150,7 @@ final class AudioTests: XCTestCase {
         var event = CDEvent()
         cd_output(s, &l, &r, 64, 2.004)
         XCTAssertFalse(cd_poll(s, &event))
-        var route = CDRoute(zone: 1, sample: 10, level: 1, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1)
+        var route = CDRoute(zone: 1, sample: 10, level: 1, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1, damping: 0)
         var empty = route
         empty.zone = -1
         route.zone = 7
@@ -166,7 +166,7 @@ extension AudioTests {
     func testThreeLayerRoundRobinCycleAndStereo() {
         let s = cd_create()
         defer { cd_destroy(s) }
-        let route = CDRoute(zone: 0, sample: 20, level: 1, pan: 1, tuning: 0, soft: 0.001, hard: 0.3, curve: 1)
+        let route = CDRoute(zone: 0, sample: 20, level: 1, pan: 1, tuning: 0, soft: 0.001, hard: 0.3, curve: 1, damping: 0)
         func waveform(_ velocity: Int32) -> [Float] {
             cd_prepare(s, 48000, 48000)
             cd_play(s, route, velocity, 1)

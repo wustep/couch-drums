@@ -30,6 +30,7 @@ int cd_import(CDKit *s, const float *x, int n, double rate);
 typedef struct {
     int zone, sample;
     float level, pan, tuning, soft, hard, curve;
+    float damping; // 0 = natural decay, 1 = shortest ring
 } CDRoute;
 typedef struct {
     double time, output;

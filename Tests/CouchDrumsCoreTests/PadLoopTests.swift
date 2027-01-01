@@ -22,7 +22,7 @@ final class PadLoopTests: XCTestCase {
         deinit { cd_destroy(dsp) }
 
         func route(_ zone: Int32) -> CDRoute {
-            CDRoute(zone: zone, sample: sample, level: 1, pan: -1, tuning: 0, soft: 0, hard: 1, curve: 1)
+            CDRoute(zone: zone, sample: sample, level: 1, pan: -1, tuning: 0, soft: 0, hard: 1, curve: 1, damping: 0)
         }
         func hit(_ zone: Int32, velocity: Int32 = 127) {
             XCTAssertTrue(cd_play(dsp, route(zone), velocity, time))

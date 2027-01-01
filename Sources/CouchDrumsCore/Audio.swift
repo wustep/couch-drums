@@ -113,7 +113,7 @@ public final class DrumAudio {
     private var imported: [String: Int32] = [:]
     private var routes: [CDRoute] = []
     private var activeFocus = Focus([])
-    private let empty = CDRoute(zone: -1, sample: 0, level: 0, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1)
+    private let empty = CDRoute(zone: -1, sample: 0, level: 0, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1, damping: 0)
     public private(set) var rate = 48000.0
     public private(set) var outputRate = 48000.0
     public private(set) var hasInput = false
@@ -386,7 +386,7 @@ public final class DrumAudio {
             }
             return CDRoute(
                 zone: Int32(i), sample: sample, level: mix.level, pan: mix.pan, tuning: mix.tuning,
-                soft: c.soft, hard: c.hard, curve: c.curve)
+                soft: c.soft, hard: c.hard, curve: c.curve, damping: mix.damping ?? 0)
         }
         guard cd_prepareSounds(dsp, needed) else {
             routes.removeAll()

@@ -33,6 +33,31 @@ struct Render {
         print("MIDI controller · immediate Finish, remap and velocity verified")
     }
 
+    @MainActor static func verifyDamping() throws {
+        var kit = Setup.tablePair
+        let first = kit.zones[0].id
+        var mix = Mix(.ride)
+        mix.tuning = 3.5
+        mix.pan = -0.25
+        kit.sounds[0].channels[first] = mix
+        let studio = Studio(previewSetup: kit)
+        let controls = SettingsSheet(studio: studio, panel: .sound)
+        precondition(controls.dampingLabel == "Off")
+        controls.dampingPercent.wrappedValue = 65
+        let restored = try Setup.read(studio.setup.json())
+        precondition(restored.sound.channels[first]?.damping == 0.65 && controls.dampingLabel == "65%")
+        studio.selected = 1
+        precondition(controls.dampingLabel == "Off")
+        studio.selected = 0
+        studio.setup.activeSound = 1
+        precondition(controls.dampingLabel == "Off")
+        studio.setup.activeSound = 0
+        precondition(controls.dampingLabel == "65%")
+        controls.dampingPercent.wrappedValue = 0
+        precondition(studio.setup == kit)
+        print("Damping · per-pad and per-setting storage, JSON and natural decay verified")
+    }
+
     @MainActor static func verifyPairCheck() throws {
         let setup = Setup.couch
         let studio = Studio(previewSetup: setup)
@@ -618,6 +643,7 @@ struct Render {
         try verifySurfaceTrial()
         try verifyAdjustmentReview()
         try verifyPadTake()
+        try verifyDamping()
         try verifyPairCheck()
         let learnedPair = try verifyLearnedPair()
         let labels = URL(fileURLWithPath: "eval/labels/couch-drums-labels.json")

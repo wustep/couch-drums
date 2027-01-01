@@ -62,7 +62,7 @@ final class PadDynamicsTests: XCTestCase {
         let kit = cd_create()
         defer { cd_destroy(kit) }
         cd_prepare(kit, 48_000, 48_000)
-        var route = CDRoute(zone: 1, sample: 2, level: 1, pan: 0, tuning: 0, soft: 0.01, hard: 0.2, curve: 1)
+        var route = CDRoute(zone: 1, sample: 2, level: 1, pan: 0, tuning: 0, soft: 0.01, hard: 0.2, curve: 1, damping: 0)
         // Two fingers on the same pad and a third on another pad before
         // the next callback. Render to memory without opening a device.
         for (i, y) in [0.95, 0.5, 0.05].enumerated() {
