@@ -27,7 +27,7 @@ struct FastCheckCard: View {
                 Spacer(minLength: 0)
                 // A recording already has its own Finish button and indicator.
                 if !studio.recordingPhrases {
-                    Button("Cancel") { studio.endFastCheck() }.buttonStyle(.bordered)
+                    Button("Cancel") { studio.endFastCheck() }.buttonStyle(.bordered).fixedSize()
                 }
             }.frame(minHeight: compact ? 40 : 32)
             grid(check.current)
@@ -47,13 +47,15 @@ struct FastCheckCard: View {
                     ViewThatFits {
                         Text("on the right pad").fixedSize()
                         Text("right").fixedSize()
+                        Color.clear.frame(width: 0, height: 0)
                     }.font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
                 } else {
                     Text("No score").font(.headline)
                 }
                 Spacer(minLength: 0)
-                Button("Again") { studio.repeatFastCheck() }.buttonStyle(.bordered).disabled(!studio.canRecord)
-                Button("Done") { studio.endFastCheck() }.buttonStyle(.bordered)
+                Button("Again") { studio.repeatFastCheck() }.buttonStyle(.bordered).fixedSize()
+                    .disabled(!studio.canRecord)
+                Button("Done") { studio.endFastCheck() }.buttonStyle(.bordered).fixedSize()
             }.frame(minHeight: compact ? 40 : 32)
             HStack(alignment: .top, spacing: 16) {
                 ForEach(check.phrases.indices, id: \.self) { i in

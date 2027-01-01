@@ -97,7 +97,7 @@ struct SetupCoach: View {
                 }
                 Spacer(minLength: 0)
                 Button(step == .ready ? "Play" : "Skip") { studio.advanceSetup() }
-                    .buttonStyle(.bordered).disabled(studio.testingEcho)
+                    .buttonStyle(.bordered).fixedSize().disabled(studio.testingEcho)
             }.frame(minHeight: compact ? 40 : 32)
             HStack(spacing: 5) {
                 ForEach(0..<WalkthroughStep.total, id: \.self) { n in
@@ -132,25 +132,27 @@ struct Welcome: View {
         Group {
             if compact {
                 ViewThatFits(in: [.horizontal, .vertical]) {
-                    column
+                    column()
+                    column(tight: true)
                     sideBySide
-                    ScrollView { column }
+                    ScrollView { column(tight: true) }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                column.frame(width: 440)
+                column().frame(width: 440)
             }
         }
         .background(Color.console.ignoresSafeArea()).interactiveDismissDisabled()
     }
 
-    private var column: some View {
-        VStack(alignment: .leading, spacing: compact ? 20 : 24) {
+    /// The ideal width lets a small iPhone wrap a line instead of scrolling.
+    private func column(tight: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: tight ? 14 : compact ? 20 : 24) {
             heading
             steps
             if studio.firstRun { kits }
             actions
             privacy.frame(maxWidth: .infinity)
-        }.padding(compact ? 22 : 30)
+        }.padding(tight ? 16 : compact ? 22 : 30).frame(idealWidth: compact ? 320 : nil)
     }
     /// A phone on its side.
     private var sideBySide: some View {

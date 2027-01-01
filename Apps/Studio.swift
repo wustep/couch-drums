@@ -1445,6 +1445,10 @@ final class Studio: ObservableObject {
         precondition(preview)
         upcomingPad = pad
     }
+    func previewReturning(to pattern: GuidedPattern?) {
+        precondition(preview)
+        afterLearning = pattern
+    }
     func previewGuideAdvice(_ advice: GuideHelp.Advice?) {
         precondition(preview)
         guideAdvice = advice
