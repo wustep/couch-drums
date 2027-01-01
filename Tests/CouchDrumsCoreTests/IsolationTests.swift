@@ -67,7 +67,7 @@ final class IsolationTests: XCTestCase {
         let dsp = cd_create()
         defer { cd_destroy(dsp) }
         func route(_ i: Int32, _ soft: Float) -> CDRoute {
-            CDRoute(zone: i, sample: 2, level: 0.1, pan: 0, tuning: 0, soft: soft, hard: 1, curve: 1)
+            CDRoute(zone: i, sample: 2, level: 0.1, pan: 0, tuning: 0, soft: soft, hard: 1, curve: 1, damping: 0)
         }
         XCTAssertTrue(cd_scene(dsp, CDChord(a: route(2, 0), b: route(8, 0.4), c: route(-1, 0))))
         for k in 0...3 {

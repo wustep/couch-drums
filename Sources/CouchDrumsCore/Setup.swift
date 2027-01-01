@@ -105,6 +105,8 @@ public struct Mix: Codable, Equatable, Sendable {
     public var level: Float = 0.85
     public var pan: Float = 0
     public var tuning: Float = 0
+    /// Nil preserves the natural tail of older kits and imported samples.
+    public var damping: Float?
     public var sample: String?
     public init(_ instrument: Instrument) { self.instrument = instrument }
 }
@@ -191,6 +193,7 @@ public struct Setup: Identifiable, Codable, Equatable, Sendable {
             sounds.allSatisfy({ sound in
                 sound.channels.values.allSatisfy { mix in
                     (-24...24).contains(mix.tuning) && (0...2).contains(mix.level) && (-1...1).contains(mix.pan)
+                        && (0...1).contains(mix.damping ?? 0)
                         && (mix.sample.map { samples[$0] != nil } ?? true)
                 }
             })

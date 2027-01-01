@@ -24,7 +24,8 @@ public struct SensitivityTrial: Equatable, Sendable {
         if score.prompts - score.hits >= 2 && score.extras == 0 {
             direction = .more
         } else if score.hits == score.prompts
-            && (report.restHits > 0 || (score.extras >= 2 && score.correct == score.hits))
+            && (report.isScrapeCheck ? report.slideHits > 0
+                : report.restHits > 0 || (score.extras >= 2 && score.correct == score.hits))
         {
             direction = .less
         } else {
@@ -36,17 +37,50 @@ public struct SensitivityTrial: Equatable, Sendable {
         threshold = value
     }
 
+    public enum Issue: Equatable, Sendable {
+        case incomplete, missedPad, wrongPad, moreDuringRest, moreExtras, noRecovery, noReduction
+        case noSlideReduction, extraWhileTapping
+        case microphone(MicComparison.Issue)
+    }
+
     public func improved(_ result: CheckReview) -> Bool {
+        noteIssue(result) == nil
+    }
+
+    /// The audible repeat must beat the first check, and both mic
+    /// settings must have seen the same repeat all the way through rest.
+    public func issue(_ result: CheckReview, comparison: MicComparison?) -> Issue? {
+        guard let comparison, comparison.usual.prompts == result.score.prompts,
+              comparison.isScrapeCheck == baseline.isScrapeCheck else { return .incomplete }
+        if let issue = comparison.issue(for: direction) { return .microphone(issue) }
+        if let issue = noteIssue(result) { return issue }
+        // An ordinary check can lose a light tap OR remove a stray sound
+        // before a good tap. Ask the player only after every hard check passes.
+        if comparison.shiftedAttack != nil { return .microphone(.differentAttack) }
+        return nil
+    }
+
+    private func noteIssue(_ result: CheckReview) -> Issue? {
         let before = baseline.score, after = result.score
         guard result.finished, result.restDuration == baseline.restDuration,
+            result.isScrapeCheck == baseline.isScrapeCheck, result.slideDuration == baseline.slideDuration,
             result.rows.map(\.id) == baseline.rows.map(\.id),
-            result.rows.map(\.prompts) == baseline.rows.map(\.prompts),
-            zip(result.rows, baseline.rows).allSatisfy({ $0.missed <= $1.missed && $0.wrong <= $1.wrong }),
-            after.extras <= before.extras, result.restHits <= baseline.restHits
-        else { return false }
+            result.rows.map(\.prompts) == baseline.rows.map(\.prompts)
+        else { return .incomplete }
+        let pads = zip(result.rows, baseline.rows)
+        if pads.contains(where: { $0.missed > $1.missed }) { return .missedPad }
+        if pads.contains(where: { $0.wrong > $1.wrong }) { return .wrongPad }
+        if result.restHits > baseline.restHits { return .moreDuringRest }
+        if baseline.isScrapeCheck {
+            if direction == .less && result.slideHits >= baseline.slideHits { return .noSlideReduction }
+            if after.extras - result.slideHits - result.restHits > before.extras - baseline.slideHits - baseline.restHits {
+                return .extraWhileTapping
+            }
+        }
+        if after.extras > before.extras { return .moreExtras }
         switch direction {
-        case .more: return after.hits > before.hits && after.correct > before.correct
-        case .less: return after.extras < before.extras
+        case .more: return after.hits > before.hits && after.correct > before.correct ? nil : .noRecovery
+        case .less: return after.extras < before.extras ? nil : .noReduction
         }
     }
 }

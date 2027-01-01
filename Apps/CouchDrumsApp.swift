@@ -57,6 +57,7 @@ struct PressStyle: ButtonStyle {
 #endif
 
 struct Console: View {
+    @State private var choosingRecording = false
     @Environment(\.accessibilityReduceMotion) private var reduce
     @ObservedObject var studio: Studio
     var compact: Bool = {
@@ -81,6 +82,7 @@ struct Console: View {
             Group {
                 switch panel {
                 case .settings: StudioSettings(studio: studio, compact: compact)
+                case .cameraSettings: StudioSettings(studio: studio, compact: compact, initialPage: .camera)
                 case .welcome: Welcome(studio: studio, compact: compact)
                 case .checkResults:
                     if let report = studio.checkReview {
@@ -153,7 +155,7 @@ struct Console: View {
             editBar
         } else if studio.looping {
             PadLoopStrip(studio: studio, compact: compact)
-        } else if studio.padsOnly && studio.padStatus != .idle {
+        } else if studio.showMIDI {
             midiRecording(narrow: narrow)
         } else if let i = studio.learningZone ?? studio.reviewZone {
             guide(i)
@@ -214,18 +216,34 @@ struct Console: View {
                 EmptyView()
             case .recording(let count):
                 Image(systemName: "record.circle.fill").foregroundStyle(Color.ember)
-                takeLabel(count == 0 ? "MIDI ready" : "Recording MIDI · \(hitCount(count))",
-                          count == 0 ? "Tap a pad to start" : "Pads only · \(studio.preferences.bpm) BPM")
+                if studio.live {
+                    takeLabel(studio.finishingMIDI ? "Finishing MIDI…" : "Live MIDI · \(hitCount(count))",
+                              "No audio or video saved")
+                } else {
+                    takeLabel(count == 0 ? "MIDI ready" : "Recording MIDI · \(hitCount(count))",
+                              count == 0 ? "Tap a pad to start" : "Pads only · \(studio.preferences.bpm) BPM")
+                }
                 Spacer(minLength: 0)
-                DynamicsMenu(studio: studio, narrow: narrow)
+                if !studio.live { DynamicsMenu(studio: studio, narrow: narrow) }
             case .retry(let count):
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.ember)
                 takeLabel("Unsaved MIDI · \(hitCount(count))", "Retry before quitting")
                 Spacer(minLength: 0)
             case .saved(let count, let url):
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.mint)
-                takeLabel("MIDI saved · \(hitCount(count))",
-                          compact ? "Files / Couch Drums" : "Documents / Couch Drums")
+                if let issue = studio.midiIssue {
+                    let detail = switch issue {
+                    case .interrupted: "Live play was interrupted"
+                    case .timeout: "Last notes may be missing"
+                    case .queueLoss: "Some events were dropped"
+                    case .limit: "Recording limit reached"
+                    }
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.ember)
+                    takeLabel("Partial MIDI · \(hitCount(count))", detail)
+                } else {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.mint)
+                    takeLabel("MIDI saved · \(hitCount(count))",
+                              compact ? "Files / Couch Drums" : "Documents / Couch Drums")
+                }
                 Spacer(minLength: 0)
                 if compact {
                     ShareLink(item: url) { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
@@ -258,7 +276,15 @@ struct Console: View {
             VStack(alignment: .leading, spacing: 2) {
                 if studio.guiding {
                     Text("Recording camera and mic").font(.subheadline.bold())
-                    Text(studio.freePlaying ? "Play freely. Finish to save early." : "Six taps per zone, then 30s of free play")
+                    Text(studio.recordingPair ? "Eight taps, then two seconds of rest"
+                        : studio.freePlaying ? "Play freely. Finish to save early." : "Six taps per zone, then 30s of free play")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if let play = studio.savedPair, let pair = play.pair {
+                    Text(pair.complete ? "Pair saved · \(play.score.correct)/8 correct" : "Partial pair saved")
+                        .font(.subheadline.bold())
+                    Text(studio.exportingMovie ? "Preparing Review.mov…"
+                        : pair.complete ? "\(play.score.extras) extra · \(pair.restHits) during rest"
+                        : "\(play.score.prompts)/8 prompts finished · Repeat for a full score")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("Saved · \(studio.savedLabels ?? 0) suggested labels").font(.subheadline.bold())
@@ -309,7 +335,7 @@ struct Console: View {
                 }
                 if studio.editing || studio.isCalibrating || studio.tutorial != nil || studio.guiding
                     || studio.checking || studio.checkResult != nil || studio.savedLabels != nil
-                    || (studio.padsOnly && (studio.padStatus != .idle || studio.looping || studio.showingBeatGuide)) {
+                    || studio.showMIDI || (studio.padsOnly && (studio.looping || studio.showingBeatGuide)) {
                     footer(narrow: true)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -398,24 +424,38 @@ struct Console: View {
                         Capsule().fill(n < studio.guideTaps ? Color.ember : .white.opacity(0.16)).frame(height: 5)
                     }
                 }.accessibilityElement(children: .ignore).accessibilityLabel("\(studio.guideTaps) of 6 taps")
-                if reviewing, let warning = studio.guideWarning, warning.target == studio.setup.zones[i].id {
+                if reviewing && studio.keptPreviousGuide {
+                    Text("Kept your previous guide. Camera motion on \(studio.guideMotionTaps) of 6 taps. Keep your hand in view and retry.")
+                        .font(.subheadline).foregroundStyle(Color.ember)
+                        .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+                } else if reviewing {
+                    let warning = studio.guideWarning.flatMap { $0.target == studio.setup.zones[i].id ? $0 : nil }
+                    let canCheck = studio.guidePair != nil
+                    let message = warning.map { $0.message(other: studio.checkName($0.rival)) }
+                        ?? tip ?? (canCheck ? "Both pads learned. Try switches and repeats."
+                            : "Six taps saved. Repeat if you move the camera.")
                     HStack(spacing: 8) {
-                        Text("\(warning.votes) of \(warning.reviewed) taps looked like \(studio.checkName(warning.rival)).")
-                            .font(.subheadline).foregroundStyle(Color.ember)
+                        Text(message).font(.subheadline)
+                            .foregroundStyle(warning != nil || tip != nil ? Color.ember : .white)
                             .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        if !studio.returningToCheck {
+                        if canCheck {
+                            Spacer(minLength: 0)
                             Button { studio.checkGuidePair() } label: {
                                 Text("Check pair").frame(minHeight: compact ? 34 : 22)
                             }.buttonStyle(.bordered).fixedSize()
-                                .accessibilityHint("End the guide and try eight alternating taps on these two zones.")
+                                .accessibilityHint("End the guide and try eight taps, including two in a row on each pad.")
                         }
-                    }.padding(.vertical, 2)
+                    }.padding(.vertical, canCheck ? 2 : 4)
                 } else {
-                    Text(tip ?? (reviewing ? "Six taps saved. Repeat if you move the camera."
-                        : "Tap \(studio.guideTaps + 1) of 6 · Leave half a second between taps."))
-                        .font(.subheadline).foregroundStyle(tip == nil ? Color.white : .ember)
-                        .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Tap \(studio.guideTaps + 1) of 6 · Leave half a second between taps.")
+                            .foregroundStyle(.white)
+                        if studio.guideMotionTaps < studio.guideTaps {
+                            Text("Camera motion on \(studio.guideMotionTaps) of \(studio.guideTaps). Keep your hand in view.")
+                                .foregroundStyle(Color.ember)
+                        }
+                    }
+                    .font(.subheadline).fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
                 }
             }.padding(.horizontal, 14).padding(.vertical, 6)
                 .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
@@ -427,15 +467,25 @@ struct Console: View {
                 Image(systemName: studio.guiding ? "record.circle.fill" : "checkmark.circle")
                     .foregroundStyle(studio.guiding ? Color.ember : .mint)
                 Text(studio.guiding ? "Recording" : studio.micTrial != nil ? "Mic trial"
-                    : studio.timingTrial != nil ? "Timing trial" : studio.checkedPair ? "Pair check" : "Quick check")
+                    : studio.timingTrial != nil ? "Timing trial" : studio.tryingSurfaceAudio ? "Surface trial"
+                    : studio.checkingScrapes ? "Scrape check" : studio.checkedPair ? "Pair check" : "Quick check")
                     .font(.subheadline).foregroundStyle(.secondary).fixedSize()
                 Spacer(minLength: 0)
                 Text(studio.prompt)
                     .font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
-                    .foregroundStyle(studio.prompt.hasPrefix("Tap ·") ? Color.ember : .primary)
+                    .foregroundStyle(studio.tapPrompt ? Color.ember : .primary)
                 if !compact { Spacer() }
             }.padding(.horizontal, 8).frame(minHeight: compact ? 44 : 32)
         } else { cameraControls }
+    }
+    private var cameraStatus: String {
+        switch studio.cameraReading {
+        case .measuring: return "Measuring…"
+        case .waiting: return "Waiting…"
+        case .live(let fps, let age, _):
+            let rate = String(format: "%.0f fps", fps)
+            return age.map { rate + String(format: " · %.0f ms", $0 * 1000) } ?? rate
+        }
     }
     private var cameraControls: some View {
         HStack(spacing: 8) {
@@ -466,9 +516,15 @@ struct Console: View {
                     .accessibilityHint("Tap when prompted. No recording is saved.")
             }
             if compact { Spacer(minLength: 0) }
-            if let age = studio.cameraAge, !compact {
-                Label(String(format: "%.0f ms", age * 1000), systemImage: "video")
-                    .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
+            if !compact {
+                Button { studio.panel = .cameraSettings } label: {
+                    Label(cameraStatus, systemImage: "video")
+                        .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
+                        .frame(minHeight: 30)
+                }.buttonStyle(PressStyle()).fixedSize()
+                    .disabled(studio.lockSettings)
+                    .help("Analyzed frames and average frame age. Open Camera for details.")
+                    .accessibilityLabel("Camera delivery, " + cameraStatus)
             }
             Button {
                 studio.preferences.mirrored.toggle()
@@ -661,13 +717,17 @@ struct Console: View {
                     studio.panel = .settings
                 } label: {
                     telemetry("waveform", String(format: "≈ %.1f ms", timing.total * 1000))
-                }.buttonStyle(PressStyle()).help(
+                }.buttonStyle(PressStyle()).disabled(studio.lockSettings).help(
                     "Estimated round trip including hardware. Open Audio for details."
                 )
                 .accessibilityLabel(
                     String(format: "Estimated audio round trip %.1f milliseconds", timing.total * 1000))
-            } else if let age = studio.cameraAge {
-                telemetry("camera", String(format: "%.0f ms", age * 1000)).help("Camera frame age")
+            } else if compact && studio.live, case .live(let fps, _, _) = studio.cameraReading {
+                Button { studio.panel = .cameraSettings } label: {
+                    telemetry("camera", String(format: "%.0f fps", fps)).frame(minHeight: 44)
+                }.buttonStyle(PressStyle()).disabled(studio.lockSettings)
+                    .accessibilityLabel(String(format: "Camera, %.0f analyzed frames per second", fps))
+                    .accessibilityHint("Open Camera settings")
             } else if !compact {
                 Label(
                     studio.setup.trigger.rawValue, systemImage: studio.setup.trigger == .camera ? "video" : "mic"
@@ -739,7 +799,9 @@ struct Console: View {
             studio.drawing = false
             studio.vertices = []
         }.disabled(studio.lockMix)
-        if studio.padsOnly {
+        if studio.looping {
+            loopExport
+        } else if studio.padsOnly || (studio.showMIDI && (studio.recordingPads || studio.retryMIDI)) {
             let active = studio.recordingPads
             let (text, hint) = switch studio.padStatus {
             case .retry: ("Retry MIDI", "Try saving the previous take again")
@@ -751,7 +813,7 @@ struct Console: View {
                 active ? "stop.circle.fill" : "record.circle", active, showText: true
             ) {
                 studio.togglePadRecording()
-            }.disabled(studio.busy || studio.looping).accessibilityHint(hint)
+            }.disabled(studio.busy || studio.finishingMIDI).accessibilityHint(hint)
         } else {
             transportButton("Re-anchor", "scope", false) { studio.reanchor() }.disabled(
                 !studio.videoReady || studio.busy)
@@ -760,26 +822,70 @@ struct Console: View {
                 studio.guiding || studio.checking ? "stop.circle.fill" : "record.circle",
                 studio.guiding || studio.checking, showText: !wide && studio.live
             ) {
-                if studio.guiding || studio.checking { studio.finishTake() } else { studio.beginTake() }
-            }.disabled(!studio.guiding && !studio.checking && !studio.canRecord)
-                .accessibilityHint(studio.busy ? "End this activity" : "Save prompted taps and free play with camera and microphone")
+                if studio.guiding || studio.checking { studio.finishTake() } else { choosingRecording = true }
+            }.disabled(!studio.guiding && !studio.checking && !studio.canRecordLiveMIDI)
+                .accessibilityHint(studio.busy ? "End this activity" : "Choose MIDI only or a camera and microphone playtest")
+                .confirmationDialog("What would you like to save?", isPresented: $choosingRecording,
+                                    titleVisibility: .visible) {
+                    Button("Record MIDI only") { studio.togglePadRecording() }
+                        .disabled(!studio.canRecordLiveMIDI)
+                    if studio.canRecord {
+                        Button("Record camera and mic") { studio.beginTake() }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text(studio.canRecord
+                         ? "MIDI saves the notes you play. A playtest saves camera and mic recordings of prompted taps and free play."
+                         : "MIDI saves the notes you play. No audio or video is saved.")
+                }
         }
     }
+    @ViewBuilder private var loopExport: some View {
+        switch studio.padStatus {
+        case .saved(_, let url):
+            if compact {
+                ShareLink(item: url) {
+                    transportLabel("Share MIDI", "square.and.arrow.up", false, showText: true)
+                }.buttonStyle(PressStyle()).accessibilityLabel("Share loop MIDI file")
+            } else {
+                #if os(macOS)
+                transportButton("Show MIDI", "folder", false, showText: true) {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }.accessibilityHint("Show the saved loop in Finder")
+                #endif
+            }
+        case .retry:
+            transportButton("Retry MIDI", "arrow.clockwise", false, showText: true) {
+                studio.saveLoop()
+            }.disabled(!studio.canSaveLoop)
+        case .idle, .recording:
+            transportButton("Save MIDI", "square.and.arrow.down", false, showText: true) {
+                studio.saveLoop()
+            }
+            .disabled(!studio.canSaveLoop)
+            .accessibilityHint("Save the repeating bar after the first four beats. Playback will continue.")
+        }
+    }
+
+    private func transportLabel(_ text: String, _ icon: String, _ active: Bool, showText: Bool) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon).font(.system(size: 18, weight: .medium))
+            if !compact || showText {
+                Text(compact && studio.checking ? "End" : text)
+                    .font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
+            }
+        }.foregroundStyle(active ? Color.ember : Color.primary)
+            .padding(.horizontal, compact ? (showText ? 9 : 0) : 17)
+            .frame(minWidth: compact ? 44 : 48, minHeight: 48)
+            .background(Color.shell, in: Capsule())
+    }
+
     private func transportButton(
         _ text: String, _ icon: String, _ active: Bool, showText: Bool = false,
         _ action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: icon).font(.system(size: 18, weight: .medium))
-                if !compact || showText {
-                    Text(compact && studio.checking ? "End" : text)
-                        .font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
-                }
-            }.foregroundStyle(active ? Color.ember : Color.primary)
-                .padding(.horizontal, compact ? (showText ? 9 : 0) : 17)
-                .frame(minWidth: compact ? 44 : 48, minHeight: 48)
-                .background(Color.shell, in: Capsule())
+            transportLabel(text, icon, active, showText: showText)
         }.buttonStyle(PressStyle()).accessibilityLabel(text).help(text)
     }
 }

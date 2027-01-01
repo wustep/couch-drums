@@ -64,6 +64,8 @@ struct PadLoopStrip: View {
         case .recording(let count, let full), .playing(let count, let full):
             let detail = full ? "First 128 hits only" : "\(count) \(count == 1 ? "hit" : "hits") · " + bpm
             if case .recording = studio.padLoop { return ("Recording", detail, .ember) }
+            if case .saved = studio.padStatus { return ("Loop saved", detail, .mint) }
+            if case .retry = studio.padStatus { return ("MIDI unsaved", detail, .ember) }
             return ("Looping", detail, .mint)
         }
     }

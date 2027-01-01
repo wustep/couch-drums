@@ -87,6 +87,9 @@ public struct CheckReview: Equatable, Sendable {
     /// Emissions during the observed portion of the rest are also score extras.
     public let restHits: Int
     public let restDuration: Double
+    public let isScrapeCheck: Bool
+    public let slideHits: Int
+    public let slideDuration: Double
     public let finished: Bool
 
     public init(pattern: GuidedPattern, responses: [Hit], elapsed: Double) {
@@ -98,10 +101,19 @@ public struct CheckReview: Equatable, Sendable {
         }
         rows = order.map { Row(id: $0, outcomes: outcomes[$0] ?? []) }
         finished = elapsed >= pattern.duration
+        let end = min(elapsed, pattern.duration)
+        let quietEnd = pattern.slideStart ?? .infinity
+        isScrapeCheck = pattern.slideStart != nil
+        if let slide = pattern.slideStart, elapsed >= slide {
+            slideDuration = end - slide
+            slideHits = responses.filter { $0.time >= slide && $0.time <= end }.count
+        } else {
+            slideDuration = 0
+            slideHits = 0
+        }
         if let start = pattern.restStart, elapsed >= start {
-            let end = min(elapsed, pattern.duration)
-            restDuration = end - start
-            restHits = responses.filter { $0.time >= start && $0.time <= end }.count
+            restDuration = min(end, quietEnd) - start
+            restHits = responses.filter { $0.time >= start && $0.time < quietEnd && $0.time <= end }.count
         } else {
             restDuration = 0
             restHits = 0
@@ -119,12 +131,22 @@ public struct RecordedStrike: Codable, Equatable, Sendable {
     public let peak: Float
 }
 
+/// Planned pair and observed replies. Keep the requested pads even if
+/// recording stops before either of their prompt windows closes.
+public struct RecordedPair: Codable, Sendable {
+    public let first, second: String
+    public let restStart, plannedDuration: Double
+    public let restHits: Int
+    public let complete: Bool
+}
+
 public struct PlaytestMetadata: Codable, Sendable {
     public var duration: Double
     public var freePlayStart: Double?
     public var missedQueueWrites: Int
     public var events: [RecordedStrike]
     public var score: PromptScore
+    public var pair: RecordedPair?
 }
 
 extension Replay {

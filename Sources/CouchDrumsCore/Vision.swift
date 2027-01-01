@@ -6,12 +6,15 @@ public struct GrayFrame {
     public let width, height: Int
     public let pixels: [UInt8]
     public let time: Double
-    public init(width: Int, height: Int, pixels: [UInt8], time: Double) {
+    /// A substituted arrival time remains usable by the tracker, but cannot measure frame age.
+    public let hasCaptureTime: Bool
+    public init(width: Int, height: Int, pixels: [UInt8], time: Double, hasCaptureTime: Bool = true) {
         precondition(width > 0 && height > 0 && pixels.count == width * height)
         self.width = width
         self.height = height
         self.pixels = pixels
         self.time = time
+        self.hasCaptureTime = hasCaptureTime
     }
     public var image: CGImage? {
         guard let source = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
@@ -198,6 +201,32 @@ private struct Stroke {
 }
 
 extension Mask {
+    /// Contrast-weighted vertical flow across a pad, positive downward.
+    /// Normalize by both the changing pixels and the whole patch so a
+    /// handful of noisy edges in an otherwise still pad cannot dominate.
+    func strokeDirection(_ now: GrayFrame, from old: GrayFrame, exposure: Int) -> Float? {
+        let w = now.width
+        let count = now.pixels.count
+        var mass = 0, edges = 0
+        var vertical: Float = 0
+        for i in indices {
+            let delta = Int(now.pixels[i]) - Int(old.pixels[i]) - exposure
+            let weight = abs(delta) - 9
+            guard weight > 0 else { continue }
+            mass += weight
+            guard i >= w, i < count - w, i % w > 0, i % w < w - 1 else { continue }
+            edges += 1
+            let gx = Float(Int(now.pixels[i + 1]) + Int(old.pixels[i + 1])
+                - Int(now.pixels[i - 1]) - Int(old.pixels[i - 1])) * 0.25
+            let gy = Float(Int(now.pixels[i + w]) + Int(old.pixels[i + w])
+                - Int(now.pixels[i - w]) - Int(old.pixels[i - w])) * 0.25
+            let d = Float(delta)
+            vertical += -2 * d * Float(weight) * gy / (gx * gx + gy * gy + d * d + 12)
+        }
+        guard edges > 1, mass * 10 > indices.count else { return nil }
+        return vertical / (Float(mass) + 0.1 * Float(indices.count))
+    }
+
     func measure(_ frame: GrayFrame, _ prev: GrayFrame, _ background: [UInt8], _ exposure: Int, spatial: Bool)
         -> RegionalMotion
     {
@@ -292,6 +321,8 @@ private struct Track {
 public final class MotionTracker {
     public private(set) var zones: [Zone]
     private let original: [Zone]
+    private let trackPair: Bool
+    private var earlier: GrayFrame?
     private var previous: GrayFrame?
     private var background: [UInt8] = []
     private var anchors = [FeatureAnchor]()
@@ -327,15 +358,56 @@ public final class MotionTracker {
         mixedTriggers = setup.trigger == .fused && setup.zones.contains(where: \.cameraOnly)
         sources = LocalSource.learn(setup.zones)
         ensemble = setup.ensemble == true && setup.trigger == .fused ? setup.chordResponse ?? .balanced : nil
+        trackPair = setup.trigger == .fused && setup.zones.count == 2 && !mixedTriggers && ensemble == nil
         original = setup.zones
         zones = setup.zones
         tracks = Array(repeating: Track(), count: zones.count)
         anchoring = setup.anchor
     }
+
+    private static func exposure(_ frame: GrayFrame, previous prev: GrayFrame) -> Int {
+        let w = frame.width
+        let h = frame.height
+        var changes: [Int] = []
+        for y in 0..<5 {
+            for x in 0..<5 {
+                let k = ((2 * y + 1) * h / 10) * w + (2 * x + 1) * w / 10
+                changes.append(Int(frame.pixels[k]) - Int(prev.pixels[k]))
+            }
+        }
+        let shift = changes.sorted()[12]
+        return abs(shift) >= 5 ? shift : 0
+    }
+
+    /// At low capture rates one hand can rise while the other descends.
+    /// Look across two *consecutive* intervals for opposite movement. The
+    /// displacement is centered one frame in the past, so discount older
+    /// pictures and allow at most one more frame of camera delay.
+    private func descendingPad(_ frame: GrayFrame, previous: GrayFrame, lag: Double) -> String? {
+        guard let earlier, earlier.width == frame.width, earlier.height == frame.height,
+            (0.030...0.050).contains(frame.time - previous.time),
+            (0.030...0.050).contains(previous.time - earlier.time),
+            lag <= (frame.time - earlier.time) * 0.5, frame.time - earlier.time + lag <= 0.15
+        else { return nil }
+        let minimum = Float(0.05 * (1 + lag / 0.03))
+        let shift = Self.exposure(frame, previous: earlier)
+        guard let a = masks[0].strokeDirection(frame, from: earlier, exposure: shift), abs(a) > minimum,
+            let b = masks[1].strokeDirection(frame, from: earlier, exposure: shift), abs(b) > minimum,
+            a.sign != b.sign
+        else { return nil }
+        // The rising hand must already have been moving during the first
+        // interval. Otherwise both differences can describe a single new
+        // gesture crossing a pad edge. Use the trajectory's motion floor.
+        let down = a > 0 ? 0 : 1
+        guard tracks[1 - down].energy > 0.1 else { return nil }
+        return zones[down].id
+    }
+
     public func process(_ frame: GrayFrame, lag: Double = 0, pose: [Point] = []) -> MotionResult {
         let w = frame.width
         let h = frame.height
         defer {
+            earlier = trackPair ? previous : nil
             previous = frame
             count += 1
         }
@@ -366,15 +438,7 @@ public final class MotionTracker {
         }
         // A lighting or auto-exposure step changes the whole frame at once.
         // Estimate its signed offset from a sparse grid before testing motion.
-        var changes: [Int] = []
-        for y in 0..<5 {
-            for x in 0..<5 {
-                let k = ((2 * y + 1) * h / 10) * w + (2 * x + 1) * w / 10
-                changes.append(Int(frame.pixels[k]) - Int(prev.pixels[k]))
-            }
-        }
-        let shift = changes.sorted()[12]
-        let exposure = abs(shift) >= 5 ? shift : 0
+        let exposure = Self.exposure(frame, previous: prev)
         var evidence: [(zone: Int, score: Double)] = []
         var strokes: [Stroke] = []
         var energy = 0.0
@@ -507,8 +571,10 @@ public final class MotionTracker {
         }
         var directContact = false
         var evidenceByZone: [Int: Float] = [:]
+        var rebound: Focus.Rebound?
         if model == .automatic {
-            motionMap.advance(frame, previous: prev, exposure: exposure)
+            let descending = descendingPad(frame, previous: prev, lag: horizon)
+            motionMap.advance(frame, previous: prev, exposure: exposure, descending: descending)
             let approach = sparse.project(frame, resting: background, dt: dt, lag: horizon, zones: zones)
             if !tips.isEmpty && direct.isEmpty {
                 focus = []
@@ -528,9 +594,24 @@ public final class MotionTracker {
                 // Keep two distinct tips, or a clear tip on an unlearned pad.
                 // Regional guesses can still compete with learned patches.
                 let localized = motionMap.locate(
-                    zones, fallback: focus, sources: sources, lag: horizon, ensemble: ensemble)
+                    zones, fallback: focus, sources: sources, lag: horizon, ensemble: ensemble, reboundStart: earlier?.time)
                 focus = localized.zones
                 evidenceByZone = localized.evidence
+                if var comparison = localized.rebound {
+                    // The longer motion can belong to the previous strike.
+                    // A recent reversal matters even if the neighbor also
+                    // descends. Require a measured sign in each interval.
+                    let short = comparison.fallback
+                    let down = masks[1 - short].strokeDirection(frame, from: prev, exposure: exposure) ?? 0
+                    let other = masks[short].strokeDirection(frame, from: prev, exposure: exposure) ?? 0
+                    if other > 0, let earlier,
+                        let first = masks[short].strokeDirection(
+                            prev, from: earlier, exposure: Self.exposure(prev, previous: earlier)), first < 0
+                    {
+                        comparison.returning = true
+                    }
+                    if down <= other || comparison.returning { rebound = comparison }
+                }
             }
         }
         if [.round6, .forecast, .round5, .limbs, .guided].contains(model) {
@@ -553,7 +634,7 @@ public final class MotionTracker {
         let strikes = cameraStrikes(
             candidates, tips: tips, frame: frame, dt: dt,
             probabilities: model == .temporal ? confidence.map(\.strike) : [])
-        let scene = Focus(focus, directContact: directContact, evidence: evidenceByZone)
+        let scene = Focus(focus, directContact: directContact, evidence: evidenceByZone, rebound: rebound)
         return MotionResult(
             focus: focus, scene: scene, strikes: strikes, energy: energy,
             contact: focus.first.flatMap { tracks[$0].trajectory.predicted(after: lag) }, approach: approach,

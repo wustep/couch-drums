@@ -42,6 +42,7 @@ public struct Played {
     public let mic: Bool
     public let peak: Float
     public internal(set) var looped = false
+    public internal(set) var originalPairZone: Int? = nil
     public var latency: Double { output - input }
 }
 
@@ -112,7 +113,7 @@ public final class DrumAudio {
     private var imported: [String: Int32] = [:]
     private var routes: [CDRoute] = []
     private var activeFocus = Focus([])
-    private let empty = CDRoute(zone: -1, sample: 0, level: 0, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1)
+    private let empty = CDRoute(zone: -1, sample: 0, level: 0, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1, damping: 0)
     public private(set) var rate = 48000.0
     public private(set) var outputRate = 48000.0
     public private(set) var hasInput = false
@@ -246,6 +247,9 @@ public final class DrumAudio {
         }
     }
     public func stop() {
+        cancelMicComparison()
+        loopNotes.removeAll()
+        if capturingSurfaces { captureSurfaces(false) }
         engine?.stop()
         #if os(iOS)
         if engine != nil {
@@ -306,14 +310,42 @@ public final class DrumAudio {
         cd_countIn(dsp, Int32(max(0, min(beats, 16))), continuous)
     }
     public var beatsRemaining: Int { Int(cd_remaining(dsp)) }
+    private var routeNotes = [UInt8]()
+    private var loopNotes = [UInt8]()
+
     public func armLoop(bpm: Int) -> Bool {
-        guard !hasInput, (30...300).contains(bpm) else { return false }
-        return cd_armLoop(dsp, Int32(bpm))
+        guard !hasInput, (30...300).contains(bpm), cd_armLoop(dsp, Int32(bpm)) else { return false }
+        loopNotes = routeNotes
+        return true
     }
-    public func clearLoop() -> Bool { cd_clearLoop(dsp) }
-    public var loopProgress: Double { cd_loopStatus(dsp).progress }
+    public func clearLoop() -> Bool {
+        guard cd_clearLoop(dsp) else { return false }
+        loopNotes.removeAll()
+        return true
+    }
+
+    /// Copy the completed first bar on the serial control thread. A slow
+    /// UI poll or a dropped flash cannot change the captured performance.
+    public func loopClip() -> MIDIClip? {
+        guard !loopNotes.isEmpty else { return nil }
+        var notes = [CDLoopNote](repeating: CDLoopNote(), count: Int(CDLoopCapacity))
+        let info = cd_copyLoop(dsp, &notes, Int32(CDLoopCapacity))
+        guard info.count > 0 else { return nil }
+        var hits = [(frame: UInt64, note: UInt8, velocity: Int)]()
+        for hit in notes.prefix(Int(info.count)) {
+            let zone = Int(hit.zone)
+            guard loopNotes.indices.contains(zone) else { return nil }
+            hits.append((hit.offset, loopNotes[zone], Int(hit.velocity)))
+        }
+        return MIDIClip(loopAt: Int(info.bpm), rate: info.rate, hits: hits)
+    }
+    public var loopProgress: Double {
+        let info = cd_loopStatus(dsp)
+        return info.current ? info.progress : 0
+    }
     public var padLoop: PadLoopState {
         let info = cd_loopStatus(dsp)
+        guard info.current else { return loopNotes.isEmpty ? .idle : .armed }
         switch Int(info.phase) {
         case CDLoopArmed: return .armed
         case CDLoopRecording: return .recording(Int(info.count), full: info.full)
@@ -340,8 +372,10 @@ public final class DrumAudio {
         let sound = setup.sound
         let bank = Kit.allCases.firstIndex(of: sound.kit)! * Instrument.allCases.count
         var needed: UInt64 = 0
+        var notes = [UInt8]()
         let next = setup.zones.enumerated().map { i, zone in
             let mix = sound.mix(for: zone)
+            notes.append(mix.instrument.note)
             let c = zone.calibration
             let sample: Int32
             if let custom = mix.sample.flatMap({ imported[$0] }) {
@@ -352,17 +386,82 @@ public final class DrumAudio {
             }
             return CDRoute(
                 zone: Int32(i), sample: sample, level: mix.level, pan: mix.pan, tuning: mix.tuning,
-                soft: c.soft, hard: c.hard, curve: c.curve)
+                soft: c.soft, hard: c.hard, curve: c.curve, damping: mix.damping ?? 0)
         }
         guard cd_prepareSounds(dsp, needed) else {
             routes.removeAll()
+            routeNotes.removeAll()
             focus([])
             return false
         }
         routes = next
+        routeNotes = notes
         focus(setup.zones.indices.first { !setup.zones[$0].cameraOnly }.map { [$0] } ?? [])
         return true
     }
+    private var micCapture: MicCapture?
+
+    /// Keep the ordinary detector warm while trying the other threshold
+    /// and its corresponding learned strike floor on the same input.
+    public func beginMicComparison(
+        _ trial: SensitivityTrial, setup: Setup, pattern: GuidedPattern, start: Double
+    ) -> Bool {
+        cancelMicComparison()
+        guard setup.threshold == trial.original, setup.trigger == .fused,
+            pattern.freePlayStart == nil, !pattern.prompts.isEmpty else { return false }
+        var candidate = setup
+        candidate.threshold = trial.threshold
+        return beginInputWindow(candidate, pattern: pattern, start: start)
+    }
+
+    /// Require a complete mic window on the first scrape check too. Both
+    /// detectors use the saved setup and no audio or frames are recorded.
+    public func beginScrapeCheck(setup: Setup, pattern: GuidedPattern, start: Double) -> Bool {
+        cancelMicComparison()
+        guard pattern.slideStart != nil, setup.trigger == .fused,
+              !setup.zones.contains(where: \.cameraOnly) else { return false }
+        return beginInputWindow(setup, pattern: pattern, start: start)
+    }
+
+    /// Reuse the same bounded input window and final route drain as a mic
+    /// trial. Both detectors keep the saved threshold and learned floor.
+    public func beginSurfaceComparison(setup: Setup, pattern: GuidedPattern, start: Double) -> Bool {
+        cancelMicComparison()
+        guard PairTimingTrial.supports(setup), setup.learnedSurfaces == 2,
+            pattern.restStart != nil, capturingSurfaces else { return false }
+        return beginInputWindow(setup, pattern: pattern, start: start)
+    }
+
+    /// Verify the whole check without changing the route or the threshold.
+    public func beginPairReview(setup: Setup, earlierFrames: Int?, pattern: GuidedPattern, start: Double) -> Bool {
+        cancelMicComparison()
+        guard let active = PairAdjustment(setup: setup, earlierFrames: earlierFrames, pattern: pattern),
+            capturingSurfaces == (active == .surfaceAudio) else { return false }
+        return beginInputWindow(setup, pattern: pattern, start: start)
+    }
+
+    private func beginInputWindow(_ candidate: Setup, pattern: GuidedPattern, start: Double) -> Bool {
+        let token = cd_beginMicComparison(dsp, candidate.threshold, candidate.strikeFloor, start, start + pattern.duration)
+        guard token != 0 else { return false }
+        micCapture = MicCapture(token: token, pattern: pattern, start: start)
+        return true
+    }
+
+    /// Call after processSurfaces and before draining the played notes.
+    public func pollMicComparison() -> MicComparison.Progress {
+        guard let progress = micCapture?.drain(dsp, pendingSurface: pendingSurfaces.first?.time)
+        else { return .invalid }
+        if case .collecting = progress { return progress }
+        cancelMicComparison()
+        return progress
+    }
+
+    public func cancelMicComparison() {
+        guard micCapture != nil else { return }
+        cd_cancelMicComparison(dsp)
+        micCapture = nil
+    }
+
     public func observe(_ motion: MotionResult, at arrival: Double) {
         if motion.approach { cd_approach(dsp, arrival) }
     }
@@ -389,7 +488,15 @@ public final class DrumAudio {
             }
             return CDChord(a: route(0), b: route(1), c: route(2))
         }
-        cd_scene(dsp, chord(scene.zones))
+        let visual = chord(scene.zones)
+        if let rebound = scene.rebound, scene.zones.count == 1, routes.indices.contains(rebound.fallback) {
+            cd_reboundScene(dsp, visual.a, Int32(scene.originalPairZone ?? -1),
+                            routes[rebound.fallback], Int32(rebound.originalPairZone ?? -1), rebound.start, rebound.returning)
+        } else if let original = scene.originalPairZone, scene.zones.count == 1 {
+            cd_pairScene(dsp, visual.a, Int32(original))
+        } else {
+            cd_scene(dsp, visual)
+        }
     }
     /// Synchronous input/output callbacks for the recorder integration check.
     /// Keep the live route mapping and rings, without opening devices.
@@ -401,6 +508,12 @@ public final class DrumAudio {
         if let scene { publish(scene) }
         cd_input(dsp, pcm.baseAddress!, Int32(pcm.count), time)
         cd_output(dsp, &left, &right, Int32(pcm.count), time + 0.0035)
+    }
+    /// Give the offscreen app controller one output callback without a device.
+    @_spi(Preview) public func renderPreview(at time: Double) {
+        precondition(!running)
+        var left = [Float](repeating: 0, count: 64), right = left
+        cd_output(dsp, &left, &right, 64, time)
     }
     @discardableResult public func play(
         _ zone: Int, velocity: Int = 100, time: Double = ProcessInfo.processInfo.systemUptime
@@ -414,18 +527,22 @@ public final class DrumAudio {
         return Played(
             zone: Int(e.zone), velocity: Int(e.velocity), input: e.time, output: e.output,
             inputBlock: e.inputBlock, accepted: e.accepted, scheduled: e.scheduled, mic: e.mic,
-            peak: e.peak, looped: e.looped)
+            peak: e.peak, looped: e.looped, originalPairZone: e.originalPairZone >= 0 ? Int(e.originalPairZone) : nil)
     }
     private var surfaceGeneration: UInt32 = 0
     private var pendingSurfaces = [CDImpact]()
+    public var supportsSurfaceAudio: Bool { (16000...192000).contains(rate) }
+    private var capturingSurfaces = false
     public func captureSurfaces(_ enabled: Bool) {
-        surfaceGeneration = cd_surfaceMode(dsp, enabled && (16000...192000).contains(rate))
+        capturingSurfaces = enabled && supportsSurfaceAudio
+        surfaceGeneration = cd_surfaceMode(dsp, capturingSurfaces)
         pendingSurfaces.removeAll()
     }
     /// Off the audio callback, on the same serial control queue as focus.
     /// Never substitute timbre for a predicted chord or a camera-only pad.
     public func processSurfaces(
         _ setup: Setup, now: Double, learning: Bool,
+        compare: ((SurfaceDecision) -> Void)? = nil,
         observe: (Double, SurfaceSignature) -> Void
     ) {
         var item = CDImpact()
@@ -447,7 +564,9 @@ public final class DrumAudio {
             let cutoff = captured.time + setup.lookAhead
             let focus =
                 focusChanges.isEmpty ? activeFocus : focusChanges.last { $0.time <= cutoff }?.scene ?? Focus([])
-            let indices = setup.surfaceRoutes(focus: focus, signature: signature)
+            let choice = focus.atOnset(previous: captured.previous, current: captured.time)
+            let indices = setup.surfaceRoutes(focus: choice, signature: signature)
+            compare?(SurfaceDecision(time: captured.time, camera: choice.zones, assisted: indices))
             let peak = cd_splitPeak(captured.peak, Int32(indices.count))
             for i in indices where routes.indices.contains(i) {
                 cd_routeImpact(dsp, routes[i], captured.time, captured.block, peak)
@@ -456,6 +575,20 @@ public final class DrumAudio {
     }
     public var probeTime: Double { cd_probeTime(dsp) }
     public func probe(trigger: Bool = false) { cd_probe(dsp, trigger) }
+    /// Check before draining played notes, after input has crossed the end of a take.
+    public var recordingRoutesDrained: Bool {
+        pendingSurfaces.isEmpty && cd_micRoutesDrained(dsp)
+    }
+    /// Called after processing surface signatures and before polling events.
+    /// Freeze the queue positions once so continuing to play cannot stall Finish.
+    func renderedMIDI(through end: Double, mic: Bool, fence: inout CDMIDIFence?) -> Bool {
+        if let fence { return cd_midiRendered(dsp, fence) }
+        if let first = pendingSurfaces.first, first.time < end { return false }
+        var snapshot = CDMIDIFence()
+        guard cd_midiFence(dsp, end, mic, &snapshot) else { return false }
+        fence = snapshot
+        return cd_midiRendered(dsp, snapshot)
+    }
     public func record(_ enabled: Bool) { cd_record(dsp, enabled) }
     public func drain(_ write: (Double, UnsafeBufferPointer<Float>, UnsafeBufferPointer<Float>) throws -> Void)
         rethrows

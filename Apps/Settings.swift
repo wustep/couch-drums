@@ -35,7 +35,7 @@ struct SettingsSheet: View {
         switch panel {
         case .setup: return "Setups"
         case .sound: return "Sound & feel"
-        case .settings, .welcome, .checkResults: return "Studio settings"
+        case .settings, .cameraSettings, .welcome, .checkResults: return "Studio settings"
         }
     }
     private var channel: Binding<Mix> {
@@ -46,6 +46,15 @@ struct SettingsSheet: View {
                 let id = studio.zone.id
                 studio.setup.sounds[index].channels[id] = value
             })
+    }
+    var dampingPercent: Binding<Float> {
+        Binding(
+            get: { ((channel.wrappedValue.damping ?? 0) * 100).rounded() },
+            set: { channel.wrappedValue.damping = $0 > 0 ? $0 / 100 : nil })
+    }
+    var dampingLabel: String {
+        let percent = Int(dampingPercent.wrappedValue)
+        return percent == 0 ? "Off" : "\(percent)%"
     }
     private var current: Binding<Zone> {
         Binding(get: { studio.zone }, set: { value in studio.setup.zones[studio.selected] = value })
@@ -60,7 +69,7 @@ struct SettingsSheet: View {
                 switch panel {
                 case .setup: setups
                 case .sound: mix
-                case .settings, .welcome, .checkResults: EmptyView()
+                case .settings, .cameraSettings, .welcome, .checkResults: EmptyView()
                 }
             }.formStyle(.grouped)
                 .navigationTitle(title)
@@ -189,6 +198,18 @@ struct SettingsSheet: View {
             adjust("Level", channel.level, 0...1.5)
             adjust("Pan", channel.pan, -1...1)
             adjust("Pitch", channel.tuning, -12...12, unit: " st")
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text("Damping").frame(minWidth: 68, alignment: .leading)
+                    Slider(value: dampingPercent, in: 0...100, step: 1)
+                        .accessibilityLabel("Damping").accessibilityValue(dampingLabel)
+                        .accessibilityHint("Higher values shorten the ring after each hit.")
+                    Text(dampingLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .frame(minWidth: 52, alignment: .trailing).accessibilityHidden(true)
+                }
+                Text("Turn up damping to shorten this pad’s ring. The attack stays the same.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Button("Audition", systemImage: "speaker.wave.2.fill") { studio.tap(studio.selected) }
         }
         Section("Velocity") {
@@ -272,6 +293,7 @@ struct StudioSettings: View {
     @State private var taps = TapTempo()
     @State private var firstPad: String?
     @State private var secondPad: String?
+    @State private var confirmPairRecording = false
     @State private var copied = false
     @State private var scanning = false
     @State private var resumeLive = false
@@ -415,7 +437,12 @@ struct StudioSettings: View {
             case .audio: audio
             case .camera: camera
             case .playing: playing
-            case .practice: practice
+            case .practice:
+                #if RENDER_SNAPSHOTS
+                if studio.previewPairOptions { pairCheck } else { practice }
+                #else
+                practice
+                #endif
             case .connect: connect
             }
             if compact && page == .connect { footer }
@@ -632,7 +659,49 @@ struct StudioSettings: View {
             }
         }
     }
+    private func cameraStat(_ name: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name).font(.caption).foregroundStyle(dim)
+            Text(value).font(.system(size: 16, weight: .semibold, design: .rounded))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+    }
+
+    private var cameraDelivery: some View {
+        let stats: (rate: String, age: String, gap: String, detail: String)
+        switch studio.cameraReading {
+        case .measuring:
+            stats = ("—", "—", "—", "Measuring the first frames…")
+        case .waiting:
+            stats = ("—", "—", "—", "Waiting for a new frame…")
+        case .live(let fps, let age, let gap):
+            stats = (
+                String(format: "%.1f fps", fps),
+                age.map { String(format: "%.0f ms", $0 * 1000) } ?? "—",
+                String(format: "%.0f ms", gap * 1000),
+                age == nil
+                    ? "Frame age is unavailable because the camera’s timestamps are unreliable."
+                    : "Age includes analysis and the wait between frames. Measured over up to 2 seconds."
+            )
+        }
+        return group("Live camera") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(studio.cameraLabel.isEmpty ? "Connecting…" : studio.cameraLabel)
+                    .font(.subheadline).foregroundStyle(dim)
+                HStack(spacing: 6) {
+                    cameraStat("Analyzed", stats.rate)
+                    cameraStat("Avg. age", stats.age)
+                    cameraStat("Max gap", stats.gap)
+                }
+                Text(stats.detail).font(.caption).foregroundStyle(dim)
+                    .lineLimit(compact ? 3 : 2, reservesSpace: true).fixedSize(horizontal: false, vertical: true)
+            }.padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     @ViewBuilder private var camera: some View {
+        if studio.live { cameraDelivery }
         group("Capture") {
             let id = studio.preferences.cameraID
             let model = studio.availableDevices.first { $0.uniqueID == id }?.localizedName
@@ -658,7 +727,7 @@ struct StudioSettings: View {
             action("Re-anchor zones", "scope") { studio.reanchor() }.disabled(!studio.videoReady)
         }.disabled(studio.busy)
         Text(
-            "With live mic and camera enabled, clap over a zone three times, one second apart. Auto uses the latest frame age."
+            "With live mic and camera enabled, clap over a zone three times, one second apart. Auto uses each frame’s delay before analysis."
         ).font(.caption).foregroundStyle(dim)
         if !studio.live {
             action("Go live", "video.fill") {
@@ -837,10 +906,36 @@ struct StudioSettings: View {
                 action("Start pair check", "arrow.left.arrow.right") {
                     studio.beginPair(first.id, second.id)
                 }.disabled(!studio.canRecord)
+                rule
+                if studio.supportsScrapeCheck {
+                    action("Check for scrapes", "hand.draw") {
+                        studio.beginScrapeCheck(first.id, second.id)
+                    }.disabled(!studio.canRecord)
+                    rule
+                }
+                action("Record pair…", "record.circle") { confirmPairRecording = true }
+                    .disabled(!studio.canRecord)
+                    .confirmationDialog("Record this pair?", isPresented: $confirmPairRecording, titleVisibility: .visible) {
+                        Button("Record camera and mic") { studio.recordPair(first.id, second.id) }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Save about 10 seconds of camera and microphone input, prompts and played notes to Couch Drums on this device. The click pauses and earlier motion turns off.")
+                    }
             }
-            Text("Go live with the mic. Alternate four taps per pad, then rest for two seconds. Check which pad each tap triggered. No recording is saved.")
+            Text("Go live with the mic. Alternate four taps, double each pad, then rest for two seconds. Only Record pair saves camera and mic input.")
                 .font(.caption).foregroundStyle(dim)
-            if PairTimingTrial.supports(studio.setup), studio.earlierFrames == nil {
+            if studio.supportsScrapeCheck {
+                Text("For scrapes, play the first four taps softly. After the rest, gently slide a finger across the surface without tapping.")
+                    .font(.caption).foregroundStyle(dim)
+            }
+            if let pattern = GuidedPattern(pair: first, and: second),
+                let route = PairAdjustment(setup: studio.setup, earlierFrames: studio.earlierFrames, pattern: pattern)
+            {
+                Text(route == .surfaceAudio
+                    ? "The pair check compares surface audio with the camera on the same taps. Only surface audio plays."
+                    : "The pair check compares earlier motion with usual timing on the same taps. Only earlier motion plays.")
+                    .font(.caption).foregroundStyle(dim)
+            } else if PairTimingTrial.supports(studio.setup), studio.earlierFrames == nil {
                 Text("If both pads consistently trigger each other, you may get a second check using earlier motion.")
                     .font(.caption).foregroundStyle(dim)
             }

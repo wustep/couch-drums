@@ -13,7 +13,7 @@ func selectReplayMode(_ setup: inout Setup) throws {
 
 /// Frames and microphone samples start on the same clock at t = 0. The guide
 /// is a chronological prefix. No scored labels ever enter the Replay.
-private struct LimbScene: Decodable {
+struct LimbScene: Decodable {
     struct Pad: Decodable {
         let id: String
         let polygon: [[Double]]

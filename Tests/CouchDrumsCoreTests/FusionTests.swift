@@ -36,7 +36,7 @@ final class FusionTests: XCTestCase {
         let s = cd_create()
         defer { cd_destroy(s) }
         func route(_ zone: Int32) -> CDRoute {
-            CDRoute(zone: zone, sample: 2, level: 0.5, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1)
+            CDRoute(zone: zone, sample: 2, level: 0.5, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1, damping: 0)
         }
         let visual = CDChord(a: route(0), b: route(1), c: route(2))
         XCTAssertTrue(cd_scene(s, visual))

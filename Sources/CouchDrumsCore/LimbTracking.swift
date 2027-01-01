@@ -79,6 +79,10 @@ public struct VisualProfile: Codable, Equatable, Sendable {
     // Optional to keep previously saved 20 × 12 and limb profiles readable.
     let typicalLevel: Float?
     let consistency: Float?
+    // Nil for older guides and for gestures without clear opposing motion.
+    // Save only the result, never the other pad's identity or any frames.
+    enum Descent: String, Codable, Sendable { case confirmed, contradicted }
+    var descent: Descent?
     public init?(examples: [[Float]]) {
         guard !examples.isEmpty, examples.count <= 6 else { return nil }
         let width = examples[0].count

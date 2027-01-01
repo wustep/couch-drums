@@ -22,7 +22,7 @@ final class PadLoopTests: XCTestCase {
         deinit { cd_destroy(dsp) }
 
         func route(_ zone: Int32) -> CDRoute {
-            CDRoute(zone: zone, sample: sample, level: 1, pan: -1, tuning: 0, soft: 0, hard: 1, curve: 1)
+            CDRoute(zone: zone, sample: sample, level: 1, pan: -1, tuning: 0, soft: 0, hard: 1, curve: 1, damping: 0)
         }
         func hit(_ zone: Int32, velocity: Int32 = 127) {
             XCTAssertTrue(cd_play(dsp, route(zone), velocity, time))
@@ -40,6 +40,64 @@ final class PadLoopTests: XCTestCase {
             while cd_poll(dsp, &event) { result.append(event) }
             return result
         }
+    }
+
+    func testSnapshotIsFrozenUntilAnotherRequestSucceeds() {
+        let rig = Rig(rate: 44100)
+        var notes = [CDLoopNote](repeating: CDLoopNote(), count: Int(CDLoopCapacity))
+        func copy(_ capacity: Int32 = Int32(CDLoopCapacity)) -> CDLoopInfo {
+            cd_copyLoop(rig.dsp, &notes, capacity)
+        }
+        XCTAssertEqual(copy().count, 0)
+        XCTAssertTrue(cd_armLoop(rig.dsp, 137))
+        rig.hit(1, velocity: 89)
+        rig.render(77255)
+        XCTAssertEqual(copy().count, 0)
+        rig.hit(7, velocity: 120)
+        rig.render(1)
+        XCTAssertEqual(copy(1).count, 0)
+        let info = copy()
+        XCTAssertEqual(info.count, 2)
+        XCTAssertEqual(info.rate, 44100)
+        XCTAssertEqual(info.bpm, 137)
+        XCTAssertEqual(notes.prefix(2).map(\.offset), [0, 77255])
+        XCTAssertEqual(notes.prefix(2).map(\.zone), [1, 7])
+        XCTAssertEqual(notes.prefix(2).map(\.velocity), [89, 120])
+        rig.hit(9)
+        rig.render(77256)
+        XCTAssertEqual(rig.events().filter(\.looped).map(\.zone), [1, 7, 1])
+        XCTAssertEqual(copy().count, 2)
+        for _ in 0..<256 { rig.hit(3) }
+        XCTAssertFalse(cd_clearLoop(rig.dsp))
+        XCTAssertFalse(cd_armLoop(rig.dsp, 80))
+        XCTAssertTrue(rig.status.current)
+        XCTAssertEqual(copy().count, 2)
+        rig.render(32)
+        XCTAssertTrue(cd_clearLoop(rig.dsp))
+        XCTAssertEqual(copy().count, 0)
+        XCTAssertTrue(cd_armLoop(rig.dsp, 240))
+        XCTAssertFalse(rig.status.current)
+        XCTAssertEqual(copy().count, 0)
+        rig.hit(5)
+        rig.render(44100)
+        XCTAssertTrue(rig.status.current)
+        XCTAssertEqual(copy().count, 1)
+        XCTAssertEqual(notes[0].zone, 5)
+        cd_prepare(rig.dsp, 48000, 48000)
+        XCTAssertEqual(copy().count, 0)
+    }
+
+    func testSnapshotKeepsOnlyTheFirst128AcceptedPadsEvenIfFlashQueueFills() {
+        let rig = Rig()
+        XCTAssertTrue(cd_armLoop(rig.dsp, 240))
+        for i in 0..<129 { rig.hit(Int32(i), velocity: Int32(i % 127 + 1)) }
+        rig.render(96001)
+        XCTAssertTrue(rig.status.full)
+        XCTAssertGreaterThan(cd_dropped(rig.dsp), 0)
+        var notes = [CDLoopNote](repeating: CDLoopNote(), count: 128)
+        XCTAssertEqual(cd_copyLoop(rig.dsp, &notes, 128).count, 128)
+        XCTAssertEqual(notes.map(\.zone), (0..<128).map(Int32.init))
+        XCTAssertEqual(notes.map(\.velocity), (0..<128).map { Int32($0 % 127 + 1) })
     }
 
     func testFractionalBarRepeatsChordsAtAbsoluteSampleOffsetsWithoutDrift() {

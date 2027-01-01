@@ -1,0 +1,2 @@
+dataset,scene,lag_ms,mode,version,fps,accepted,profiles,expected,detected,matched,correct,groups,triggers,onsets_matched,complete,chords,singles,single_correct,single_extras,precision,recall,f1,unmatched,wrong,playback_correct,zones,input_sha256,trace_sha256
+private,board-edges,0,vision,default,25.0,6|6,2,39,29,28,21,39,29,28,0,0,39,21,1,0.724138,0.538462,0.617647,1,7,21,left=16/18|right=5/21,c5af5d635ec27748fa0095afcd4538b01ede73eca954d9604ee6e198e7e5b276,742231831b38d4a9f3d0d3f2f90066ae5699942ac6dfffecf6ad3bef04cf6f8c

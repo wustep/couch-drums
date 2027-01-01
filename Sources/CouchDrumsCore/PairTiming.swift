@@ -5,9 +5,15 @@ import Foundation
 public struct PairMotionHistory: Sendable {
     public func route(_ raw: Focus, at deadline: Double, framesBack: Int) -> Focus {
         guard raw.zones.count == 1, (1...3).contains(framesBack),
-            let index = side(at: deadline, framesBack: framesBack), raw.zones[0] != index
+            let index = side(at: deadline, framesBack: framesBack), raw.zones[0] != index || raw.rebound != nil
         else { return raw }
-        return Focus([index])
+        // Apply the same trial frame to either ordinary choice. The mic
+        // callback will know which choice it actually replaced.
+        let alternate = raw.rebound.map {
+            Focus.Rebound(start: $0.start, fallback: index, evidence: [:],
+                          originalPairZone: index == $0.fallback ? nil : $0.fallback, returning: $0.returning)
+        }
+        return Focus([index], originalPairZone: index == raw.zones[0] ? nil : raw.zones[0], rebound: alternate)
     }
 
     private struct Frame: Sendable {
@@ -99,7 +105,7 @@ public struct PairTimingTrial: Sendable, Equatable {
     public init?(setup: Setup, pattern: GuidedPattern, responses: [Hit], elapsed: Double,
                  start: Double, history: PairMotionHistory) {
         let report = CheckReview(pattern: pattern, responses: responses, elapsed: elapsed)
-        guard Self.supports(setup), pattern.restStart != nil, report.finished, report.score.prompts == 8,
+        guard Self.supports(setup), pattern.restStart != nil, pattern.slideStart == nil, report.finished, report.score.prompts == 8,
             report.score.hits == 8, report.score.extras == 0, responses.count == 8, report.rows.count == 2,
             report.rows.allSatisfy({ $0.prompts == 4 && $0.wrong >= 3 }),
             responses.allSatisfy({ hit in setup.zones.contains { $0.id == hit.zone } })
@@ -125,6 +131,120 @@ public struct PairTimingTrial: Sendable, Equatable {
         else { return false }
         return zip(result.rows, baseline.rows).allSatisfy {
             $0.id == $1.id && $0.prompts == 4 && $0.correct >= 3 && $0.correct > $1.correct
+        }
+    }
+
+    public func canKeep(_ comparison: PairTimingComparison) -> Bool {
+        comparison.helpedBoth && comparison.helpedBothTransitions && improved(comparison.earlier)
+    }
+}
+
+/// Source compatibility for the earlier-motion check.
+public typealias PairTimingComparison = PairRouteComparison
+
+/// Compare both choices on the very same eight rendered mic attacks.
+/// This is independent of the first check, where the player may have
+/// used a different strength, hand position or tempo.
+public struct PairRouteComparison: Equatable, Sendable {
+    /// Group by what the player was asked to do, independent of the
+    /// previous prediction. The first tap has no preceding prompt.
+    public struct Transitions: Equatable, Sendable {
+        public fileprivate(set) var prompts = 0
+        public fileprivate(set) var ordinary = 0
+        public fileprivate(set) var candidate = 0
+        public var earlier: Int { candidate }
+        public var improved: Bool { candidate > ordinary }
+
+        fileprivate mutating func add(_ id: String, usual: Hit, played: Hit) {
+            prompts += 1
+            if usual.zone == id { ordinary += 1 }
+            if played.zone == id { candidate += 1 }
+        }
+    }
+
+    public let repeats, switches: Transitions
+    public var helpedBothTransitions: Bool { repeats.improved && switches.improved }
+    public let ordinary, candidate: CheckReview
+    public var earlier: CheckReview { candidate }
+    public let fixed, spoiled: Int
+    public var helpedBoth: Bool {
+        zip(ordinary.rows, candidate.rows).allSatisfy { $0.correct < $1.correct }
+    }
+
+    public init?(pattern: GuidedPattern, played: [Hit], uncorrected: [Hit], elapsed: Double) {
+        let ids = Set(pattern.prompts.map(\.zone))
+        guard ids.count == 2, pattern.restStart != nil, pattern.prompts.count == 8,
+            played.count == 8, uncorrected.count == played.count,
+            zip(played, uncorrected).allSatisfy({
+                $0.time == $1.time && ids.contains($0.zone) && ids.contains($1.zone)
+            })
+        else { return nil }
+        candidate = CheckReview(pattern: pattern, responses: played, elapsed: elapsed)
+        guard candidate.finished, candidate.score.hits == 8, candidate.score.extras == 0 else { return nil }
+        ordinary = CheckReview(pattern: pattern, responses: uncorrected, elapsed: elapsed)
+        // Responses can arrive out of cue order. Complete one-to-one
+        // coverage above lets us order the matched pairs by input time.
+        let ordered = zip(played, uncorrected).sorted { $0.0.time < $1.0.time }
+        var repeats = Transitions(), switches = Transitions()
+        for i in pattern.prompts.indices.dropFirst() {
+            let cue = pattern.prompts[i].zone
+            let (heard, usual) = ordered[i]
+            if cue == pattern.prompts[i - 1].zone {
+                repeats.add(cue, usual: usual, played: heard)
+            } else {
+                switches.add(cue, usual: usual, played: heard)
+            }
+        }
+        self.repeats = repeats
+        self.switches = switches
+        // With one response per prompt and two pads, every changed vote
+        // either fixes or spoils exactly one assignment.
+        let changes = zip(played, uncorrected).filter { $0.zone != $1.zone }.count
+        let gain = candidate.score.correct - ordinary.score.correct
+        fixed = (changes + gain) / 2
+        spoiled = changes - fixed
+    }
+}
+
+/// Recheck a route already in use. The saved choice keeps playing throughout.
+/// Only the mixed eight-cue exercise has both switches and repeated pads.
+public enum PairAdjustment: Equatable, Sendable {
+    case earlierMotion(Int)
+    case surfaceAudio
+
+    public init?(setup: Setup, earlierFrames: Int?, pattern: GuidedPattern) {
+        guard setup.zones.count == 2,
+            let first = setup.zones.first(where: { $0.id == pattern.prompts.first?.zone }),
+            let second = setup.zones.first(where: { $0.id != first.id }),
+            let pair = GuidedPattern(pair: first, and: second),
+            pattern.prompts == pair.prompts, pattern.duration == pair.duration, pattern.restStart == pair.restStart
+        else { return nil }
+        if let earlierFrames {
+            guard (1...3).contains(earlierFrames), PairTimingTrial.supports(setup) else { return nil }
+            self = .earlierMotion(earlierFrames)
+        } else {
+            var camera = setup
+            camera.useSurfaceAudio = false
+            guard setup.useSurfaceAudio == true, setup.learnedSurfaces == 2, PairTimingTrial.supports(camera)
+            else { return nil }
+            self = .surfaceAudio
+        }
+    }
+
+    public func compare(
+        setup: Setup, pattern: GuidedPattern, played: [Hit], elapsed: Double, start: Double,
+        ordinary: [Hit], decisions: [SurfaceDecision], input: MicComparison?
+    ) -> PairRouteComparison? {
+        switch self {
+        case .earlierMotion(let frames):
+            guard PairAdjustment(setup: setup, earlierFrames: frames, pattern: pattern) == self,
+                input?.confirms(played) == true, decisions.isEmpty else { return nil }
+            return PairRouteComparison(pattern: pattern, played: played, uncorrected: ordinary, elapsed: elapsed)
+        case .surfaceAudio:
+            guard PairAdjustment(setup: setup, earlierFrames: nil, pattern: pattern) == self,
+                ordinary.isEmpty else { return nil }
+            return SurfaceTrial.compare(pads: setup.zones.map(\.id), pattern: pattern, played: played, elapsed: elapsed,
+                                        start: start, decisions: decisions, input: input)
         }
     }
 }

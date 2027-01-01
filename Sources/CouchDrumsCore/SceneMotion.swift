@@ -17,21 +17,25 @@ struct SceneMotion {
     // At about 30 fps the template drops signed flow. Keep this frame's
     // raw motion weight and vertical flow available for local comparisons.
     private var vertical = [SIMD2<Float>]()
+    // A guide can be reviewed with the pads in a different order.
+    private var descending: String?
     private var sparse: Bool { temporalResolution < 0.001 }
     private(set) var vector = [Float]()
 
-    /// Numeric evidence for one calibration deadline. Never holds the
+    /// Motion evidence for one calibration deadline. Never holds the
     /// locator's source frames, or a history that could include later taps.
     struct Observation: Sendable {
         let vector, density: [Float]
         let vertical: [SIMD2<Float>]
         let resolution: Float
         let lag: Double
+        let descending: String?
 
         func classify(_ zones: [Zone], ensemble: ChordResponse?) -> [Int] {
             var frame = SceneMotion()
             frame.vector = vector
             frame.temporalResolution = resolution
+            frame.descending = descending
             frame.vertical = vertical
             frame.locator = ImpactLocator(density: density)
             return frame.locate(zones, fallback: [], sources: LocalSource.learn(zones), lag: lag,
@@ -42,15 +46,16 @@ struct SceneMotion {
     func observation(lag: Double) -> Observation? {
         guard !vector.isEmpty else { return nil }
         return Observation(vector: vector, density: locator.density, vertical: sparse ? vertical : [],
-                           resolution: temporalResolution, lag: lag)
+                           resolution: temporalResolution, lag: lag, descending: descending)
     }
 
-    mutating func advance(_ frame: GrayFrame, previous: GrayFrame, exposure: Int) {
+    mutating func advance(_ frame: GrayFrame, previous: GrayFrame, exposure: Int, descending: String? = nil) {
         let dt = frame.time - previous.time
         guard dt > 0, dt <= 0.15 else {
             self = Self()
             return
         }
+        self.descending = descending
         locator.advance(frame, previous: previous)
         let n = Self.cells
         var map = [Float](repeating: 0, count: Self.width)
@@ -139,7 +144,7 @@ struct SceneMotion {
 
     func locate(
         _ zones: [Zone], fallback: [Int], sources: [LocalSource], lag: Double,
-        ensemble: ChordResponse? = nil
+        ensemble: ChordResponse? = nil, reboundStart: Double? = nil
     ) -> Focus {
         guard sources.count >= 2, vector.count == Self.width else { return Focus(fallback) }
         let locality = temporalResolution
@@ -170,7 +175,7 @@ struct SceneMotion {
         }
         var result = [first.index]
         let freshness = locality * max(0, 1 - age / 0.15)
-        let evidence = Dictionary(uniqueKeysWithValues: proposals.map { ($0.index, $0.rank) })
+        var evidence = Dictionary(uniqueKeysWithValues: proposals.map { ($0.index, $0.rank) })
         if let ensemble {
             let chord = separate(proposals, zones: zones, response: ensemble, freshness: freshness)
             return Focus(chord, evidence: evidence)
@@ -203,6 +208,21 @@ struct SceneMotion {
                     result[0] = next.index
                 }
             }
+        }
+        // Trust a longer stroke only when the two guides are too similar
+        // for a chord and the player demonstrated this motion on the pad.
+        if let descending, result.count == 1, zones.count == 2,
+            sources[0].similarity[1] >= Zone.chordSimilarityLimit,
+            zones[0].isSeparated(from: zones[1], allowSharedEdge: true),
+            let pad = zones.firstIndex(where: { $0.id == descending }), pad != result[0],
+            zones[pad].visual?.descent == .confirmed, zones[1 - pad].visual?.descent != .contradicted
+        {
+            let rebound = reboundStart.map { Focus.Rebound(start: $0, fallback: result[0], evidence: evidence) }
+            // The raw rank predates the rebound check. Remove its advantage
+            // for the rejected pad. A distinct acoustic attack can still
+            // decide a tie, including in favor of the original pad.
+            evidence[pad] = first.rank
+            return Focus([pad], evidence: evidence, rebound: rebound)
         }
         return Focus(result, evidence: evidence)
     }
@@ -410,6 +430,8 @@ public struct SurfaceGuide {
     public init() {}
     public private(set) var count = 0
     public var complete: Bool { count == 6 }
+    /// Accepted microphone taps that also supplied a usable scene vector.
+    public var motionCount: Int { motion.count }
     public mutating func observe(time: Double, signature: SurfaceSignature?, vector: [Float]?) {
         guard !complete, time - last > 0.20 else { return }
         last = time
@@ -422,6 +444,26 @@ public struct SurfaceGuide {
         let previous = motion.count
         observe(time: time, signature: signature, vector: sample?.vector)
         if motion.count > previous, let observation = sample?.observation { observations.append(observation) }
+    }
+
+    /// A hand might descend silently on the other pad. Any such vote
+    /// during calibration vetoes the correction. Withhold the reviewed
+    /// observation from both the template and this decision.
+    private func profile(for id: String, excluding held: Int? = nil) -> VisualProfile? {
+        var examples = motion
+        if let held { examples.remove(at: held) }
+        guard examples.count >= 3, var profile = VisualProfile(examples: examples) else { return nil }
+        if motion.count == observations.count {
+            for i in observations.indices where i != held {
+                guard let down = observations[i].descending else { continue }
+                if down != id {
+                    profile.descent = .contradicted
+                    break
+                }
+                profile.descent = .confirmed
+            }
+        }
+        return profile
     }
 
     /// Compare each camera example to a guide learned without that example.
@@ -437,41 +479,54 @@ public struct SurfaceGuide {
         var results = [String?]()
         var zones = setup.zones
         for i in observations.indices {
-            var rest = motion
-            rest.remove(at: i)
-            guard let held = VisualProfile(examples: rest) else { return nil }
+            guard let held = profile(for: zones[index].id, excluding: i) else { return nil }
             zones[index].visual = held
             let voices = observations[i].classify(zones, ensemble: response)
             results.append(voices.count == 1 ? zones[voices[0]].id : nil)
         }
         return GuideReview(target: zones[index].id, results: results)
     }
+    /// A complete mic count does not guarantee a usable camera profile.
+    /// Reject the whole retake to avoid mixing a new sound with old motion.
+    @discardableResult
+    public func relearn(_ target: inout Zone) -> Bool {
+        guard complete else { return false }
+        var candidate = target
+        apply(to: &candidate)
+        guard target.visual?.isScene != true || candidate.visual?.isScene == true else { return false }
+        target = candidate
+        return true
+    }
+
     public func apply(to target: inout Zone) {
         guard complete else { return }
         // Give a single clipped tap or a quiet brush no leverage over the floor.
         let levels = sound.compactMap(\.attackRMS).sorted()
         target.guideRMS = levels.count == 6 ? (levels[2] + levels[3]) / 2 : nil
         target.acoustic = SurfaceSignature.learn(sound)
-        target.visual = motion.count >= 3 ? VisualProfile(examples: motion) : nil
+        target.visual = profile(for: target.id)
     }
 }
 
 extension Zone {
+    fileprivate static let chordSimilarityLimit: Float = 0.68
+
     fileprivate func canPair(with other: Zone) -> Bool {
         guard !cameraOnly, !other.cameraOnly, let a = visual, a.isScene, let b = other.visual, b.isScene
         else { return false }
-        return isSeparated(from: other) && a.similarity(b.template) < 0.68
+        return isSeparated(from: other) && a.similarity(b.template) < Self.chordSimilarityLimit
     }
 
-    // A gap on the line joining the centers proves that the polygons do
-    // not overlap. Bounding circles can overlap even on adjacent desk pads.
-    fileprivate func isSeparated(from other: Zone) -> Bool {
+    // A gap between projections proves separation even if the bounding
+    // circles overlap. Two regions can abut for a single directional vote,
+    // while chord detection and adjacent-frame ranking still need a gap.
+    fileprivate func isSeparated(from other: Zone, allowSharedEdge: Bool = false) -> Bool {
         let axis = other.center - center
         func project(_ p: Point) -> Double { p.x * axis.x + p.y * axis.y }
         guard let end = points.map(project).max(), let start = other.points.map(project).min() else {
             return false
         }
-        return end < start
+        return allowSharedEdge ? axis.length > 0 && end <= start : end < start
     }
 }
 

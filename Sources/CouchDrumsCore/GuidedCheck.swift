@@ -6,21 +6,33 @@ extension Synthetic {
     /// Ground truth is used only to synthesize light and sound.
     @discardableResult
     public static func recordGuided(at url: URL, skipping: Set<Int> = []) throws -> [Hit] {
+        try record(at: url, setup: .desk, exercise: .guided(tempo: nil), quantum: 32, skipping: skipping)
+    }
+
+    public static func recordPair(at url: URL, quantum: Int, skipping: Set<Int> = []) throws -> [Hit] {
+        let setup = Setup.tablePair
+        let pair = SessionRecorder.Exercise.pair(first: setup.zones[1].id, second: setup.zones[0].id)
+        guard quantum == 32 || quantum == 64 else { throw AudioFailure.unavailable }
+        return try record(at: url, setup: setup, exercise: pair, quantum: quantum, skipping: skipping)
+    }
+
+    private static func record(at url: URL, setup: Setup, exercise: SessionRecorder.Exercise,
+                               quantum: Int, skipping: Set<Int>) throws -> [Hit] {
         guard !FileManager.default.fileExists(atPath: url.path) else {
             throw CocoaError(.fileWriteFileExists)
         }
-        let setup = Setup.desk
         let start = 100.0
         let rate = 48_000.0
         let delay = 0.012
-        let quantum = 32
-        let recorder = try SessionRecorder(at: url, setup: setup, rate: rate, start: start, quantum: quantum)
+        let recorder = try SessionRecorder(at: url, setup: setup, rate: rate, start: start,
+                                           quantum: quantum, exercise: exercise)
         let audio = DrumAudio()
         audio.configure(setup)
         audio.record(true)
         let tracker = MotionTracker(setup)
         var taps = [Hit]()
-        let blocks = Int(ceil(recorder.pattern.duration * rate / Double(quantum)))
+        let tail = recorder.pattern.restStart == nil ? 0.0 : 0.02
+        let blocks = Int(ceil((recorder.pattern.duration + tail) * rate / Double(quantum)))
         var samples = [Float](repeating: 0, count: blocks * quantum)
         for (i, cue) in recorder.pattern.prompts.enumerated() where !skipping.contains(i) {
             let time = cue.time + Double(i % 5 - 2) * 0.017
@@ -63,14 +75,15 @@ extension Synthetic {
                 let block = UnsafeBufferPointer(rebasing: pcm[i..<i + quantum])
                 audio.simulate(block, at: start + t, scene: scene, left: &left, right: &right)
                 while let event = audio.poll() {
-                    recorder.append(Hit(event.output, setup.zones[event.zone].id, event.velocity))
+                    recorder.append(event, zone: setup.zones[event.zone].id)
                 }
                 audio.drain { recorder.append(time: $0, pcm: $1, reference: $2, slope: $3) }
             }
         }
         audio.record(false)
         guard audio.dropped == 0 else { throw CocoaError(.fileWriteUnknown) }
-        _ = try recorder.finish()
+        let drained = recorder.capturedPairEnd(inputFrames: quantum) && audio.recordingRoutesDrained
+        _ = try recorder.finish(routesDrained: drained)
         return taps
     }
 }

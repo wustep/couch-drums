@@ -6,11 +6,12 @@ struct CheckResults: View {
     @ObservedObject var studio: Studio
     let report: CheckReview
     let compact: Bool
+    @State private var reviewingTiming = false
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(studio.checkedPair ? "Pair check" : "Quick check")
+                Text(report.isScrapeCheck ? "Scrape check" : studio.checkedPair ? "Pair check" : "Quick check")
                     .font(.system(size: 23, weight: .bold, design: .rounded))
                 Spacer()
                 Button("Done") { studio.panel = nil }
@@ -35,18 +36,30 @@ struct CheckResults: View {
                     Text("Go live with the mic to check again.").font(.callout).foregroundStyle(.secondary)
                 } else {
                     let saving = studio.canSaveTrial
+                    let review = studio.sensitivityTimingReview
                     let earlier = studio.canUseEarlierMotion
+                    let surface = studio.canUseSurfaceAudio
+                    let action = review != nil ? "Review timing" : earlier ? "Use earlier motion" : saving ? "Save sensitivity"
+                        : surface ? "Use surface audio" : "Check again"
                     Button {
-                        if earlier { studio.useEarlierMotion() }
+                        if review != nil { reviewingTiming = true }
+                        else if surface { studio.useSurfaceAudio() }
+                        else if earlier { studio.useEarlierMotion() }
                         else if saving { studio.saveSensitivity() }
                         else { studio.repeatCheck() }
                     } label: {
-                        Label(earlier ? "Use earlier motion" : saving ? "Save sensitivity" : "Check again",
-                              systemImage: saving || earlier ? "checkmark" : "arrow.clockwise")
+                        Label(action, systemImage: review != nil ? "clock" : saving || earlier || surface ? "checkmark" : "arrow.clockwise")
                             .font(.headline).foregroundStyle(.black)
                             .frame(maxWidth: .infinity, minHeight: 46)
                             .background(Color.ember, in: Capsule())
                     }.buttonStyle(PressStyle())
+                    .confirmationDialog("Did the notes follow your taps?", isPresented: $reviewingTiming,
+                                        titleVisibility: .visible, presenting: review) { shift in
+                        Button("Save sensitivity for all pads") { studio.saveSensitivity(confirming: shift) }
+                        Button("Keep current sensitivity", role: .cancel) {}
+                    } message: { _ in
+                        Text(shiftedAttackMessage + " If you’re unsure, keep your current setting.")
+                    }
                 }
             }.padding(.horizontal, 18).padding(.vertical, 14)
         }
@@ -75,10 +88,28 @@ struct CheckResults: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
+            if report.slideDuration > 0 {
+                let duration = String(format: "%.1f", report.slideDuration)
+                Label("\(report.slideHits) while sliding for \(duration)s", systemImage: "hand.draw")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(report.slideHits == 0 ? Color.mint : .ember)
+                if studio.micTrial == nil, let mic = studio.micComparison, mic.isScrapeCheck {
+                    Text("Mic responses during the slide · \(mic.usual.slideHits)")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if report.finished && report.slideHits > 0 && score.hits < score.prompts {
+                    Text("Some taps were missed too. Check the mic position before reducing sensitivity.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
             if let trial = studio.timingTrial ?? studio.timingOffer {
                 timing(trial)
-            } else if let trial = studio.micTrial ?? studio.sensitivityOffer {
+            } else if let trial = studio.sensitivityCard {
                 sensitivity(trial)
+            } else if let trial = studio.surfaceCard {
+                surface(trial)
+            } else if let route = studio.adjustmentReview {
+                activeRoute(route)
             }
             ForEach(report.rows) { row in
                 padRow(row)
@@ -89,6 +120,42 @@ struct CheckResults: View {
             .font(.caption).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func transitions(_ comparison: PairRouteComparison) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Same pad · \(comparison.repeats.ordinary) → \(comparison.repeats.candidate) of \(comparison.repeats.prompts)")
+            Text("Switched pads · \(comparison.switches.ordinary) → \(comparison.switches.candidate) of \(comparison.switches.prompts)")
+            Text("The first tap counts only in the total.").font(.caption).foregroundStyle(.secondary)
+        }.monospacedDigit()
+    }
+
+    private func activeRoute(_ route: PairAdjustment) -> some View {
+        let surface = route == .surfaceAudio
+        let name = surface ? "Surface audio" : "Earlier motion"
+        let camera = surface ? "Camera at impact" : "Usual timing"
+        return VStack(alignment: .leading, spacing: 8) {
+            Label("\(name) is on", systemImage: surface ? "waveform" : "camera.viewfinder").font(.headline)
+            if let comparison = studio.adjustmentComparison {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(camera)  \(comparison.ordinary.score.correct)/8")
+                    Text("\(name)  \(comparison.candidate.score.correct)/8")
+                }.font(.headline.monospacedDigit()).accessibilityElement(children: .combine)
+                Text("\(comparison.fixed) fixed · \(comparison.spoiled) made worse")
+                    .foregroundStyle(comparison.spoiled > 0 ? Color.ember : .secondary).monospacedDigit()
+                transitions(comparison)
+                Text(surface ? "Done keeps surface audio on for this setup." : "Done keeps earlier motion on for this session.")
+                    .foregroundStyle(.secondary)
+                trialButton(surface ? "Turn off surface audio" : "Turn off earlier motion") {
+                    studio.turnOffReviewedAdjustment()
+                }
+            } else {
+                Text("To compare the same eight taps, play one note per prompt and keep the rest quiet.")
+            }
+        }
+        .font(.callout).fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func timing(_ trial: PairTimingTrial) -> some View {
@@ -102,19 +169,113 @@ struct CheckResults: View {
                 trialButton("Try earlier motion") { studio.tryEarlierMotion() }
             } else if !report.finished {
                 Text("The trial ended early. Your usual camera timing is back.")
-            } else {
-                Text("Correct taps   \(trial.baseline.score.correct)/8 → \(report.score.correct)/8")
-                    .font(.subheadline.monospacedDigit().weight(.semibold))
+            } else if let comparison = studio.timingComparison {
+                Text("Same 8 taps · correct pads").font(.subheadline.weight(.medium))
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 18) {
+                        Text("Usual  \(comparison.ordinary.score.correct)/8")
+                        Text("Earlier  \(comparison.earlier.score.correct)/8")
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Usual  \(comparison.ordinary.score.correct)/8")
+                        Text("Earlier  \(comparison.earlier.score.correct)/8")
+                    }
+                }.font(.headline.monospacedDigit()).accessibilityElement(children: .combine)
+                Text("\(comparison.fixed) fixed · \(comparison.spoiled) made worse")
+                    .foregroundStyle(.secondary).monospacedDigit()
+                transitions(comparison)
                 if studio.canUseEarlierMotion {
-                    Text("Both pads improved. Use this timing until you stop, edit the setup or record. Choose Done to keep your usual timing.")
+                    Text("Both pads improved. Use earlier motion for this session or choose Done to keep your usual timing.")
+                } else if !comparison.helpedBoth {
+                    Text("Earlier motion didn’t improve both pads on these taps. Your usual timing is back.")
+                } else if !comparison.repeats.improved {
+                    Text("Earlier motion didn’t improve same-pad taps. Your usual timing is back.")
+                } else if !comparison.switches.improved {
+                    Text("Earlier motion didn’t help when you switched pads. Your usual timing is back.")
                 } else {
-                    Text("Your usual timing is back. Aim for three correct taps per pad with no missed or extra hits.")
+                    Text("Your usual timing is back. Aim for three correct taps per pad.")
                 }
+            } else {
+                Text("Your usual timing is back. A comparison needs one mic hit per prompt and no extra hits.")
             }
         }
         .font(.callout).fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func surface(_ trial: SurfaceTrial) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Surface audio", systemImage: "waveform").font(.headline)
+            if studio.surfaceTrial == nil {
+                Text("Repeat the check to hear whether the sound of each pad helps the camera tell them apart.")
+                Text("This adds 5 ms plus processing time. It turns off after the check.")
+                    .foregroundStyle(.secondary)
+                trialButton("Try surface audio") { studio.trySurfaceAudio() }
+            } else if !report.finished {
+                Text("The check ended early. Surface audio is off.")
+            } else if let comparison = studio.surfaceComparison {
+                Text("Same 8 taps · correct pads").font(.subheadline.weight(.medium))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Camera at impact  \(comparison.ordinary.score.correct)/8")
+                    Text("With surface audio  \(comparison.candidate.score.correct)/8")
+                }.font(.headline.monospacedDigit()).accessibilityElement(children: .combine)
+                Text("\(comparison.fixed) fixed · \(comparison.spoiled) made worse")
+                    .foregroundStyle(.secondary).monospacedDigit()
+                if let issue = trial.issue(comparison) {
+                    Text(surfaceMessage(issue))
+                } else {
+                    Text("Turn it on for this setup if the extra wait feels right. Done leaves it off.")
+                }
+            } else {
+                Text("Surface audio is off. A comparison needs one mic hit and one pad choice from each route per tap, plus a quiet rest.")
+            }
+        }
+        .font(.callout).fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func surfaceMessage(_ issue: SurfaceTrial.Issue) -> String {
+        switch issue {
+        case .spoiled: "Surface audio changed a correct tap to the wrong pad. It’s off."
+        case .unchanged: "Both routes picked the same pads. Surface audio is off."
+        case .oneFix: "Only one tap improved. Surface audio is off."
+        case .weakPad: "Aim for three correct taps on each pad. Surface audio is off."
+        case .firstCheck: "The score needs to beat the first check without either pad getting worse. Surface audio is off."
+        }
+    }
+
+    private func sensitivityMessage(_ issue: SensitivityTrial.Issue) -> String {
+        switch issue {
+        case .incomplete: "The comparison was interrupted. Check again to retry."
+        case .missedPad: "One pad missed more taps than on the first check."
+        case .wrongPad: "One pad had more wrong notes than on the first check."
+        case .moreDuringRest: "More notes played during rest than on the first check."
+        case .moreExtras: "More extra notes played than on the first check."
+        case .noRecovery: "The repeat didn’t recover more correct taps."
+        case .noReduction: "The repeat didn’t reduce extra notes."
+        case .noSlideReduction: "The repeat didn’t reduce notes during the slide."
+        case .extraWhileTapping: "The repeat added extra notes during the taps."
+        case .microphone(.differentAttack): shiftedAttackMessage
+        case .microphone(.moreDuringSlide): "The trial picked up more sounds during the slide."
+        case .microphone(.noSlideReduction): "Both settings heard the same number of sounds during the slide."
+        case .microphone(.extraWhileTapping): "The trial picked up more extra sounds during the taps."
+        case .microphone(.sameCoverage): "The usual setting heard the same prompts on this repeat."
+        case .microphone(.sameExtras): "Both settings heard the same number of extra sounds."
+        case .microphone(.lostResponse): "The trial missed a prompt the usual setting heard."
+        case .microphone(.extraResponses): "The trial picked up more extra sounds."
+        case .microphone(.moreDuringRest): "The trial picked up more sounds during rest."
+        }
+    }
+
+    private var shiftedAttackMessage: String {
+        guard let shift = studio.micComparison?.shiftedAttack else {
+            return "The mic settings disagreed on the timing of a tap."
+        }
+        let when = shift.offset < 0 ? "earlier" : "later"
+        let name = studio.checkName(shift.zone)
+        return "\(name) tap \(shift.repetition) · The trial responded over 5 ms \(when). The settings may have picked up different sounds."
     }
 
     private func sensitivity(_ trial: SensitivityTrial) -> some View {
@@ -141,19 +302,37 @@ struct CheckResults: View {
                 } else if !report.finished {
                     Text("Trial ended early. Your previous sensitivity is back.")
                 } else {
-                    Text("Before · \(original.correct) right · \(original.prompts - original.hits) missed · \(original.extras) extra")
+                    Text("First check · \(original.correct) right · \(original.prompts - original.hits) missed · \(original.extras) extra")
                         .monospacedDigit()
-                    if studio.canSaveTrial {
-                        Text("This check went better. Save the change for this setup or choose Done to keep your previous setting.")
+                    if let mic = studio.micComparison {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Mic responses on this repeat").fontWeight(.semibold)
+                            if report.isScrapeCheck {
+                                Text("During slide · \(mic.usual.slideHits) usual · \(mic.trial.slideHits) trial")
+                            }
+                            Text("Usual · \(mic.usual.hits)/\(mic.usual.prompts) prompts · \(mic.usual.extras) extra")
+                            Text("Trial · \(mic.trial.hits)/\(mic.trial.prompts) prompts · \(mic.trial.extras) extra")
+                        }.monospacedDigit()
+                    }
+                    if studio.sensitivityTimingReview != nil {
+                        Text(shiftedAttackMessage)
+                        Text("Review timing before saving, or choose Done to keep your previous setting.")
+                            .foregroundStyle(.secondary)
+                    } else if let issue = studio.sensitivityIssue {
+                        Text(sensitivityMessage(issue))
+                        Text("Kept your previous sensitivity.").foregroundStyle(.secondary)
                     } else {
-                        Text("Your previous sensitivity is back. Check again to try a new comparison.")
+                        Text("Save for all pads in this setup, or choose Done to keep your previous setting.")
                     }
                 }
             } else {
                 Text(trial.direction == .more
-                    ? "Repeat the same taps with a more sensitive mic. Listen for extra hits."
-                    : "Repeat the same taps with a less sensitive mic. Check for missed taps.")
-                Text("The trial ends after one check.").foregroundStyle(.secondary)
+                    ? "Repeat the taps with a more sensitive mic. Listen for extra hits."
+                    : "Repeat the taps with a less sensitive mic. Listen for misses.")
+                Text(report.isScrapeCheck
+                     ? "Repeat the soft taps and the same slide. Both settings listen. Only the trial plays notes."
+                     : "Both settings will check the same taps. Only the trial plays notes.")
+                    .foregroundStyle(.secondary)
                 trialButton("Try \(direction) sensitivity") { studio.trySensitivity() }
             }
         }

@@ -7,6 +7,18 @@ from r13_summary import tables
 from round13 import PARTS, build, read, run, validate_inputs, write
 
 
+def current_scores(quantum):
+    """Use the newest verified score for each condition, preserving historical ledgers."""
+    def key(row):
+        return tuple(row[k] for k in ("dataset", "scene", "mode", "lag_ms", "version"))
+    rows = read(Path("eval/r24/scores32.csv" if quantum == 32 else "eval/r22/scores.csv"))
+    updates = read(Path(f"eval/r30/changed{quantum}.csv"))
+    patch = {key(r): r for r in updates}
+    if len(patch) != len(updates) or not patch.keys() <= {key(r) for r in rows}:
+        raise ValueError("Duplicated or unpaired replay update")
+    return [patch.get(key(r), r) for r in rows]
+
+
 def compare(reference, current):
     """Compare every field, including guide counts, input hashes and trace digests."""
     def index(rows):
@@ -40,7 +52,6 @@ if __name__ == "__main__":
     parser.add_argument("--skip-build", action="store_true")
     args = parser.parse_args()
     short = args.quantum == 32
-    args.baseline = args.baseline or Path("eval/r24/scores32.csv" if short else "eval/r22/scores.csv")
     args.holdout_baseline = args.holdout_baseline or (Path("eval/r24/holdout32.csv") if short else holdout.PEN.ledger)
     args.tile_baseline = args.tile_baseline or (Path("eval/r24/tile32.csv") if short else holdout.TILE.ledger)
     if not args.tag.isalnum() or len(set(args.modes)) != len(args.modes):
@@ -67,7 +78,8 @@ if __name__ == "__main__":
     baseline = []
     if parts:
         write(out/"scores.csv", rows)
-        baseline.extend(r for r in read(args.baseline) if r["version"] in args.modes and r["dataset"] in parts)
+        scores = read(args.baseline) if args.baseline else current_scores(args.quantum)
+        baseline.extend(r for r in scores if r["version"] in args.modes and r["dataset"] in parts)
     for case in exercises:
         rapid = holdout.collect(args.modes, case, quantum=args.quantum)
         # This dataset has its own schema. Preserve the original fingerprints.

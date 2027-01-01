@@ -9,7 +9,7 @@ final class BankPreparationTests: XCTestCase {
     }
 
     private func route(_ slot: Int32, level: Float = 1) -> CDRoute {
-        CDRoute(zone: 0, sample: slot, level: level, pan: -1, tuning: 0, soft: 0, hard: 1, curve: 1)
+        CDRoute(zone: 0, sample: slot, level: level, pan: -1, tuning: 0, soft: 0, hard: 1, curve: 1, damping: 0)
     }
 
     private func render(_ bank: OpaquePointer, at time: Double) -> [Float] {
