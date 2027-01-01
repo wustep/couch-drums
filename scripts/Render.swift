@@ -95,6 +95,76 @@ struct Render {
         precondition(studio.panel == .checkResults)
     }
 
+    @MainActor static func scrapeRun(_ studio: Studio, repeatTrial: Bool, late: Bool = false) {
+        let a = studio.setup.zones[0], b = studio.setup.zones[1]
+        let pattern = GuidedPattern(scrapeCheck: a, and: b)!
+        let slide = pattern.slideStart!
+        let baseline = pattern.prompts + [Hit(slide + 0.5, a.id, 40), Hit(slide + 1, b.id, 50)]
+        let taps = pattern.prompts.map(\.time)
+        studio.beginScrapeCheck(a.id, b.id)
+        precondition(studio.checkingScrapes && !studio.recordingPair && studio.previewRecording == nil)
+        studio.previewPrompt(at: pattern.prompts[0].time)
+        precondition(studio.tapPrompt && studio.prompt.hasPrefix("Tap softly"))
+        studio.previewPrompt(at: pattern.prompts[5].time)
+        precondition(studio.tapPrompt && studio.prompt.hasPrefix("Tap ·"))
+        studio.previewPrompt(at: slide - 0.25)
+        precondition(studio.prompt == "Rest · 1s left" && studio.promptZone == nil)
+        studio.previewPrompt(at: slide)
+        precondition(studio.prompt == "Slide gently · 3s" && studio.promptZone == nil)
+        studio.previewMicComparison(usual: baseline.map(\.time), trial: baseline.map(\.time))
+        studio.finishCheck(responses: baseline, elapsed: pattern.duration)
+        precondition(studio.sensitivityOffer?.direction == .less && studio.panel == .checkResults)
+        precondition(studio.timingOffer == nil && studio.surfaceCard == nil)
+        guard repeatTrial else { return }
+        studio.trySensitivity()
+        var candidate = taps
+        if late { candidate[0] += 0.050 }
+        studio.previewMicComparison(usual: baseline.map(\.time), trial: candidate)
+        studio.finishCheck(responses: pattern.prompts, elapsed: pattern.duration)
+        precondition(studio.canSaveTrial != late)
+        precondition(!late || studio.sensitivityIssue == .microphone(.differentAttack))
+    }
+
+    @MainActor static func verifyScrapes() {
+        let studio = Studio(previewSetup: .tablePair)
+        studio.live = true
+        studio.videoReady = true
+        let original = studio.setup.threshold
+        let first = studio.setup.zones[0], second = studio.setup.zones[1]
+        let p = GuidedPattern(scrapeCheck: first, and: second)!
+        studio.beginScrapeCheck(first.id, second.id)
+        studio.finishCheck(responses: p.prompts + [Hit(11, first.id, 60)], elapsed: p.duration)
+        precondition(studio.checkReview == nil && studio.sensitivityOffer == nil && studio.message != nil)
+        studio.message = nil
+        studio.beginScrapeCheck(first.id, second.id)
+        studio.finishCheck(responses: p.prompts, elapsed: p.slideStart! + 0.2)
+        precondition(studio.checkReview == nil && studio.message == nil)
+        scrapeRun(studio, repeatTrial: false)
+        studio.trySensitivity()
+        studio.finishTake()
+        precondition(studio.sensitivityOffer?.direction == .less && !studio.canSaveTrial)
+        scrapeRun(studio, repeatTrial: true, late: true)
+        studio.saveSensitivity()
+        precondition(studio.setup.threshold == original)
+        scrapeRun(studio, repeatTrial: true)
+        studio.saveSensitivity()
+        precondition(studio.setup.threshold == original * 2 && studio.savedTrial)
+        studio.repeatCheck()
+        precondition(studio.checkingScrapes && studio.micTrial == nil)
+        studio.finishTake()
+        timingCheck(studio, repeatTrial: true)
+        studio.useEarlierMotion()
+        precondition(studio.activeFrameOffset == 3)
+        scrapeRun(studio, repeatTrial: true)
+        studio.saveSensitivity()
+        precondition(studio.activeFrameOffset == 3 && studio.setup.threshold == original * 4)
+        studio.setup.zones[0].cameraOnly = true
+        precondition(studio.earlierFrames == nil)
+        studio.beginScrapeCheck(first.id, second.id)
+        precondition(!studio.checking && !studio.supportsScrapeCheck && studio.lastTake == nil)
+        print("Scrape check · quiet rest, slide, interruption, rebound, cancel, explicit save and retry verified")
+    }
+
     @MainActor static func verifySensitivity() {
         let studio = Studio(previewSetup: .starter)
         studio.live = true
@@ -454,6 +524,7 @@ struct Render {
         verifyLoopControls()
         try verifyTiming()
         verifySensitivity()
+        verifyScrapes()
         try verifySurfaceTrial()
         try verifyPadTake()
         try verifyPairCheck()
@@ -503,8 +574,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
             {
                 let weak = view.hasSuffix("weak-guide-review")
                 let neutral = view.hasSuffix("pair-guide-review")
@@ -618,6 +689,15 @@ struct Render {
                     precondition(studio.tapPrompt == tap && studio.prompt.hasSuffix("4/4"))
                     precondition(studio.promptZone.map { setup.zones[$0].id } == first.id)
                 }
+                let scrapeCue = view.hasSuffix("scrape-cue")
+                if scrapeCue {
+                    studio.beginScrapeCheck("snare", "hiHat")
+                    studio.previewPrompt(at: 10.5)
+                }
+                let scrapeReview = view.contains("scrape-") && !scrapeCue
+                if scrapeReview {
+                    scrapeRun(studio, repeatTrial: !view.hasSuffix("offer"), late: view.hasSuffix("rebound"))
+                }
                 let micReview = view.contains("mic-")
                 if micReview {
                     sensitivityCheck(studio, lower: view.hasPrefix("small-"),
@@ -625,7 +705,7 @@ struct Render {
                 }
                 let timingReview = view.contains("timing-")
                 let surfaceReview = view.contains("surface-")
-                let sheet = micReview || timingReview || surfaceReview || view == "pair-review"
+                let sheet = micReview || scrapeReview || timingReview || surfaceReview || view == "pair-review"
                 let reviewStudio = surfaceReview ? try surfaceStudio() : timingReview ? Studio(previewSetup: .tablePair) : studio
                 if surfaceReview {
                     surfaceCheck(reviewStudio, repeatTrial: !view.hasSuffix("offer"), spoil: view.hasSuffix("spoiled"))
@@ -659,7 +739,7 @@ struct Render {
                     fileURLWithPath:
                         "build/screenshots/r10-\(phone ? "ios" : "mac")-\(view).png")
                 try png.write(to: url)
-                if pairCue || pairTake { studio.finishTake() }
+                if pairCue || pairTake || scrapeCue { studio.finishTake() }
                 if pairTake { studio.message = nil }
                 print(url.path)
             }

@@ -254,7 +254,11 @@ final class Studio: ObservableObject {
     }
     var checkResult: PromptScore? { checkReview?.score }
     var checkedPair: Bool { (checkPattern ?? lastCheck)?.restStart != nil }
-    var tapPrompt: Bool { prompt.hasPrefix("Tap ·") }
+    var checkingScrapes: Bool { (checkPattern ?? lastCheck)?.slideStart != nil }
+    var supportsScrapeCheck: Bool {
+        setup.trigger == .fused && !cameraFallback && !setup.zones.contains(where: \.cameraOnly)
+    }
+    var tapPrompt: Bool { prompt.hasPrefix("Tap ·") || prompt.hasPrefix("Tap softly ·") }
     var returningToCheck: Bool { afterLearning != nil }
     @Published var savedLabels: Int?
     @Published private(set) var savedPair: PlaytestMetadata?
@@ -1005,9 +1009,13 @@ final class Studio: ObservableObject {
             if score != progress { progress = score }
         }
         let text: String
-        if let start = pattern.restStart, elapsed >= start {
+        if let slide = pattern.slideStart, elapsed >= slide {
             if promptZone != nil { promptZone = nil }
-            text = "Rest · \(Int(ceil(pattern.duration - elapsed)))s left"
+            text = "Slide gently · \(Int(ceil(pattern.duration - elapsed)))s"
+        } else if let start = pattern.restStart, elapsed >= start {
+            if promptZone != nil { promptZone = nil }
+            let end = pattern.slideStart ?? pattern.duration
+            text = "Rest · \(Int(ceil(end - elapsed)))s left"
         } else if let start = pattern.freePlayStart, elapsed >= start {
             if !freePlaying {
                 freePlaying = true
@@ -1019,7 +1027,8 @@ final class Studio: ObservableObject {
             let index = setup.zones.firstIndex { $0.id == cue.zone }
             if promptZone != index { promptZone = index }
             let name = checkName(cue.zone)
-            let action = cue.time - elapsed < 0.075 ? "Tap" : "Ready"
+            let tap = pattern.slideStart != nil && i < 4 ? "Tap softly" : "Tap"
+            let action = cue.time - elapsed < 0.075 ? tap : "Ready"
             let repetition = pattern.repetition(at: i)
             text = "\(action) · \(name) · \(repetition)/\(pattern.repetitions)"
         } else {
@@ -1073,6 +1082,13 @@ final class Studio: ObservableObject {
         else { return }
         beginCheck(pattern)
     }
+    func beginScrapeCheck(_ a: String, _ b: String) {
+        guard let first = setup.zones.first(where: { $0.id == a }),
+            let second = setup.zones.first(where: { $0.id == b }),
+            let pattern = GuidedPattern(scrapeCheck: first, and: second)
+        else { return }
+        beginCheck(pattern)
+    }
     func repeatCheck() {
         if let lastCheck { beginCheck(lastCheck) }
     }
@@ -1082,7 +1098,11 @@ final class Studio: ObservableObject {
     }
     func saveSensitivity() {
         guard canSaveTrial, let micTrial else { return }
+        // Both checks used this session's approved motion offset. Committing
+        // just the tested threshold must keep the same camera routing.
+        let testedOffset = activeFrameOffset
         setup.threshold = micTrial.threshold
+        if let testedOffset { earlierFrames = testedOffset }
         savedTrial = true
     }
     func trySurfaceAudio() {
@@ -1132,7 +1152,7 @@ final class Studio: ObservableObject {
     private func pairFocus(_ motion: MotionResult, capture: Double, delivery: Double, now: Double? = nil) -> Focus {
         let raw = motion.scene
         let offset = activeFrameOffset
-        let reviewing = checking && checkedPair && checkEpoch == epoch && micTrial == nil
+        let reviewing = checking && checkedPair && !checkingScrapes && checkEpoch == epoch && micTrial == nil
             && surfaceTrial == nil && offset == nil
         guard (reviewing || offset != nil) && PairTimingTrial.supports(setup) else { return raw }
         pairHistory.append(capture: capture, delivery: delivery, side: motion.pairSide, reviewing: reviewing)
@@ -1183,7 +1203,7 @@ final class Studio: ObservableObject {
     }
 
     func previewMicComparison(usual: [Double], trial: [Double]) {
-        precondition(preview && awaitingMic && micTrial != nil)
+        precondition(preview && awaitingMic && (micTrial != nil || checkingScrapes))
         stopMicComparison()
         micComparison = MicComparison(pattern: checkPattern!, usual: usual, trial: trial)
     }
@@ -1224,7 +1244,7 @@ final class Studio: ObservableObject {
     }
     private func beginCheck(_ pattern: GuidedPattern, trial: SensitivityTrial? = nil,
                             timing: PairTimingTrial? = nil, surface: SurfaceTrial? = nil) {
-        guard canRecord else { return }
+        guard canRecord, pattern.slideStart == nil || supportsScrapeCheck else { return }
         dismissResult()
         panel = nil
         tutorial = nil
@@ -1243,12 +1263,18 @@ final class Studio: ObservableObject {
         configure()
         // Arm before the first sample of the comparison. The two mic
         // streams and the displayed prompts use the same host clock.
-        let checkInput = trial != nil || surface != nil
+        let checkInput = trial != nil || surface != nil || pattern.slideStart != nil
         checkStart = hostTime() + (checkInput ? 0.1 : 0)
         if checkInput {
-            let started = checkEpoch == epoch && (trial.map {
-                audio.beginMicComparison($0, setup: setup, pattern: pattern, start: checkStart)
-            } ?? audio.beginSurfaceComparison(setup: setup, pattern: pattern, start: checkStart))
+            let started: Bool
+            if checkEpoch != epoch { started = false }
+            else if let trial {
+                started = audio.beginMicComparison(trial, setup: setup, pattern: pattern, start: checkStart)
+            } else if pattern.slideStart != nil {
+                started = audio.beginScrapeCheck(setup: setup, pattern: pattern, start: checkStart)
+            } else {
+                started = audio.beginSurfaceComparison(setup: setup, pattern: pattern, start: checkStart)
+            }
             guard started else {
                 finishCheck(responses: [], elapsed: 0)
                 message = "Couldn’t start the mic comparison. Check your audio input and try again."
@@ -1558,11 +1584,25 @@ final class Studio: ObservableObject {
             micComparison = nil
         }
         stopMicComparison()
+        if pattern.slideStart != nil && elapsed >= pattern.duration
+            && (micComparison == nil || (micTrial == nil && micComparison?.usual != micComparison?.trial))
+        {
+            checkEpoch = nil
+            message = "The mic didn’t cover the full scrape check. Repeat it before changing sensitivity."
+        }
         if audio.dropped != dropsAtStart {
             checkEpoch = nil
             message = "Some audio events were lost. Repeat the check before changing your settings."
         }
-        reviewCheck(pattern, responses: responses, elapsed: elapsed)
+        if pattern.slideStart != nil, let rest = pattern.restStart, elapsed >= rest,
+            micComparison == nil || checkEpoch != epoch
+        {
+            // Wall time alone cannot verify a quiet rest or slide. An
+            // interrupted take must not leave clean zeroes in Details.
+            clearCheck()
+        } else {
+            reviewCheck(pattern, responses: responses, elapsed: elapsed)
+        }
         if timingTrial != nil, micResponsesOnly, checkEpoch == epoch {
             timingComparison = PairTimingComparison(
                 pattern: pattern, played: responses, uncorrected: ordinary, elapsed: elapsed)
@@ -1583,7 +1623,8 @@ final class Studio: ObservableObject {
         promptZone = nil
         prompt = ""
         configure()
-        if (micTrial != nil || timingOffer != nil || timingTrial != nil || surfaceCard != nil) && currentCheck
+        if (checkingScrapes || micTrial != nil || timingOffer != nil || timingTrial != nil || surfaceCard != nil)
+            && currentCheck
             && checkReview?.finished == true { panel = .checkResults }
     }
     func finishTake() {

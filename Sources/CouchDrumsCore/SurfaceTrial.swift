@@ -19,7 +19,7 @@ public struct SurfaceTrial: Equatable, Sendable {
 
     public init?(report: CheckReview, setup: Setup) {
         guard PairTimingTrial.supports(setup), setup.learnedSurfaces == 2,
-            report.finished, report.restDuration > 0, report.restHits == 0,
+            report.finished, !report.isScrapeCheck, report.restDuration > 0, report.restHits == 0,
             report.score.prompts == 8, report.score.hits == 8, report.score.extras == 0,
             report.score.correct <= 6, report.rows.count == 2,
             report.rows.allSatisfy({ $0.prompts == 4 }),

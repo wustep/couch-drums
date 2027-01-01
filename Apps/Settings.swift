@@ -886,6 +886,12 @@ struct StudioSettings: View {
                     studio.beginPair(first.id, second.id)
                 }.disabled(!studio.canRecord)
                 rule
+                if studio.supportsScrapeCheck {
+                    action("Check for scrapes", "hand.draw") {
+                        studio.beginScrapeCheck(first.id, second.id)
+                    }.disabled(!studio.canRecord)
+                    rule
+                }
                 action("Record pair…", "record.circle") { confirmPairRecording = true }
                     .disabled(!studio.canRecord)
                     .confirmationDialog("Record this pair?", isPresented: $confirmPairRecording, titleVisibility: .visible) {
@@ -897,6 +903,10 @@ struct StudioSettings: View {
             }
             Text("Go live with the mic. Alternate four taps, double each pad, then rest for two seconds. Only Record pair saves camera and mic input.")
                 .font(.caption).foregroundStyle(dim)
+            if studio.supportsScrapeCheck {
+                Text("For scrapes, play the first four taps softly. After the rest, gently slide a finger across the surface without tapping.")
+                    .font(.caption).foregroundStyle(dim)
+            }
             if PairTimingTrial.supports(studio.setup), studio.earlierFrames == nil {
                 Text("If both pads consistently trigger each other, you may get a second check using earlier motion.")
                     .font(.caption).foregroundStyle(dim)

@@ -105,7 +105,7 @@ public struct PairTimingTrial: Sendable, Equatable {
     public init?(setup: Setup, pattern: GuidedPattern, responses: [Hit], elapsed: Double,
                  start: Double, history: PairMotionHistory) {
         let report = CheckReview(pattern: pattern, responses: responses, elapsed: elapsed)
-        guard Self.supports(setup), pattern.restStart != nil, report.finished, report.score.prompts == 8,
+        guard Self.supports(setup), pattern.restStart != nil, pattern.slideStart == nil, report.finished, report.score.prompts == 8,
             report.score.hits == 8, report.score.extras == 0, responses.count == 8, report.rows.count == 2,
             report.rows.allSatisfy({ $0.prompts == 4 && $0.wrong >= 3 }),
             responses.allSatisfy({ hit in setup.zones.contains { $0.id == hit.zone } })

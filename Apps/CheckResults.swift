@@ -10,7 +10,7 @@ struct CheckResults: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(studio.checkedPair ? "Pair check" : "Quick check")
+                Text(report.isScrapeCheck ? "Scrape check" : studio.checkedPair ? "Pair check" : "Quick check")
                     .font(.system(size: 23, weight: .bold, design: .rounded))
                 Spacer()
                 Button("Done") { studio.panel = nil }
@@ -75,6 +75,20 @@ struct CheckResults: View {
                     .foregroundStyle(report.restHits == 0 ? Color.mint : .ember)
                 if report.restHits > 0 {
                     Text("Rest hits count as extras. Keep the surface still and check for speaker bleed.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            if report.slideDuration > 0 {
+                let duration = String(format: "%.1f", report.slideDuration)
+                Label("\(report.slideHits) while sliding for \(duration)s", systemImage: "hand.draw")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(report.slideHits == 0 ? Color.mint : .ember)
+                if studio.micTrial == nil, let mic = studio.micComparison, mic.isScrapeCheck {
+                    Text("Mic responses during the slide · \(mic.usual.slideHits)")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if report.finished && report.slideHits > 0 && score.hits < score.prompts {
+                    Text("Some taps were missed too. Check the mic position before reducing sensitivity.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -197,6 +211,12 @@ struct CheckResults: View {
         case .moreExtras: "More extra notes played than on the first check."
         case .noRecovery: "The repeat didn’t recover more correct taps."
         case .noReduction: "The repeat didn’t reduce extra notes."
+        case .noSlideReduction: "The repeat didn’t reduce notes during the slide."
+        case .extraWhileTapping: "The repeat added extra notes during the taps."
+        case .microphone(.differentAttack): "The mic settings disagreed on the timing of a tap."
+        case .microphone(.moreDuringSlide): "The trial picked up more sounds during the slide."
+        case .microphone(.noSlideReduction): "Both settings heard the same number of sounds during the slide."
+        case .microphone(.extraWhileTapping): "The trial picked up more extra sounds during the taps."
         case .microphone(.sameCoverage): "The usual setting heard the same prompts on this repeat."
         case .microphone(.sameExtras): "Both settings heard the same number of extra sounds."
         case .microphone(.lostResponse): "The trial missed a prompt the usual setting heard."
@@ -234,6 +254,9 @@ struct CheckResults: View {
                     if let mic = studio.micComparison {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Mic responses on this repeat").fontWeight(.semibold)
+                            if report.isScrapeCheck {
+                                Text("During slide · \(mic.usual.slideHits) usual · \(mic.trial.slideHits) trial")
+                            }
                             Text("Usual · \(mic.usual.hits)/\(mic.usual.prompts) prompts · \(mic.usual.extras) extra")
                             Text("Trial · \(mic.trial.hits)/\(mic.trial.prompts) prompts · \(mic.trial.extras) extra")
                         }.monospacedDigit()
@@ -249,7 +272,9 @@ struct CheckResults: View {
                 Text(trial.direction == .more
                     ? "Repeat the taps with a more sensitive mic. Listen for extra hits."
                     : "Repeat the taps with a less sensitive mic. Listen for misses.")
-                Text("Both settings will check the same taps. Only the trial plays notes.")
+                Text(report.isScrapeCheck
+                     ? "Repeat the soft taps and the same slide. Both settings listen. Only the trial plays notes."
+                     : "Both settings will check the same taps. Only the trial plays notes.")
                     .foregroundStyle(.secondary)
                 trialButton("Try \(direction) sensitivity") { studio.trySensitivity() }
             }

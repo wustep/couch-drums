@@ -414,6 +414,15 @@ public final class DrumAudio {
         return beginInputWindow(candidate, pattern: pattern, start: start)
     }
 
+    /// Require a complete mic window on the first scrape check too. Both
+    /// detectors use the saved setup and no audio or frames are recorded.
+    public func beginScrapeCheck(setup: Setup, pattern: GuidedPattern, start: Double) -> Bool {
+        cancelMicComparison()
+        guard pattern.slideStart != nil, setup.trigger == .fused,
+              !setup.zones.contains(where: \.cameraOnly) else { return false }
+        return beginInputWindow(setup, pattern: pattern, start: start)
+    }
+
     /// Reuse the same bounded input window and final route drain as a mic
     /// trial. Both detectors keep the saved threshold and learned floor.
     public func beginSurfaceComparison(setup: Setup, pattern: GuidedPattern, start: Double) -> Bool {

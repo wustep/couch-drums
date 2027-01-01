@@ -1,6 +1,6 @@
 """Compare both mic callback streams on Round 24's aligned PCM, without hardware I/O.
 
-Only detector crossings are scored. No camera, routing, learned floors or playback.
+Only detector crossings are scored. Callers can supply learned floors and camera approach times.
 The two independent references hear the ordinary prefix before each trial.
 """
 import argparse
@@ -23,23 +23,31 @@ DRIVER = r"""
 
 static const char *check(CDKit *kit, const float *x, int n, double rate, int q,
                          double start, double end, float usual, float trial,
+                         float floor, float trialFloor, const double *hints, int nHints,
                          double *times, int capacity, int *counts) {
     CDDetector refs[2] = {0};
     cd_prepare(kit, rate, rate);
     cd_settings(kit, usual, 0, 0, 0, true);
+    cd_strikeFloor(kit, floor);
+    int cursor = 0;
     uint64_t token = 0;
     bool started = false, complete = false;
     for (int i = 0; i < n && !complete; i += q) {
         int len = n-i < q ? n-i : q;
         double t = i/rate, through = t + len/rate;
+        while (cursor < nHints && hints[cursor] <= t) {
+            refs[0].approach = refs[1].approach = hints[cursor];
+            cd_approach(kit, hints[cursor++]);
+        }
         if (!token && through > start) {
-            token = cd_beginMicComparison(kit, trial, 0, start, end);
+            token = cd_beginMicComparison(kit, trial, trialFloor, start, end);
             if (!token) return "could not arm";
         }
         CDOnset expected[2];
         bool pending[2];
         for (int j = 0; j < 2; j++) {
             float level = j && token ? trial : usual;
+            refs[j].strikeFloor = j && token ? trialFloor : floor;
             expected[j] = cd_detect(&refs[j], x+i, len, t, rate, level, 0, 0);
             pending[j] = expected[j].peak > 0 && expected[j].time >= start && expected[j].time < end;
         }
@@ -76,9 +84,11 @@ static const char *check(CDKit *kit, const float *x, int n, double rate, int q,
 }
 
 const char *replay(const float *x, int n, double rate, int q, double start, double end,
-                   float usual, float trial, double *times, int capacity, int *counts) {
+                   float usual, float trial, float floor, float trialFloor,
+                   const double *hints, int nHints, double *times, int capacity, int *counts) {
     CDKit *kit = cd_createEmpty();
-    const char *error = check(kit, x, n, rate, q, start, end, usual, trial, times, capacity, counts);
+    const char *error = check(kit, x, n, rate, q, start, end, usual, trial, floor, trialFloor,
+                              hints, nHints, times, capacity, counts);
     cd_destroy(kit);
     return error;
 }
@@ -91,18 +101,22 @@ def detector(src, scratch):
                     src/"Engine.c", src/"Detector.c", "-o", dest], input=DRIVER.encode(), check=True)
     run = ct.CDLL(str(dest)).replay
     run.argtypes = [ct.c_void_p, ct.c_int, ct.c_double, ct.c_int, ct.c_double, ct.c_double,
-                    ct.c_float, ct.c_float, ct.c_void_p, ct.c_int, ct.c_void_p]
+                    ct.c_float, ct.c_float, ct.c_float, ct.c_float, ct.c_void_p, ct.c_int,
+                    ct.c_void_p, ct.c_int, ct.c_void_p]
     run.restype = ct.c_char_p
     return run
 
 
-def compare(run, pcm, rate, q, cut, end, trial):
+def compare(run, pcm, rate, q, cut, end, trial, floor=0, trial_floor=0, hints=()):
+    hints = np.ascontiguousarray(hints, dtype="f8")
+    if hints.ndim != 1 or not np.all(np.isfinite(hints)) or np.any(np.diff(hints) < 0):
+        raise ValueError("Expected ordered camera approach times")
     x = np.ascontiguousarray(pcm, dtype="f4")
     if x.ndim != 1 or q not in QUANTA or rate <= 0 or not 0 <= cut < end <= len(x)/rate:
         raise ValueError("Expected mono input covering the comparison")
     out = np.empty((2, 2 + int(len(x)/(.012*rate))), dtype="f8")
     counts = np.zeros(2, dtype=np.intc)
-    error = run(x.ctypes.data, len(x), rate, q, cut, end, USUAL, trial,
+    error = run(x.ctypes.data, len(x), rate, q, cut, end, USUAL, trial, floor, trial_floor, hints.ctypes.data, len(hints),
                 out.ctypes.data, out.shape[1], counts.ctypes.data)
     if error:
         raise ValueError(error.decode())

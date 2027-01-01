@@ -4,14 +4,14 @@ import DrumDSP
 /// playback. An occupied window says nothing about which pad was played.
 public struct MicComparison: Equatable, Sendable {
     public struct Responses: Equatable, Sendable {
-        fileprivate let occupied: [Bool]
-        public let extras, restHits: Int
-        public var hits: Int { occupied.filter { $0 }.count }
-        public var prompts: Int { occupied.count }
+        fileprivate let first: [Double?]
+        public let extras, restHits, slideHits: Int
+        public var hits: Int { first.count { $0 != nil } }
+        public var prompts: Int { first.count }
 
         fileprivate init?(pattern: GuidedPattern, times: [Double]) {
-            var windows = [Bool](repeating: false, count: pattern.prompts.count)
-            var next = 0, extra = 0, rest = 0
+            var windows = [Double?](repeating: nil, count: pattern.prompts.count)
+            var next = 0, extra = 0, rest = 0, sliding = 0
             var last = -Double.infinity
             for time in times {
                 guard time >= 0, time < pattern.duration, time > last else { return nil }
@@ -19,35 +19,53 @@ public struct MicComparison: Equatable, Sendable {
                 while next < windows.count && time > pattern.prompts[next].time + pattern.radius {
                     next += 1
                 }
-                if next < windows.count, time >= pattern.prompts[next].time - pattern.radius, !windows[next] {
-                    windows[next] = true
+                if next < windows.count, time >= pattern.prompts[next].time - pattern.radius, windows[next] == nil {
+                    windows[next] = time
                 } else {
                     extra += 1
                 }
-                if let start = pattern.restStart, time >= start { rest += 1 }
+                if let start = pattern.slideStart, time >= start { sliding += 1 }
+                else if let start = pattern.restStart, time >= start { rest += 1 }
             }
-            occupied = windows
+            first = windows
             extras = extra
             restHits = rest
+            slideHits = sliding
         }
     }
 
     public let usual, trial: Responses
+    public let isScrapeCheck: Bool
 
     public init?(pattern: GuidedPattern, usual: [Double], trial: [Double]) {
         guard pattern.freePlayStart == nil, !pattern.prompts.isEmpty,
             let a = Responses(pattern: pattern, times: usual),
             let b = Responses(pattern: pattern, times: trial) else { return nil }
+        isScrapeCheck = pattern.slideStart != nil
         self.usual = a
         self.trial = b
     }
 
     public enum Issue: Equatable, Sendable {
         case lostResponse, extraResponses, moreDuringRest, sameCoverage, sameExtras
+        case differentAttack, moreDuringSlide, noSlideReduction, extraWhileTapping
     }
 
     public func issue(for direction: SensitivityTrial.Direction) -> Issue? {
-        if zip(usual.occupied, trial.occupied).contains(where: { $0 && !$1 }) { return .lostResponse }
+        for (a, b) in zip(usual.first, trial.first) {
+            guard let a else { continue }
+            guard let b else { return .lostResponse }
+            // A later rebound in the same 600 ms window cannot stand in for
+            // the player's light tap. Allow up to 5 ms of threshold movement.
+            if isScrapeCheck && abs(a - b) > 0.005 + 1e-9 { return .differentAttack }
+        }
+        if isScrapeCheck {
+            if trial.slideHits > usual.slideHits { return .moreDuringSlide }
+            if direction == .less && trial.slideHits == usual.slideHits { return .noSlideReduction }
+            if trial.extras - trial.restHits - trial.slideHits > usual.extras - usual.restHits - usual.slideHits {
+                return .extraWhileTapping
+            }
+        }
         if trial.restHits > usual.restHits { return .moreDuringRest }
         if trial.extras > usual.extras { return .extraResponses }
         switch direction {

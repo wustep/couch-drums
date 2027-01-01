@@ -52,7 +52,9 @@ public struct GuidedPattern {
     public let freePlayStart: Double?
     public let repetitions: Int
     public private(set) var restStart: Double?
+    public private(set) var slideStart: Double?
     public var duration: Double {
+        if let slideStart { return slideStart + 3 }
         if let restStart { return restStart + 2 }
         return freePlayStart.map { $0 + 30 } ?? ((prompts.last?.time ?? 0) + 0.8)
     }
@@ -62,6 +64,13 @@ public struct GuidedPattern {
     /// two cues per pad. The first selected pad always gets the first cue.
     public init?(pair first: Zone, and second: Zone) {
         self.init(first, second, order: [0, 1, 0, 1, 0, 0, 1, 1])
+    }
+
+    /// Keep the pair cadence and the entire quiet rest. Sliding gets its
+    /// own unprompted interval so it cannot change the tap score.
+    public init?(scrapeCheck first: Zone, and second: Zone) {
+        self.init(pair: first, and: second)
+        slideStart = duration
     }
 
     /// Preserve the original uniformly alternating exercise for comparison.
