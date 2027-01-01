@@ -76,7 +76,7 @@ struct Render {
         print("Pair controller · availability, first cue and return after relearning verified")
     }
 
-    @MainActor static func sensitivityCheck(_ studio: Studio, lower: Bool, repeatTrial: Bool) {
+    @MainActor static func sensitivityCheck(_ studio: Studio, lower: Bool, repeatTrial: Bool, tied: Bool = false) {
         let a = studio.setup.zones[0], b = studio.setup.zones[1]
         let pair = GuidedPattern(alternating: a, and: b)!
         let original = studio.setup.threshold
@@ -89,8 +89,9 @@ struct Render {
         studio.trySensitivity()
         precondition(studio.checking && studio.activeThreshold == (lower ? original * 2 : original / 2))
         precondition(studio.setup.threshold == original)
+        studio.previewMicComparison(usual: (tied ? pair.prompts : notes).map(\.time), trial: pair.prompts.map(\.time))
         studio.finishCheck(responses: pair.prompts, elapsed: pair.duration)
-        precondition(studio.activeThreshold == original && studio.canSaveTrial)
+        precondition(studio.activeThreshold == original && studio.canSaveTrial != tied)
         precondition(studio.panel == .checkResults)
     }
 
@@ -104,9 +105,21 @@ struct Render {
         precondition(studio.checking && studio.activeThreshold == original / 2)
         studio.finishTake()
         precondition(studio.sensitivityOffer != nil && studio.activeThreshold == original)
+        let pattern = GuidedPattern(alternating: studio.setup.zones[0], and: studio.setup.zones[1])!
+        for lower in [false, true] {
+            sensitivityCheck(studio, lower: lower, repeatTrial: true, tied: true)
+            precondition(studio.sensitivityIssue == .microphone(lower ? .sameExtras : .sameCoverage))
+            studio.saveSensitivity()
+            precondition(studio.setup.threshold == original && !studio.savedTrial)
+        }
+        sensitivityCheck(studio, lower: false, repeatTrial: false)
+        studio.trySensitivity()
+        studio.finishCheck(responses: pattern.prompts, elapsed: pattern.duration)
+        precondition(!studio.canSaveTrial && studio.sensitivityIssue == .incomplete)
         sensitivityCheck(studio, lower: false, repeatTrial: true)
         studio.setup.lookAhead = 0.01
         studio.setup.lookAhead = 0
+        precondition(studio.sensitivityCard == nil)
         studio.saveSensitivity()
         precondition(studio.setup.threshold == original && !studio.savedTrial)
         sensitivityCheck(studio, lower: true, repeatTrial: true)
@@ -116,7 +129,7 @@ struct Render {
         studio.repeatCheck()
         precondition(studio.checking && studio.micTrial == nil && studio.activeThreshold == original * 2)
         studio.finishTake()
-        print("Sensitivity · cancel, restore, stale trial, apply once and repeat verified")
+        print("Sensitivity · same-input ties, missing audio, cancel, stale trial, apply once and repeat verified")
     }
 
     /// Move the intended side three frames before each strike, followed by
@@ -342,8 +355,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "timing-offer", "timing-comparison", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
             {
                 let weak = view.hasSuffix("weak-guide-review")
                 let neutral = view.hasSuffix("pair-guide-review")
@@ -432,7 +445,8 @@ struct Render {
                 let wide = view == "landscape" || view.hasPrefix("wide-")
                 let micReview = view.contains("mic-")
                 if micReview {
-                    sensitivityCheck(studio, lower: view.hasPrefix("small-"), repeatTrial: view.hasSuffix("comparison"))
+                    sensitivityCheck(studio, lower: view.hasPrefix("small-"),
+                                     repeatTrial: !view.hasSuffix("offer"), tied: view.hasSuffix("tie"))
                 }
                 let timingReview = view.contains("timing-")
                 let sheet = micReview || timingReview || view == "pair-review"

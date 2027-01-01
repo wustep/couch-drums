@@ -77,7 +77,7 @@ struct CheckResults: View {
             }
             if let trial = studio.timingTrial ?? studio.timingOffer {
                 timing(trial)
-            } else if let trial = studio.micTrial ?? studio.sensitivityOffer {
+            } else if let trial = studio.sensitivityCard {
                 sensitivity(trial)
             }
             ForEach(report.rows) { row in
@@ -132,6 +132,23 @@ struct CheckResults: View {
         .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
     }
 
+    private func sensitivityMessage(_ issue: SensitivityTrial.Issue) -> String {
+        switch issue {
+        case .incomplete: "The comparison was interrupted. Check again to retry."
+        case .missedPad: "One pad missed more taps than on the first check."
+        case .wrongPad: "One pad had more wrong notes than on the first check."
+        case .moreDuringRest: "More notes played during rest than on the first check."
+        case .moreExtras: "More extra notes played than on the first check."
+        case .noRecovery: "The repeat didn’t recover more correct taps."
+        case .noReduction: "The repeat didn’t reduce extra notes."
+        case .microphone(.sameCoverage): "The usual setting heard the same prompts on this repeat."
+        case .microphone(.sameExtras): "Both settings heard the same number of extra sounds."
+        case .microphone(.lostResponse): "The trial missed a prompt the usual setting heard."
+        case .microphone(.extraResponses): "The trial picked up more extra sounds."
+        case .microphone(.moreDuringRest): "The trial picked up more sounds during rest."
+        }
+    }
+
     private func sensitivity(_ trial: SensitivityTrial) -> some View {
         func percent(_ threshold: Float) -> String {
             var setup = studio.setup
@@ -156,19 +173,28 @@ struct CheckResults: View {
                 } else if !report.finished {
                     Text("Trial ended early. Your previous sensitivity is back.")
                 } else {
-                    Text("Before · \(original.correct) right · \(original.prompts - original.hits) missed · \(original.extras) extra")
+                    Text("First check · \(original.correct) right · \(original.prompts - original.hits) missed · \(original.extras) extra")
                         .monospacedDigit()
-                    if studio.canSaveTrial {
-                        Text("This check went better. Save the change for this setup or choose Done to keep your previous setting.")
+                    if let mic = studio.micComparison {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Mic responses on this repeat").fontWeight(.semibold)
+                            Text("Usual · \(mic.usual.hits)/\(mic.usual.prompts) prompts · \(mic.usual.extras) extra")
+                            Text("Trial · \(mic.trial.hits)/\(mic.trial.prompts) prompts · \(mic.trial.extras) extra")
+                        }.monospacedDigit()
+                    }
+                    if let issue = studio.sensitivityIssue {
+                        Text(sensitivityMessage(issue))
+                        Text("Kept your previous sensitivity.").foregroundStyle(.secondary)
                     } else {
-                        Text("Your previous sensitivity is back. Check again to try a new comparison.")
+                        Text("Save for all pads in this setup, or choose Done to keep your previous setting.")
                     }
                 }
             } else {
                 Text(trial.direction == .more
-                    ? "Repeat the same taps with a more sensitive mic. Listen for extra hits."
-                    : "Repeat the same taps with a less sensitive mic. Check for missed taps.")
-                Text("The trial ends after one check.").foregroundStyle(.secondary)
+                    ? "Repeat the taps with a more sensitive mic. Listen for extra hits."
+                    : "Repeat the taps with a less sensitive mic. Listen for misses.")
+                Text("Both settings will check the same taps. Only the trial plays notes.")
+                    .foregroundStyle(.secondary)
                 trialButton("Try \(direction) sensitivity") { studio.trySensitivity() }
             }
         }

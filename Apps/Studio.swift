@@ -23,6 +23,7 @@ final class Studio: ObservableObject {
             // even if the user later puts the control back in its original position.
             if oldValue != setup {
                 checkEpoch = nil
+                savedTrial = false
                 resetPairTiming()
             }
             if oldValue.id != setup.id || oldValue.zones.map(\.id) != setup.zones.map(\.id) {
@@ -170,7 +171,26 @@ final class Studio: ObservableObject {
     private var originalFocus: (scene: Focus, delivery: Double)?
     private var frameSize: (width: Int, height: Int)?
     @Published private(set) var savedTrial = false
-    private var checkEpoch: UUID?
+    private var checkEpoch: UUID? {
+        didSet { if checkEpoch == nil { stopMicComparison() } }
+    }
+    @Published private(set) var micComparison: MicComparison?
+    private var awaitingMic = false
+
+    private func stopMicComparison() {
+        audio.cancelMicComparison()
+        awaitingMic = false
+    }
+
+    var sensitivityCard: SensitivityTrial? {
+        guard savedTrial || currentCheck else { return nil }
+        return micTrial ?? sensitivityOffer
+    }
+
+    var sensitivityIssue: SensitivityTrial.Issue? {
+        guard currentCheck, micResponsesOnly, let micTrial, let checkReview else { return .incomplete }
+        return micTrial.issue(checkReview, comparison: micComparison)
+    }
     private var currentCheck: Bool {
         canLearn && checkEpoch == epoch
     }
@@ -179,8 +199,7 @@ final class Studio: ObservableObject {
         return SensitivityTrial(report: checkReview, setup: setup)
     }
     var canSaveTrial: Bool {
-        guard !savedTrial, currentCheck, micResponsesOnly, let micTrial, let checkReview else { return false }
-        return micTrial.improved(checkReview)
+        !savedTrial && sensitivityIssue == nil
     }
     var canUseEarlierMotion: Bool {
         guard currentCheck, micResponsesOnly, let timingTrial, let timingComparison,
@@ -193,7 +212,7 @@ final class Studio: ObservableObject {
         return earlierFrames
     }
     var activeThreshold: Float {
-        if checking, let micTrial, checkEpoch == epoch { return micTrial.threshold }
+        if checking, awaitingMic, let micTrial, checkEpoch == epoch { return micTrial.threshold }
         return setup.threshold
     }
     var checkResult: PromptScore? { checkReview?.score }
@@ -451,7 +470,8 @@ final class Studio: ObservableObject {
         #endif
         updateClick()
         var active = setup
-        active.threshold = activeThreshold
+        // During a sensitivity trial the saved detector stays warm.
+        // Only the input callback selects which crossings become notes.
         if cameraFallback { active.trigger = .camera }
         guard audio.configure(active, muted: muted, calibrating: isCalibrating) else {
             checkEpoch = nil
@@ -770,6 +790,20 @@ final class Studio: ObservableObject {
                 self.learn(time, sound)
             }
         }
+        // Once every in-window route has fired, this same poll collects
+        // its played notes before reviewing the check.
+        if awaitingMic {
+            switch audio.pollMicComparison() {
+            case .collecting: break
+            case .invalid:
+                awaitingMic = false
+                finishTake()
+                message = "The mic comparison was interrupted. Check again to retry."
+            case .complete(let comparison):
+                awaitingMic = false
+                micComparison = comparison
+            }
+        }
         while let event = audio.poll() {
             if learningZone != nil || reviewZone != nil { continue }
             guard setup.zones.indices.contains(event.zone) else { continue }
@@ -855,6 +889,12 @@ final class Studio: ObservableObject {
 
     private func updatePractice(_ pattern: GuidedPattern, elapsed: Double) {
         if elapsed >= pattern.duration {
+            // A stopped input or output must never count as a clean rest.
+            if awaitingMic && elapsed < pattern.duration + 0.5 {
+                if promptZone != nil { promptZone = nil }
+                if prompt != "Checking mic…" { prompt = "Checking mic…" }
+                return
+            }
             finishTake()
             return
         }
@@ -898,6 +938,7 @@ final class Studio: ObservableObject {
         if timingTrial != nil { restoreCameraFocus() }
         checkReview = nil
         micTrial = nil
+        micComparison = nil
         timingTrial = nil
         timingOffer = nil
         timingComparison = nil
@@ -987,6 +1028,12 @@ final class Studio: ObservableObject {
     }
     var previewCameraFocus: Focus? { lastFocus }
 
+    func previewMicComparison(usual: [Double], trial: [Double]) {
+        precondition(preview && awaitingMic && micTrial != nil)
+        stopMicComparison()
+        micComparison = MicComparison(pattern: checkPattern!, usual: usual, trial: trial)
+    }
+
     func previewGuideFrame(_ frame: GrayFrame, tap: SurfaceSignature? = nil) {
         precondition(preview && learningZone != nil)
         _ = analyzer.analyze(frame, arrival: frame.time)
@@ -1016,9 +1063,21 @@ final class Studio: ObservableObject {
         timingTrial = timing
         checking = true
         checkPattern = pattern
-        checkStart = hostTime()
         lastPrompt = -1
         configure()
+        // Arm before the first sample of the comparison. The two mic
+        // streams and the displayed prompts use the same host clock.
+        checkStart = hostTime() + (trial == nil ? 0 : 0.1)
+        if let trial {
+            guard checkEpoch == epoch,
+                audio.beginMicComparison(trial, setup: setup, pattern: pattern, start: checkStart)
+            else {
+                finishCheck(responses: [], elapsed: 0)
+                message = "Couldn’t start the mic comparison. Check your audio input and try again."
+                return
+            }
+            awaitingMic = true
+        }
         updatePractice(pattern, elapsed: 0)
     }
     func reviewCheck(_ pattern: GuidedPattern, responses: [Hit], elapsed: Double) {
@@ -1296,6 +1355,10 @@ final class Studio: ObservableObject {
     func finishCheck(responses: [Hit], elapsed: Double, ordinary: [Hit] = []) {
         guard let pattern = checkPattern else { return }
         let wasTimingTrial = timingTrial != nil
+        if awaitingMic || elapsed < pattern.duration {
+            micComparison = nil
+        }
+        stopMicComparison()
         if audio.dropped != dropsAtStart {
             checkEpoch = nil
             message = "Some audio events were lost. Repeat the check before changing your settings."

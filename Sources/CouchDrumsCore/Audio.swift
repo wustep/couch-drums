@@ -247,6 +247,7 @@ public final class DrumAudio {
         }
     }
     public func stop() {
+        cancelMicComparison()
         engine?.stop()
         #if os(iOS)
         if engine != nil {
@@ -364,6 +365,39 @@ public final class DrumAudio {
         focus(setup.zones.indices.first { !setup.zones[$0].cameraOnly }.map { [$0] } ?? [])
         return true
     }
+    private var micCapture: MicCapture?
+
+    /// Keep the ordinary detector warm while trying the other threshold
+    /// and its corresponding learned strike floor on the same input.
+    public func beginMicComparison(
+        _ trial: SensitivityTrial, setup: Setup, pattern: GuidedPattern, start: Double
+    ) -> Bool {
+        cancelMicComparison()
+        guard setup.threshold == trial.original, setup.trigger == .fused,
+            pattern.freePlayStart == nil, !pattern.prompts.isEmpty else { return false }
+        var candidate = setup
+        candidate.threshold = trial.threshold
+        let token = cd_beginMicComparison(dsp, candidate.threshold, candidate.strikeFloor, start, start + pattern.duration)
+        guard token != 0 else { return false }
+        micCapture = MicCapture(token: token, pattern: pattern, start: start)
+        return true
+    }
+
+    /// Call after processSurfaces and before draining the played notes.
+    public func pollMicComparison() -> MicComparison.Progress {
+        guard let progress = micCapture?.drain(dsp, pendingSurface: pendingSurfaces.first?.time)
+        else { return .invalid }
+        if case .collecting = progress { return progress }
+        cancelMicComparison()
+        return progress
+    }
+
+    public func cancelMicComparison() {
+        guard micCapture != nil else { return }
+        cd_cancelMicComparison(dsp)
+        micCapture = nil
+    }
+
     public func observe(_ motion: MotionResult, at arrival: Double) {
         if motion.approach { cd_approach(dsp, arrival) }
     }

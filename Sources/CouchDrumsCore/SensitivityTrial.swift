@@ -36,17 +36,37 @@ public struct SensitivityTrial: Equatable, Sendable {
         threshold = value
     }
 
+    public enum Issue: Equatable, Sendable {
+        case incomplete, missedPad, wrongPad, moreDuringRest, moreExtras, noRecovery, noReduction
+        case microphone(MicComparison.Issue)
+    }
+
     public func improved(_ result: CheckReview) -> Bool {
+        noteIssue(result) == nil
+    }
+
+    /// The audible repeat must beat the first check, and both mic
+    /// settings must have seen the same repeat all the way through rest.
+    public func issue(_ result: CheckReview, comparison: MicComparison?) -> Issue? {
+        guard let comparison, comparison.usual.prompts == result.score.prompts else { return .incomplete }
+        if let issue = comparison.issue(for: direction) { return .microphone(issue) }
+        return noteIssue(result)
+    }
+
+    private func noteIssue(_ result: CheckReview) -> Issue? {
         let before = baseline.score, after = result.score
         guard result.finished, result.restDuration == baseline.restDuration,
             result.rows.map(\.id) == baseline.rows.map(\.id),
-            result.rows.map(\.prompts) == baseline.rows.map(\.prompts),
-            zip(result.rows, baseline.rows).allSatisfy({ $0.missed <= $1.missed && $0.wrong <= $1.wrong }),
-            after.extras <= before.extras, result.restHits <= baseline.restHits
-        else { return false }
+            result.rows.map(\.prompts) == baseline.rows.map(\.prompts)
+        else { return .incomplete }
+        let pads = zip(result.rows, baseline.rows)
+        if pads.contains(where: { $0.missed > $1.missed }) { return .missedPad }
+        if pads.contains(where: { $0.wrong > $1.wrong }) { return .wrongPad }
+        if result.restHits > baseline.restHits { return .moreDuringRest }
+        if after.extras > before.extras { return .moreExtras }
         switch direction {
-        case .more: return after.hits > before.hits && after.correct > before.correct
-        case .less: return after.extras < before.extras
+        case .more: return after.hits > before.hits && after.correct > before.correct ? nil : .noRecovery
+        case .less: return after.extras < before.extras ? nil : .noReduction
         }
     }
 }

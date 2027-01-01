@@ -56,6 +56,20 @@ bool cd_reboundScene(CDKit *s, CDRoute played, int originalZone, CDRoute fallbac
 bool cd_focus(CDKit *s, CDRoute primary, CDRoute secondary);
 bool cd_play(CDKit *s, CDRoute route, int velocity, double time);
 bool cd_poll(CDKit *s, CDEvent *event);
+// One control thread starts, cancels and drains comparisons. Keep the saved
+// settings configured. The trial plays on native slices overlapping
+// [start,end) in input host seconds. Only crossings inside the window
+// count. Superseding an attempt invalidates its token.
+enum { CDMicStarted, CDMicUsual, CDMicTrial, CDMicComplete };
+typedef struct { uint64_t token; double time; int kind; } CDMicComparisonEvent;
+// A nonzero token is pending until both markers arrive. Recheck validity
+// before scoring. Completion covers input only, not delayed output notes.
+uint64_t cd_beginMicComparison(CDKit *s, float threshold, float floor, double start, double end);
+void cd_cancelMicComparison(CDKit *s);
+bool cd_micComparisonValid(const CDKit *s, uint64_t token);
+bool cd_readMicComparison(CDKit *s, CDMicComparisonEvent *event);
+// After CDMicComplete, check pending routes before polling note events.
+bool cd_micRoutesDrained(const CDKit *s);
 // One bar of manual pad commands. Arm and clear are ordered with strikes.
 enum { CDLoopIdle, CDLoopArmed, CDLoopRecording, CDLoopPlaying };
 typedef struct { int phase, count; bool full; double progress; } CDLoopStatus;
