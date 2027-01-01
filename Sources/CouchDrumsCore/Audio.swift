@@ -552,6 +552,10 @@ public final class DrumAudio {
     }
     public var probeTime: Double { cd_probeTime(dsp) }
     public func probe(trigger: Bool = false) { cd_probe(dsp, trigger) }
+    /// Check before draining played notes, after input has crossed the end of a take.
+    public var recordingRoutesDrained: Bool {
+        pendingSurfaces.isEmpty && cd_micRoutesDrained(dsp)
+    }
     public func record(_ enabled: Bool) { cd_record(dsp, enabled) }
     public func drain(_ write: (Double, UnsafeBufferPointer<Float>, UnsafeBufferPointer<Float>) throws -> Void)
         rethrows

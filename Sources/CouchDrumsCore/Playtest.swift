@@ -119,12 +119,22 @@ public struct RecordedStrike: Codable, Equatable, Sendable {
     public let peak: Float
 }
 
+/// Planned pair and observed replies. Keep the requested pads even if
+/// recording stops before either of their prompt windows closes.
+public struct RecordedPair: Codable, Sendable {
+    public let first, second: String
+    public let restStart, plannedDuration: Double
+    public let restHits: Int
+    public let complete: Bool
+}
+
 public struct PlaytestMetadata: Codable, Sendable {
     public var duration: Double
     public var freePlayStart: Double?
     public var missedQueueWrites: Int
     public var events: [RecordedStrike]
     public var score: PromptScore
+    public var pair: RecordedPair?
 }
 
 extension Replay {

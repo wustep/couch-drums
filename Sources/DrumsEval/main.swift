@@ -22,6 +22,7 @@ let usage = """
     couch-drums-eval ceiling MOVIE ROUTES.json
     couch-drums-eval tapping WEBM LABELS.json
     couch-drums-eval guided-check NEW_DIRECTORY
+    couch-drums-eval pair-check NEW_DIRECTORY [--quantum 32|64]
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
     couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control|home|indoor|continuous [DIRECTORY]
     couch-drums-eval multi-limb DIRECTORY [--ensemble] [--quantum 32|64]   # frozen guide and scored suffix, four delays
@@ -302,6 +303,19 @@ do {
         } else {
             try evaluate(data, split: split, parts: parts)
         }
+    #if CURRENT_REPLAY
+    case "pair-check" where args.count == 2 || (args.count == 4 && args[2] == "--quantum"):
+        let url = URL(fileURLWithPath: args[1])
+        guard let size = Int(option("--quantum") ?? "64"), [32, 64].contains(size) else { throw BenchError.invalid }
+        let taps = try Synthetic.recordPair(at: url, quantum: size)
+        let replay = try Replay(url: url)
+        guard let play = replay.session.playtest, play.pair?.complete == true,
+              replay.session.labels.map(\.zone) == taps.map(\.zone), taps.count == 8,
+              zip(taps, replay.session.labels).allSatisfy({ abs($0.time - $1.time) <= 0.0041 })
+        else { throw BenchError.invalid }
+        print("Generated pair · \(play.score.correct)/8 prompts correct · \(play.score.extras) extra")
+        try evaluate(replay)
+    #endif
     case "guided-check" where args.count == 2:
         let url = URL(fileURLWithPath: args[1])
         let taps = try Synthetic.recordGuided(at: url)
@@ -318,6 +332,17 @@ do {
         let replay = try Replay(url: URL(fileURLWithPath: args[1]))
         if let play = replay.session.playtest {
             print("Playtest · \(play.score.prompts) prompts · \(play.missedQueueWrites) missed queue writes")
+            #if CURRENT_REPLAY
+            if let pair = play.pair {
+                let status = pair.complete ? "Recorded pair" : "Partial pair"
+                print("\(status) · \(play.score.correct)/\(play.score.prompts) closed prompts correct at input · " +
+                      "\(play.score.extras) extra · \(pair.restHits) during rest")
+                print("Replay scores below use suggested mic labels. Verify them against the recording.")
+                if replay.session.setup.useSurfaceAudio == true {
+                    print("Recorded notes include surface audio. Offline session replay uses camera choices.")
+                }
+            }
+            #endif
             if play.freePlayStart != nil { print("Unlabelled free play excluded from scoring.") }
         }
         try evaluate(replay.promptedSection())

@@ -259,7 +259,15 @@ struct Console: View {
             VStack(alignment: .leading, spacing: 2) {
                 if studio.guiding {
                     Text("Recording camera and mic").font(.subheadline.bold())
-                    Text(studio.freePlaying ? "Play freely. Finish to save early." : "Six taps per zone, then 30s of free play")
+                    Text(studio.recordingPair ? "Eight taps, then two seconds of rest"
+                        : studio.freePlaying ? "Play freely. Finish to save early." : "Six taps per zone, then 30s of free play")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if let play = studio.savedPair, let pair = play.pair {
+                    Text(pair.complete ? "Pair saved · \(play.score.correct)/8 correct" : "Partial pair saved")
+                        .font(.subheadline.bold())
+                    Text(studio.exportingMovie ? "Preparing Review.mov…"
+                        : pair.complete ? "\(play.score.extras) extra · \(pair.restHits) during rest"
+                        : "\(play.score.prompts)/8 prompts finished · Repeat for a full score")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("Saved · \(studio.savedLabels ?? 0) suggested labels").font(.subheadline.bold())

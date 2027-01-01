@@ -400,7 +400,57 @@ struct Render {
         return learned
     }
 
+    @MainActor static func verifyPairRecording() throws -> (PlaytestMetadata, PlaytestMetadata) {
+        let temp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let studio = Studio(previewSetup: .tablePair, padDirectory: temp)
+        studio.live = true
+        studio.videoReady = true
+        studio.preferences.countIn = true
+        studio.recordPair("snare", "snare")
+        studio.recordPair("snare", "missing")
+        studio.beginPair("snare", "hiHat")
+        precondition(studio.checking && studio.previewRecording == nil)
+        studio.finishTake()
+        precondition(!FileManager.default.fileExists(atPath: temp.path))
+        studio.recordPair("snare", "hiHat")
+        let take = studio.previewRecording!
+        precondition(studio.guiding && studio.recordingPair && !studio.checking && !studio.countingIn)
+        precondition(take.pattern.duration == 9.9 && studio.promptZone == 1)
+        studio.beginPair("hiHat", "snare")
+        precondition(studio.previewRecording === take && !studio.checking)
+        let gray = GrayFrame(width: 4, height: 4, pixels: Array(0..<16), time: take.start + 0.1)
+        try take.append(gray)
+        [Float](repeating: 0, count: 115200).withUnsafeBufferPointer { take.append(time: take.start, pcm: $0) }
+        studio.finishTake()
+        let partial = studio.savedPair!
+        precondition(partial.score.prompts == 1 && partial.pair?.complete == false && !studio.recordingPair)
+        precondition(!studio.busy && studio.savedLabels == 0)
+        let saved = try Session.read(studio.lastTake!)
+        precondition(saved.source == "pair" && saved.playtest?.freePlayStart == nil)
+        studio.beginTake()
+        precondition(studio.countingIn && !studio.recordingPair && studio.savedPair == nil)
+        studio.finishTake()
+        studio.preferences.countIn = false
+        studio.beginTake()
+        precondition(studio.previewRecording?.pattern.freePlayStart != nil && !studio.recordingPair)
+        studio.finishTake()
+        precondition(!studio.guiding && studio.message != nil)
+        studio.beginPair("snare", "hiHat")
+        precondition(studio.checking && !studio.guiding && studio.previewRecording == nil)
+        studio.finishTake()
+        let url = temp.appending(path: "Generated.drumsession")
+        _ = try Synthetic.recordPair(at: url, quantum: 32, skipping: [3])
+        let full = try Session.read(url).playtest!
+        precondition(full.pair?.complete == true && full.score.correct == 7 && full.score.prompts == 8)
+        print("Pair recording · check privacy, invalid pads, count-in, partial save and recovery verified")
+        return (full, partial)
+    }
+
     @MainActor static func main() throws {
+        let pairTakes = try verifyPairRecording()
+        let temp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
         verifyLoopControls()
         try verifyTiming()
         verifySensitivity()
@@ -426,7 +476,7 @@ struct Render {
                     Point($0.x * 1534 / Double(frame.width), $0.y * 718 / Double(frame.height))
                 }
             }
-            let studio = Studio(previewSetup: setup)
+            let studio = Studio(previewSetup: setup, padDirectory: temp)
             studio.live = true
             studio.videoReady = true
             studio.previewImage = frame
@@ -453,8 +503,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
             {
                 let weak = view.hasSuffix("weak-guide-review")
                 let neutral = view.hasSuffix("pair-guide-review")
@@ -480,9 +530,11 @@ struct Render {
                     finding: weak ? .weak(2) : .conflict(5), reviewed: 6) : nil
                 studio.guideTaps = reviewing ? 6 : view == "guide" ? 3 : 0
                 let connect = view == "connect" || view == "paired"
-                let settings = ["settings", "practice", "ensemble"].contains(view) || connect || view.contains("camera")
+                studio.previewPairOptions = view.hasSuffix("pair-options")
+                let settings = ["settings", "practice", "ensemble"].contains(view) || connect
+                    || view.contains("camera") || studio.previewPairOptions
                 studio.setup.ensemble = view == "ensemble" ? true : nil
-                let page: StudioSettings.Page = connect ? .connect : view == "practice" ? .practice
+                let page: StudioSettings.Page = connect ? .connect : view == "practice" || studio.previewPairOptions ? .practice
                     : view == "ensemble" ? .playing : view.contains("camera") ? .camera : .audio
                 // Synthetic responses are only used to lay out preview states.
                 let demo = GuidedPattern(playtest: setup, quick: true)
@@ -548,6 +600,13 @@ struct Render {
                 }
                 studio.preferences.padResponse = !manual ? .fixed : view == "center" ? .center : .height
                 let wide = view == "landscape" || view.hasPrefix("wide-")
+                let pairTake = view.hasSuffix("pair-take")
+                if pairTake {
+                    studio.recordPair("snare", "hiHat")
+                    precondition(studio.recordingPair)
+                } else if view.hasSuffix("pair-saved") || view.hasSuffix("pair-partial") {
+                    studio.previewRecordedPair(view.hasSuffix("pair-saved") ? pairTakes.0 : pairTakes.1)
+                }
                 let pairCue = view.hasSuffix("pair-ready") || view.hasSuffix("pair-tap")
                 if pairCue {
                     let first = setup.zones.first { $0.id == "snare" }!
@@ -600,7 +659,8 @@ struct Render {
                     fileURLWithPath:
                         "build/screenshots/r10-\(phone ? "ios" : "mac")-\(view).png")
                 try png.write(to: url)
-                if pairCue { studio.finishTake() }
+                if pairCue || pairTake { studio.finishTake() }
+                if pairTake { studio.message = nil }
                 print(url.path)
             }
         }

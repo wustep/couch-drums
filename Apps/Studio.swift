@@ -257,6 +257,8 @@ final class Studio: ObservableObject {
     var tapPrompt: Bool { prompt.hasPrefix("Tap ·") }
     var returningToCheck: Bool { afterLearning != nil }
     @Published var savedLabels: Int?
+    @Published private(set) var savedPair: PlaytestMetadata?
+    var recordingPair: Bool { recorder?.pattern.restStart != nil }
     @Published var exportingMovie = false
     @Published var freePlaying = false
     private var checkPattern: GuidedPattern?
@@ -487,7 +489,8 @@ final class Studio: ObservableObject {
         } catch { message = error.localizedDescription }
     }
     private func updateClick() {
-        let enabled = (metronome || countingIn) && !checking && !isCalibrating && !testingLatency && !testingEcho
+        let enabled = (metronome || countingIn) && !checking && !recordingPair && !isCalibrating
+            && !testingLatency && !testingEcho
         if !showingBeatGuide && !beatGuide.offsets.isEmpty { beatGuide = BeatGuide() }
         audio.controls(preferences, metronome: enabled)
     }
@@ -861,7 +864,11 @@ final class Studio: ObservableObject {
                 if prompt != next { prompt = next }
             }
         }
-        if learningZone != nil || setup.useSurfaceAudio == true || tryingSurfaceAudio {
+        // A previous guide can leave a completed impact queued after its
+        // generation changes. Discard it before testing for an empty route queue.
+        if learningZone != nil || setup.useSurfaceAudio == true || tryingSurfaceAudio
+            || recordingPair || awaitingMic
+        {
             var route = setup
             if tryingSurfaceAudio { route.useSurfaceAudio = true }
             audio.processSurfaces(route, now: hostTime(), learning: learningZone != nil,
@@ -883,6 +890,10 @@ final class Studio: ObservableObject {
                 micComparison = comparison
             }
         }
+        // Confirm input coverage on a prior drain, then empty the played-note
+        // queue after the last delayed route. Never claim a silent rest on timeout.
+        let pairDrained = recordingPair && recorder?.capturedPairEnd(inputFrames: audio.inputFrames) == true
+            && audio.recordingRoutesDrained
         while let event = audio.poll() {
             if learningZone != nil || reviewZone != nil { continue }
             guard setup.zones.indices.contains(event.zone) else { continue }
@@ -960,7 +971,17 @@ final class Studio: ObservableObject {
         }
         if let recorder {
             audio.drain { recorder.append(time: $0, pcm: $1, reference: $2, slope: $3) }
-            updatePractice(recorder.pattern, elapsed: hostTime() - recorder.start)
+            let elapsed = hostTime() - recorder.start
+            if recordingPair && elapsed >= recorder.pattern.duration {
+                if pairDrained || elapsed >= recorder.pattern.duration + 0.5 {
+                    finishRecording(routesDrained: pairDrained)
+                } else if prompt != "Finishing…" {
+                    promptZone = nil
+                    prompt = "Finishing…"
+                }
+            } else {
+                updatePractice(recorder.pattern, elapsed: elapsed)
+            }
         } else if let checkPattern {
             updatePractice(checkPattern, elapsed: hostTime() - checkStart)
         }
@@ -1011,6 +1032,7 @@ final class Studio: ObservableObject {
     func dismissResult() {
         clearCheck()
         savedLabels = nil
+        savedPair = nil
         dismissPadResult()
     }
     private func clearCheck() {
@@ -1120,6 +1142,15 @@ final class Studio: ObservableObject {
         return choice
     }
     #if RENDER_SNAPSHOTS
+    var previewRecording: SessionRecorder? { recorder }
+    var previewPairOptions = false
+    func previewRecordedPair(_ play: PlaytestMetadata) {
+        precondition(preview && play.pair != nil)
+        savedPair = play
+        savedLabels = play.score.prompts
+        lastTake = URL(fileURLWithPath: "/preview.drumsession")
+    }
+
     func previewDelivery(waiting: Bool, timestamps: Bool = true) {
         precondition(preview)
         resetDelivery()
@@ -1456,6 +1487,16 @@ final class Studio: ObservableObject {
         }
     }
     func beginTake() {
+        beginRecording(pair: nil)
+    }
+
+    func recordPair(_ first: String, _ second: String) {
+        guard first != second, setup.zones.contains(where: { $0.id == first }),
+            setup.zones.contains(where: { $0.id == second }) else { return }
+        beginRecording(pair: .pair(first: first, second: second))
+    }
+
+    private func beginRecording(pair: SessionRecorder.Exercise?) {
         guard canRecord else { return }
         // Session recordings must reproduce with the saved setup.
         resetPairTiming()
@@ -1463,6 +1504,11 @@ final class Studio: ObservableObject {
         tutorial = nil
         panel = nil
         guiding = true
+        if let pair {
+            recordTake(pair: pair)
+            configure()
+            return
+        }
         configure()
         if preferences.countIn {
             countingIn = true
@@ -1472,20 +1518,21 @@ final class Studio: ObservableObject {
             recordTake()
         }
     }
-    private func recordTake() {
+    private func recordTake(pair: SessionRecorder.Exercise? = nil) {
         prompt = ""
         do {
             let stamp = Date().ISO8601Format().replacingOccurrences(of: ":", with: "-")
-            let name = "Playtest-\(stamp)-\(UUID().uuidString.prefix(6)).drumsession"
-            let url = URL.documentsDirectory.appending(path: "Couch Drums").appending(
-                path: name, directoryHint: .isDirectory)
+            let prefix = pair == nil ? "Playtest" : "Pair"
+            let name = "\(prefix)-\(stamp)-\(UUID().uuidString.prefix(6)).drumsession"
+            let url = padDirectory.appending(path: name, directoryHint: .isDirectory)
             recorder = try SessionRecorder(
                 at: url, setup: setup, rate: audio.rate, start: hostTime(), quantum: audio.inputFrames,
-                tempo: preferences.countIn ? preferences.bpm : nil, playtest: true)
+                exercise: pair ?? .playtest(tempo: preferences.countIn ? preferences.bpm : nil))
             dropsAtStart = audio.dropped
             audio.record(true)
             guiding = true
             lastPrompt = -1
+            if let recorder, pair != nil { updatePractice(recorder.pattern, elapsed: 0) }
         } catch { endFailedRecording(error) }
     }
     private func endFailedRecording(_ error: Error) {
@@ -1544,6 +1591,9 @@ final class Studio: ObservableObject {
             finishCheck(responses: responses, elapsed: hostTime() - checkStart, ordinary: ordinaryResponses)
             return
         }
+        finishRecording(routesDrained: false)
+    }
+    private func finishRecording(routesDrained: Bool) {
         defer { configure() }
         promptZone = nil
         prompt = ""
@@ -1563,9 +1613,13 @@ final class Studio: ObservableObject {
         recorder = nil
         do {
             let missed = max(0, audio.dropped - dropsAtStart)
-            let session = try take.finish(missedQueueWrites: missed)
+            let session = try take.finish(missedQueueWrites: missed, routesDrained: routesDrained)
+            savedPair = session.playtest?.pair == nil ? nil : session.playtest
             lastTake = take.url
             savedLabels = session.labels.count
+            #if RENDER_SNAPSHOTS
+            if preview { return }
+            #endif
             exportingMovie = true
             let folder = take.url
             Task { @MainActor [weak self] in

@@ -272,6 +272,7 @@ struct StudioSettings: View {
     @State private var taps = TapTempo()
     @State private var firstPad: String?
     @State private var secondPad: String?
+    @State private var confirmPairRecording = false
     @State private var copied = false
     @State private var scanning = false
     @State private var resumeLive = false
@@ -415,7 +416,12 @@ struct StudioSettings: View {
             case .audio: audio
             case .camera: camera
             case .playing: playing
-            case .practice: practice
+            case .practice:
+                #if RENDER_SNAPSHOTS
+                if studio.previewPairOptions { pairCheck } else { practice }
+                #else
+                practice
+                #endif
             case .connect: connect
             }
             if compact && page == .connect { footer }
@@ -879,8 +885,17 @@ struct StudioSettings: View {
                 action("Start pair check", "arrow.left.arrow.right") {
                     studio.beginPair(first.id, second.id)
                 }.disabled(!studio.canRecord)
+                rule
+                action("Record pair…", "record.circle") { confirmPairRecording = true }
+                    .disabled(!studio.canRecord)
+                    .confirmationDialog("Record this pair?", isPresented: $confirmPairRecording, titleVisibility: .visible) {
+                        Button("Record camera and mic") { studio.recordPair(first.id, second.id) }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Save about 10 seconds of camera and microphone input, prompts and played notes to Couch Drums on this device. The click pauses and earlier motion turns off.")
+                    }
             }
-            Text("Go live with the mic. Alternate for four taps, then tap each pad twice in a row. Rest for two seconds. No recording is saved.")
+            Text("Go live with the mic. Alternate four taps, double each pad, then rest for two seconds. Only Record pair saves camera and mic input.")
                 .font(.caption).foregroundStyle(dim)
             if PairTimingTrial.supports(studio.setup), studio.earlierFrames == nil {
                 Text("If both pads consistently trigger each other, you may get a second check using earlier motion.")
