@@ -33,7 +33,7 @@ Labels come from the known order, never from the pad the app chose. A phrase is 
 
 ## Limits
 
-- It measures pad choice only. A phrase with a missed tap gets no labels, so missed taps cannot be counted here.
+- It measures pad choice only. A phrase with the wrong number of taps gets no labels, so missed taps cannot be counted here. A missed tap plus an extra sound still adds up to eight and would be labelled wrongly, so look at the taps before trusting a badly scored phrase.
 - It assumes you played the order shown. One missed tap and one stray sound can still cancel out. Check the saved review movie if a score looks odd.
 - Takes contain camera and mic input. They stay on the device unless you share them.
 

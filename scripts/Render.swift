@@ -811,6 +811,46 @@ struct Render {
         print("Guide help · patience, one step, carrying on, next pad and cancel verified")
     }
 
+    @MainActor static func verifyMicStops() {
+        let studio = Studio(previewSetup: .tablePair)
+        func goLive() {
+            studio.live = true
+            studio.videoReady = true
+            studio.message = nil
+        }
+        goLive()
+        let now = studio.previewNow
+        studio.previewHeardThrough = -.infinity
+        studio.previewPoll(micStarted: now)
+        precondition(studio.live, "A mic gets time to start")
+        studio.previewPoll(micStarted: now - 11)
+        precondition(!studio.live && studio.message?.hasPrefix("The mic stopped") == true)
+        goLive()
+        studio.previewHeardThrough = now
+        studio.previewPoll(micStarted: now - 11)
+        precondition(studio.live && studio.message == nil, "New sound keeps play going")
+        studio.previewHeardThrough = -.infinity
+        studio.previewPoll(micStarted: now - 11)
+        precondition(!studio.live, "Resetting the mic clock is not sound")
+        goLive()
+        studio.previewHeardThrough = nil
+        studio.previewPoll(micStarted: now - 11)
+        precondition(studio.live, "Camera-only play has no mic to lose")
+
+        // A rest the mic did not hear is not a quiet rest.
+        let pair = studio.setup.zones
+        let pattern = GuidedPattern(pair: pair[0], and: pair[1])!
+        for (lost, kept) in [(0.1, true), (1.5, false)] {
+            studio.message = nil
+            studio.beginPair(pair[0].id, pair[1].id)
+            studio.previewHeardThrough = studio.previewCheckStart + pattern.duration - lost
+            studio.finishCheck(responses: pattern.prompts, elapsed: pattern.duration)
+            precondition((studio.checkReview != nil) == kept && (studio.message == nil) == kept)
+            precondition(!studio.checking)
+        }
+        print("Mic · start-up, stopped input, camera-only play and unheard rest verified")
+    }
+
     @MainActor static func verifyFastCheck() {
         let studio = Studio(previewSetup: .tablePair)
         let pads = studio.setup.zones.map(\.id)
@@ -1099,6 +1139,7 @@ struct Render {
         verifySetupCoach(learned: learnedPair[0].visual!)
         verifyGuideHelp()
         verifyFastCheck()
+        verifyMicStops()
         let timingOffer = guideTimingStudio().guideTimingOffer
         let labels = URL(fileURLWithPath: "eval/labels/couch-drums-labels.json")
         let hits = try JSONDecoder().decode([Hit].self, from: Data(contentsOf: labels))

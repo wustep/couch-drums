@@ -189,14 +189,14 @@ public final class SessionRecorder {
     private var session: Session
     private var mic: [Float] = [], speaker: [Float] = [], slopes: [Float] = []
     private let frames: FileHandle
-    private let draft: PairDraft?
+    private let draft: Draft
     /// Set for a take that ends with the fast phrases, in playing order.
     public private(set) var phrasePads: [String]?
     private var events = [RecordedStrike]()
 
-    /// A pair can be stopped before the first frame. Keep unfinished media
+    /// A take can fail or be stopped before the first frame. Keep unfinished media
     /// out of Documents and publish the whole directory in a single move.
-    private final class PairDraft {
+    private final class Draft {
         let root: URL
         var folder: URL { root.appending(path: "take", directoryHint: .isDirectory) }
 
@@ -221,6 +221,13 @@ public final class SessionRecorder {
 
     private struct InvalidPair: LocalizedError {
         var errorDescription: String? { "Choose two different pads from the current setup." }
+    }
+
+    private struct NothingCaptured: LocalizedError {
+        let camera: Bool
+        var errorDescription: String? {
+            "No \(camera ? "sound" : "camera picture") was captured, so nothing was saved. Try recording again."
+        }
     }
 
     private var interruptedInput = false
@@ -266,10 +273,9 @@ public final class SessionRecorder {
             pattern = plan
         }
         session.prompts = pattern.prompts
-        draft = pattern.restStart == nil && phrasePads == nil ? nil : try PairDraft(destination: url)
-        let folder = draft?.folder ?? url
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appendingPathComponent("camera.gray")
+        draft = try Draft(destination: url)
+        try FileManager.default.createDirectory(at: draft.folder, withIntermediateDirectories: true)
+        let file = draft.folder.appendingPathComponent("camera.gray")
         try Data().write(to: file)
         frames = try FileHandle(forWritingTo: file)
     }
@@ -286,7 +292,10 @@ public final class SessionRecorder {
             session.width = frame.width
             session.height = frame.height
         }
-        guard frame.width == session.width && frame.height == session.height else { return }
+        // A frame without a usable camera time carries its later arrival time, so the next
+        // one can appear to go back. Times out of order would make the whole take unreadable.
+        guard frame.width == session.width && frame.height == session.height,
+            frame.time - start >= session.frameTimes.last ?? 0 else { return }
         try frames.write(contentsOf: Data(frame.pixels))
         session.frameTimes.append(frame.time - start)
         session.frameArrivals?.append(max(frame.time, arrival ?? frame.time) - start)
@@ -344,7 +353,7 @@ public final class SessionRecorder {
     public func finish(missedQueueWrites: Int = 0, routesDrained: Bool = false,
                        fast: FastCheck? = nil) throws -> Session {
         try frames.close()
-        guard !session.frameTimes.isEmpty, !mic.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        guard !session.frameTimes.isEmpty, !mic.isEmpty else { throw NothingCaptured(camera: !session.frameTimes.isEmpty) }
         session.labels = pattern.labels(mic: mic, rate: session.rate)
         if pattern.freePlayStart != nil || pattern.restStart != nil {
             let duration = Double(mic.count) / session.rate
@@ -370,14 +379,14 @@ public final class SessionRecorder {
                     complete: review.finished && routesDrained && !interruptedInput && missedQueueWrites == 0)
             }
         }
-        let folder = draft?.folder ?? url
+        let folder = draft.folder
         try mic.withUnsafeBytes { try Data($0).write(to: folder.appendingPathComponent("mic.f32")) }
         try speaker.withUnsafeBytes { try Data($0).write(to: folder.appendingPathComponent("speaker.f32")) }
         if slopes.contains(where: \.isFinite) {
             try slopes.withUnsafeBytes { try Data($0).write(to: folder.appendingPathComponent("slope.f32")) }
         }
         try session.save(at: folder)
-        if let draft { try FileManager.default.moveItem(at: draft.folder, to: url) }
+        try FileManager.default.moveItem(at: folder, to: url)
         return session
     }
 }

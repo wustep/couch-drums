@@ -155,6 +155,8 @@ public final class DrumAudio {
     }
     #endif
     public var dropped: Int { Int(cd_dropped(dsp)) }
+    /// Host time up to which the mic has been heard. It stops advancing if input stops.
+    public var heardThrough: Double { cd_inputThrough(dsp) }
     public var echo: (delay: Double, gain: Float)? {
         let delay = cd_echo(dsp)
         return delay > 0 ? (delay, cd_echoGain(dsp)) : nil

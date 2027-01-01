@@ -247,7 +247,7 @@ CDKit *cd_createEmpty(void) {
     s->probeIndex = 480;
     s->master=1; s->refractory=.016; s->countCommand=-1; s->clickIndex=480;
     s->focus=(Command){.chord={{.zone=-1},{.zone=-1},{.zone=-1}}};
-    s->inputRate=s->outputRate=48000;
+    s->inputRate=s->outputRate=48000; s->inputThrough=-INFINITY;
     cd_settings(s,.018,.004,.18,0,true);
     return s;
 }
@@ -512,6 +512,7 @@ bool cd_micRoutesDrained(const CDKit *s) {
            s->commandsPos.head==s->commandsPos.tail &&
            s->attacksPos.head==s->attacksPos.tail;
 }
+double cd_inputThrough(const CDKit *s) { return atomic_load_explicit(&s->inputThrough,memory_order_acquire); }
 bool cd_midiFence(const CDKit *s, double end, bool requireMic, CDMIDIFence *fence) {
     if (requireMic && !(atomic_load_explicit(&s->inputThrough,memory_order_acquire)>=end)) return false;
     if (s->impactsPos.head!=s->impactsPos.tail) return false;

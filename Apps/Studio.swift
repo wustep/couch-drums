@@ -93,6 +93,7 @@ final class Studio: ObservableObject {
     var guideTarget: Int? { learningZone ?? upcomingPad ?? reviewZone }
     @Published var firstRun = false
     private var watchdog = FrameWatchdog()
+    private var micWatchdog = FrameWatchdog(), lastHeard = -Double.infinity
     @Published var metronome = false
     @Published var beatGuide = BeatGuide()
     var showingBeatGuide: Bool {
@@ -850,6 +851,7 @@ final class Studio: ObservableObject {
         frameSize = nil
         let token = epoch
         watchdog.start(at: hostTime())
+        if audio.hasInput { micWatchdog.start(at: hostTime()) }
         generation = analyzer.reset(setup)
         videoReady = false
         availableDevices = DrumCamera.devices
@@ -875,6 +877,7 @@ final class Studio: ObservableObject {
         afterLearning = nil
         epoch = UUID()
         watchdog.stop()
+        micWatchdog.stop()
         if tutorial == .outlines && editing { stopEditing() }
         tutorial = nil
         coached = false
@@ -996,6 +999,13 @@ final class Studio: ObservableObject {
             do { try recorder.append(frame, arrival: arrival) } catch { endFailedRecording(error) }
         }
     }
+    /// When the mic was last heard. Nil without a mic.
+    private var heardThrough: Double? {
+        #if RENDER_SNAPSHOTS
+        if preview { return previewHeardThrough }
+        #endif
+        return audio.hasInput ? audio.heardThrough : nil
+    }
     private func poll() {
         if let originalFocus, hostTime() - originalFocus.delivery >= 0.15 { restoreCameraFocus() }
         if looping {
@@ -1008,6 +1018,15 @@ final class Studio: ObservableObject {
             if watchdog.stalled(at: now) {
                 interrupt("No camera frames arrived. Check your camera, then tap Go live.")
                 return
+            }
+            if let heard = heardThrough {
+                // Going live again resets the clock, which is not sound.
+                if heard != lastHeard && heard.isFinite { micWatchdog.received(at: now) }
+                lastHeard = heard
+                if micWatchdog.stalled(at: now) {
+                    interrupt("The mic stopped sending sound. Tap Go live to reconnect.")
+                    return
+                }
             }
             updateDelivery(at: now)
         }
@@ -1379,6 +1398,13 @@ final class Studio: ObservableObject {
         return choice
     }
     #if RENDER_SNAPSHOTS
+    var previewHeardThrough: Double?
+    func previewPoll(micStarted: Double? = nil) {
+        if let micStarted { micWatchdog.start(at: micStarted) }
+        poll()
+    }
+    var previewCheckStart: Double { checkStart }
+    var previewNow: Double { hostTime() }
     var previewRecording: SessionRecorder? { recorder }
     func previewMIDIRender(submitFrame: Bool = true, pollEvents: Bool = true) {
         precondition(preview)
@@ -1998,11 +2024,19 @@ final class Studio: ObservableObject {
             checkEpoch = nil
             message = "The mic didn’t cover the full check. Check again to retry."
         }
+        // Half a second covers a slow wireless mic.
+        let unheard = heardThrough.map { $0 < checkStart + min(elapsed, pattern.duration) - 0.5 } ?? false
+        if unheard {
+            checkEpoch = nil
+            message = "The mic didn’t cover the full check. Check again to retry."
+        }
         if audio.dropped != dropsAtStart {
             checkEpoch = nil
             message = "Some audio events were lost. Repeat the check before changing your settings."
         }
-        if verifyWindow, let rest = pattern.restStart, elapsed >= rest,
+        if unheard {
+            clearCheck()
+        } else if verifyWindow, let rest = pattern.restStart, elapsed >= rest,
             micComparison == nil || checkEpoch != epoch
         {
             // Wall time alone cannot verify a quiet rest or slide. An

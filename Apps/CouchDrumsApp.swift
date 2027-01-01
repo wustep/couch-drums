@@ -305,9 +305,12 @@ struct Console: View {
     }
 
     private var recording: some View {
-        HStack(spacing: 8) {
-            Image(systemName: studio.guiding ? "record.circle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(studio.guiding ? Color.ember : Color.mint)
+        // The same warning as a partial MIDI take.
+        let partial = studio.savedPair?.pair?.complete == false || studio.savedPhrases?.phrases?.isEmpty == true
+        return HStack(spacing: 8) {
+            Image(systemName: studio.guiding ? "record.circle.fill"
+                : partial ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(studio.guiding || partial ? Color.ember : Color.mint)
             VStack(alignment: .leading, spacing: 2) {
                 if studio.guiding {
                     Text("Recording camera and mic").font(.subheadline.bold())

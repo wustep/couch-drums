@@ -44,7 +44,7 @@ Total, 2 takes · live 32/32 · relearned 32/32 · 32 frames 32/32 · 0 extra
 ## Limits
 
 - The command has only run on generated takes. I did not open anyone's recordings folder.
-- It measures which pad was chosen. A phrase with a missed tap gets no labels, so missed taps don't show up here.
+- It measures which pad was chosen. A phrase with the wrong number of taps gets no labels, so missed taps don't show up here. A missed tap plus an extra sound still adds up to eight and would be labelled wrongly, so look at the taps before trusting a badly scored phrase.
 - Nothing enforces **Kept back**. `--kept-back` works at any time, so it relies on people waiting.
 
 ## Checks

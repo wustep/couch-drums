@@ -140,8 +140,9 @@ public struct RecordedPair: Codable, Sendable {
     public let complete: Bool
 }
 
-/// One fast phrase that was heard in full. The pads come from the known order
-/// and the times from the mic, so a mic miss can never appear here.
+/// One fast phrase with the right number of taps heard. The pads come from the known
+/// order and the times from the mic. A missed tap plus an extra sound also adds up to
+/// the right number, so look at the gaps before trusting a badly scored phrase.
 public struct RecordedPhrase: Codable, Equatable, Sendable {
     public let notes: [Hit]
     /// The pad each note played during the recording.

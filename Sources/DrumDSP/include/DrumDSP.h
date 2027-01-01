@@ -123,6 +123,8 @@ int cd_probeInput(CDKit *s, float *out, int count, double *offset);
 int cd_buffer(CDKit *s);
 int cd_inputBuffer(CDKit *s);
 int cd_dropped(CDKit *s);
+// Host time up to which the mic has been heard. Minus infinity before the first block.
+double cd_inputThrough(const CDKit *s);
 void cd_input(CDKit *s, const float *x, int frames, double time);
 void cd_output(CDKit *s, float *left, float *right, int frames, double time);
 #ifdef __OBJC__
