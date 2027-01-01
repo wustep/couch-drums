@@ -597,7 +597,8 @@ struct Render {
         studio.cancelCalibration()
         precondition(studio.checkResult?.correct == 8)
 
-        func complete(_ pad: Int, start: Double, visible: Int = 6) {
+        func complete(_ pad: Int, start: Double, visible: Int = 6, on other: Studio? = nil) {
+            let studio = other ?? studio
             precondition(studio.learningZone == pad)
             for j in 0..<6 {
                 let t = start + Double(j) * 0.45
@@ -628,6 +629,46 @@ struct Render {
         complete(1, start: 4)
         let learned = studio.setup.zones
         precondition(studio.guideWarning == nil && studio.guidePair?.target == learned[1].id)
+        precondition(studio.upcomingPad == nil, "The last pad waits for the player")
+
+        // The same taps without touching the device.
+        let free = Studio(previewSetup: setup)
+        free.live = true
+        free.videoReady = true
+        free.startSurfaceGuide()
+        complete(0, start: 1, on: free)
+        precondition(free.upcomingPad == 1 && free.guideTarget == 1 && free.reviewZone == 0)
+        free.previewGuideAdvance(after: Studio.guidePause - 0.5)
+        precondition(free.learningZone == nil && free.upcomingPad == 1)
+        free.panel = .settings
+        free.previewGuideAdvance(after: Studio.guidePause + 1)
+        precondition(free.learningZone == nil && free.upcomingPad == 1, "An open sheet holds the guide")
+        free.panel = nil
+        free.previewGuideAdvance(after: 2 * Studio.guidePause + 2)
+        precondition(free.learningZone == 1 && free.upcomingPad == nil && free.guideTaps == 0)
+        complete(1, start: 4, on: free)
+        precondition(free.upcomingPad == nil && free.setup.zones == learned, "Same result as pressing Next")
+        free.previewGuideAdvance(after: 60)
+        precondition(free.reviewZone == 1)
+        free.cancelCalibration()
+        // Retry during the pause stays on the pad. Cancel ends the guide.
+        free.startSurfaceGuide()
+        complete(0, start: 7, on: free)
+        precondition(free.upcomingPad == 1)
+        free.continueGuide(retry: true)
+        precondition(free.learningZone == 0 && free.upcomingPad == nil && free.guideRun == [0, 1])
+        complete(0, start: 10, visible: 2, on: free)
+        precondition(free.upcomingPad == nil && free.keptPreviousGuide, "A rejected guide waits")
+        free.cancelCalibration()
+        free.previewGuideAdvance(after: 60)
+        precondition(free.learningZone == nil && free.reviewZone == nil)
+        // One pad opened by itself doesn't lead to another.
+        free.selected = 0
+        free.learnSurface()
+        complete(0, start: 13, on: free)
+        precondition(free.upcomingPad == nil)
+        free.cancelCalibration()
+        print("Hands-free guide · pause, open sheet, retry, rejected pad, last pad, single pad and same result verified")
         studio.cameraFallback = true
         studio.checkGuidePair()
         precondition(!studio.checking && studio.reviewZone == 1)
@@ -1077,8 +1118,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "guide-quiet", "guide-softer", "small-guide-quiet", "small-guide-closer", "wide-guide-quiet", "phrase-tap", "phrase-play", "phrase-saved", "small-phrase-play", "small-phrase-saved", "small-phrase-partial", "wide-phrase-play", "wide-phrase-saved", "fast-start", "fast-retry", "fast-result", "small-fast-start", "small-fast-result", "wide-fast-result", "fast-offer", "welcome", "small-welcome", "first-welcome", "small-first-welcome", "wide-first-welcome", "coach-place", "small-coach-place", "wide-coach-place", "coach-speaker", "small-coach-speaker", "wide-coach-speaker", "resume-guide", "coach-learn", "small-coach-learn", "coach-ready", "small-coach-ready", "wide-coach-ready", "coach-partial", "small-coach-partial", "small-mic-shift", "small-mic-shifts", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "camera-lag", "camera-unknown", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "small-conflict-guide-review", "small-fix-guide-review", "conflict-guide-review", "fix-guide-review", "wide-conflict-guide-review", "wide-fix-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "guide-quiet", "guide-softer", "guide-closer", "phrase-tap", "phrase-play", "phrase-saved", "phrase-partial", "fast-start", "fast-retry", "fast-result", "fast-missed", "fast-offer", "welcome", "first-welcome", "coach-partial", "coach-place", "coach-speaker", "resume-guide", "coach-learn", "coach-ready", "mic-shift", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "camera-lag", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "conflict-guide-review", "fix-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "guide-next", "small-guide-next", "wide-guide-next", "guide-quiet", "guide-softer", "small-guide-quiet", "small-guide-closer", "wide-guide-quiet", "phrase-tap", "phrase-play", "phrase-saved", "small-phrase-play", "small-phrase-saved", "small-phrase-partial", "wide-phrase-play", "wide-phrase-saved", "fast-start", "fast-retry", "fast-result", "small-fast-start", "small-fast-result", "wide-fast-result", "fast-offer", "welcome", "small-welcome", "first-welcome", "small-first-welcome", "wide-first-welcome", "coach-place", "small-coach-place", "wide-coach-place", "coach-speaker", "small-coach-speaker", "wide-coach-speaker", "resume-guide", "coach-learn", "small-coach-learn", "coach-ready", "small-coach-ready", "wide-coach-ready", "coach-partial", "small-coach-partial", "small-mic-shift", "small-mic-shifts", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "camera-lag", "camera-unknown", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "small-conflict-guide-review", "small-fix-guide-review", "conflict-guide-review", "fix-guide-review", "wide-conflict-guide-review", "wide-fix-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "guide-next", "guide-quiet", "guide-softer", "guide-closer", "phrase-tap", "phrase-play", "phrase-saved", "phrase-partial", "fast-start", "fast-retry", "fast-result", "fast-missed", "fast-offer", "welcome", "first-welcome", "coach-partial", "coach-place", "coach-speaker", "resume-guide", "coach-learn", "coach-ready", "mic-shift", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "camera-lag", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "conflict-guide-review", "fix-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
             {
                 if let only = ProcessInfo.processInfo.environment["RENDER_ONLY"],
                     !only.split(separator: ",").contains(where: { $0 == view }) { continue }
@@ -1102,16 +1143,18 @@ struct Render {
                     }
                 }
                 defer { if studio.setup.zones != previousZones { studio.setup.zones = previousZones } }
+                let moving = view.hasSuffix("guide-next")
                 let help = ["guide-quiet", "guide-softer", "guide-closer"].first { view.hasSuffix($0) }
                 studio.learningZone = view == "guide" || gap || help != nil ? setup.zones.firstIndex { $0.id == "snare" } : nil
-                let reviewing = view.hasSuffix("guide-review")
+                let reviewing = view.hasSuffix("guide-review") || moving
                 studio.reviewZone = reviewing ? studio.setup.zones.firstIndex { $0.id == "snare" } : nil
-                studio.guideWarning = reviewing && !neutral ? .init(
+                studio.guideWarning = reviewing && !neutral && !moving ? .init(
                     target: "snare", rival: "hiHat",
                     finding: weak ? .weak(2) : .conflict(5), reviewed: 6) : nil
                 studio.guideTaps = reviewing ? 6 : gap ? 4 : view == "guide" || help != nil ? 3 : 0
                 studio.previewTimingOffer(fix ? timingOffer : nil)
                 studio.previewGuideCoverage(kept ? 2 : gap ? 1 : studio.guideTaps, kept: kept)
+                studio.previewUpcoming(moving ? setup.zones.firstIndex { $0.id == "floorTom" } : nil)
                 studio.previewGuideAdvice(help.map { $0 == "guide-quiet" ? .softer : $0 == "guide-softer" ? .listening : .closer })
                 let connect = view == "connect" || view == "paired"
                 studio.previewPairOptions = view.hasSuffix("pair-options")

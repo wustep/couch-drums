@@ -539,7 +539,8 @@ extension Setup {
 
     /// Recompute after each guide so the second zone can explain a collision
     /// with the first. Only compare physical targets in this camera view.
-    public func guidance(for index: Int) -> [String] {
+    /// Leave out `sound` where surface audio is off and its advice has no use.
+    public func guidance(for index: Int, sound: Bool = true) -> [String] {
         guard zones.indices.contains(index), !zones[index].cameraOnly else { return [] }
         let zone = zones[index]
         let others = zones.indices.filter { $0 != index && !zones[$0].cameraOnly }.map { zones[$0] }
@@ -557,10 +558,10 @@ extension Setup {
         } else {
             tips.append("No clear motion. Light the stick against a contrasting background and retry.")
         }
-        if let sound = zone.acoustic,
+        if sound, let profile = zone.acoustic,
             let other = others.first(where: {
                 guard let sample = $0.acoustic else { return false }
-                return !sound.distinguishable(from: sample)
+                return !profile.distinguishable(from: sample)
             })
         {
             tips.append("Sounds like \(other.name). Use a different surface or leave surface audio off.")

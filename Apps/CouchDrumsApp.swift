@@ -398,12 +398,15 @@ struct Console: View {
         if studio.setup.zones.indices.contains(i), let position = studio.guideRun.firstIndex(of: i) {
             let reviewing = studio.reviewZone != nil
             let last = studio.guideRun.last == i
-            let tip = reviewing ? studio.setup.guidance(for: i).first : nil
-            VStack(alignment: .leading, spacing: 5) {
+            let tip = reviewing ? studio.guideTip(for: i) : nil
+            // The standard text styles are small on a Mac across the room.
+            let detail = compact ? Font.subheadline : .system(size: 15)
+            VStack(alignment: .leading, spacing: compact ? 6 : 8) {
                 HStack(spacing: 10) {
-                    Text(studio.setup.zones[i].name).font(.headline).lineLimit(1)
-                    Text(studio.returningToCheck ? "Relearn" : "Pad \(position + 1) of \(studio.guideRun.count)").font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text(studio.setup.zones[i].name).font(.system(size: compact ? 20 : 22, weight: .bold, design: .rounded))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                    Text(studio.returningToCheck ? "Relearn" : "Pad \(position + 1) of \(studio.guideRun.count)").font(detail)
+                        .foregroundStyle(.secondary).lineLimit(1).fixedSize()
                     Spacer(minLength: 0)
                     if reviewing {
                         Button("Retry") { studio.continueGuide(retry: true) }
@@ -414,26 +417,27 @@ struct Console: View {
                 }.buttonStyle(.bordered).frame(minHeight: compact ? 40 : 32)
                 HStack(spacing: 5) {
                     ForEach(0..<6, id: \.self) { n in
-                        Capsule().fill(n < studio.guideTaps ? Color.ember : .white.opacity(0.16)).frame(height: 5)
+                        Capsule().fill(n < studio.guideTaps ? Color.ember : .white.opacity(0.16)).frame(height: compact ? 6 : 8)
                     }
                 }.accessibilityElement(children: .ignore).accessibilityLabel("\(studio.guideTaps) of 6 taps")
                 if reviewing && studio.keptPreviousGuide {
                     Text("Kept your previous guide. Camera motion on \(studio.guideMotionTaps) of 6 taps. Keep your hand in view and retry.")
-                        .font(.subheadline).foregroundStyle(Color.ember)
+                        .font(detail).foregroundStyle(Color.ember)
                         .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
                 } else if reviewing {
                     let warning = studio.guideWarning.flatMap { $0.target == studio.setup.zones[i].id ? $0 : nil }
                     let canCheck = studio.guidePair != nil
                     let fix = canCheck && studio.guideTimingOffer != nil
-                    let message = fix ? "The camera mixes up these pads. Eight taps can test a fix."
+                    let next = studio.upcomingPad.flatMap { studio.setup.zones.indices.contains($0) ? studio.setup.zones[$0].name : nil }
+                    let message = next.map { "Learned. Next: \($0)." } ?? (fix ? "The camera mixes up these pads. Eight taps can test a fix."
                         : warning.map { $0.message(other: studio.checkName($0.rival)) }
                         ?? tip ?? (canCheck ? "Both pads learned. Try switches and repeats."
-                            : "Six taps saved. Repeat if you move the camera.")
+                            : "Six taps saved. Repeat if you move the camera."))
                     HStack(spacing: 8) {
-                        Text(message).font(.subheadline)
-                            .foregroundStyle(fix || warning != nil || tip != nil ? Color.ember : .white)
+                        Text(message).font(detail)
+                            .foregroundStyle(next == nil && (fix || warning != nil || tip != nil) ? Color.ember : .white)
                             .fixedSize(horizontal: false, vertical: true)
-                        if canCheck {
+                        if canCheck && next == nil {
                             Spacer(minLength: 0)
                             Button { if fix { studio.tryGuideTiming() } else { studio.checkGuidePair() } } label: {
                                 Text(fix ? "Test fix" : "Check pair").frame(minHeight: compact ? 34 : 22)
@@ -447,7 +451,7 @@ struct Console: View {
                     HStack(spacing: 8) {
                         Text(advice == .listening ? "Now hearing softer taps. Tap again."
                             : advice == .softer ? "Not hearing your taps?" : "No taps heard. Tap harder, or move the mic closer.")
-                            .font(.subheadline).foregroundStyle(advice == .listening ? .white : Color.ember)
+                            .font(detail).foregroundStyle(advice == .listening ? .white : Color.ember)
                             .fixedSize(horizontal: false, vertical: true)
                         if advice == .softer {
                             Spacer(minLength: 0)
@@ -466,7 +470,7 @@ struct Console: View {
                                 .foregroundStyle(Color.ember)
                         }
                     }
-                    .font(.subheadline).fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+                    .font(detail).fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
                 }
             }.padding(.horizontal, 14).padding(.vertical, 6)
                 .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))

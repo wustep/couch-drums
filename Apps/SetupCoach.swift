@@ -22,6 +22,7 @@ private struct FilledButton: View {
     let title: String
     var icon: String?
     var wide = false
+    var large = false
     let action: () -> Void
     var body: some View {
         Button(action: action) {
@@ -29,7 +30,7 @@ private struct FilledButton: View {
                 if let icon { Image(systemName: icon) }
                 Text(title)
             }
-            .font(wide ? .headline : .subheadline.weight(.semibold)).foregroundStyle(.black.opacity(0.88))
+            .font(wide ? .headline : large ? .system(size: 15, weight: .semibold) : .subheadline.weight(.semibold)).foregroundStyle(.black.opacity(0.88))
             .padding(.horizontal, 18).frame(maxWidth: wide ? .infinity : nil, minHeight: wide ? 48 : 40)
             .background(Color.ember.gradient, in: Capsule()).contentShape(Capsule())
         }.buttonStyle(PressStyle())
@@ -69,15 +70,15 @@ struct SetupCoach: View {
     }
     @ViewBuilder private var action: some View {
         switch step {
-        case .outlines: FilledButton(title: "Done") { studio.advanceSetup() }
+        case .outlines: FilledButton(title: "Done", large: !compact) { studio.advanceSetup() }
         case .speaker:
-            FilledButton(title: "Play click") { studio.testEcho() }.disabled(studio.testingEcho)
-        case .learn: FilledButton(title: "Start") { studio.startSurfaceGuide() }.disabled(!studio.canLearn)
+            FilledButton(title: "Play click", large: !compact) { studio.testEcho() }.disabled(studio.testingEcho)
+        case .learn: FilledButton(title: "Start", large: !compact) { studio.startSurfaceGuide() }.disabled(!studio.canLearn)
         case .ready:
             if unlearned == 0 {
-                FilledButton(title: "Quick check") { studio.beginCheck() }
+                FilledButton(title: "Quick check", large: !compact) { studio.beginCheck() }
             } else {
-                FilledButton(title: "Learn") { studio.startSurfaceGuide() }.disabled(!studio.canLearn)
+                FilledButton(title: "Learn", large: !compact) { studio.startSurfaceGuide() }.disabled(!studio.canLearn)
             }
         }
     }
@@ -89,9 +90,9 @@ struct SetupCoach: View {
                 if step == .ready && unlearned == 0 {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.mint).accessibilityHidden(true)
                 }
-                Text(title).font(.headline).lineLimit(1)
+                Text(title).font(compact ? .headline : .system(size: 18, weight: .semibold)).lineLimit(1)
                 if step != .ready {
-                    Text("\(done + 1) of \(WalkthroughStep.total)").font(.caption.monospacedDigit())
+                    Text("\(done + 1) of \(WalkthroughStep.total)").font(compact ? .caption.monospacedDigit() : .system(size: 15).monospacedDigit())
                         .foregroundStyle(.secondary).accessibilityLabel("Step \(done + 1) of \(WalkthroughStep.total)")
                 }
                 Spacer(minLength: 0)
@@ -105,7 +106,7 @@ struct SetupCoach: View {
                 }
             }.accessibilityHidden(true)
             HStack(spacing: 10) {
-                Text(detail).font(.subheadline).foregroundStyle(.white.opacity(0.82))
+                Text(detail).font(compact ? .subheadline : .system(size: 15)).foregroundStyle(.white.opacity(0.82))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 action.fixedSize()

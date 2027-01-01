@@ -24,7 +24,7 @@ struct PadBank: View {
     private func grid(gap: CGFloat, height: CGFloat) -> some View {
         let indices = layout
         // While the guide is open, mark the pad it asks for and not the last one played.
-        let guided = studio.learningZone ?? studio.reviewZone
+        let guided = studio.guideTarget
         return VStack(spacing: gap) {
             ForEach(0..<((indices.count + 2) / 3), id: \.self) { row in
                 HStack(spacing: gap) {
@@ -371,7 +371,7 @@ struct LiveStage: View {
         _ ctx: inout GraphicsContext, size: CGSize,
         now: Double = CMClockGetTime(CMClockGetHostTimeClock()).seconds
     ) {
-        let target = studio.learningZone ?? studio.reviewZone ?? studio.promptZone
+        let target = studio.guideTarget ?? studio.promptZone
         guard target != nil || studio.preferences.overlays || studio.editing else { return }
         func xy(_ p: Point) -> CGPoint {
             CGPoint(x: p.reflected(studio.preferences.mirrored).x * size.width, y: p.y * size.height)
@@ -384,6 +384,7 @@ struct LiveStage: View {
         }
         let zones = studio.editing ? studio.setup.zones : studio.anchored
         var labels = [(center: CGPoint, name: String, color: Color, active: Bool)]()
+        var guide: (pad: CGRect, text: String, color: Color)?
         for (index, zone) in zones.enumerated() {
             if let target, target != index { continue }
             let selected = studio.editing && studio.selected == index
@@ -409,6 +410,12 @@ struct LiveStage: View {
                 polygon, with: .color(selected || light > 0.65 ? .white : tint),
                 style: StrokeStyle(lineWidth: weight, lineJoin: .round))
             if selected { zone.points.forEach { handle($0, .white) } }
+            if studio.guideTarget == index {
+                let name = String(zone.name.prefix(18))
+                guide = (polygon.boundingRect, studio.learningZone != nil ? "\(name) · \(6 - studio.guideTaps) left"
+                    : studio.upcomingPad != nil ? "Next: " + name : name, tint)
+                continue
+            }
             let name = cue ? "Tap · " + zone.name.prefix(13) : String(zone.name.prefix(18))
             labels.append((xy(zone.center), name, cue ? .white : tint, cue || light > 0.1))
         }
@@ -455,6 +462,22 @@ struct LiveStage: View {
             let badge = Path(roundedRect: box, cornerRadius: small ? 4 : 6)
             ctx.fill(badge, with: .color(item.active ? item.color : Color.black.opacity(0.83)))
             ctx.draw(label, at: center)
+        }
+        if let guide {
+            // Only one pad shows during the guide. Make its cue readable from
+            // the couch, and keep it off the pad so the hand stays visible.
+            let label = ctx.resolve(Text(guide.text).font(
+                .system(size: max(17, min(34, size.width * 0.045)), weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundColor(.black))
+            let text = label.measure(in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
+            let box = CGSize(width: text.width + 20, height: text.height + 8)
+            let above = guide.pad.minY - box.height - 6
+            let origin = CGPoint(
+                x: max(6, min(size.width - box.width - 6, guide.pad.midX - box.width / 2)),
+                y: above >= 6 ? above : min(size.height - box.height - 6, guide.pad.maxY + 6))
+            let badge = CGRect(origin: origin, size: box)
+            ctx.fill(Path(roundedRect: badge, cornerRadius: 9), with: .color(guide.color))
+            ctx.draw(label, at: CGPoint(x: badge.midX, y: badge.midY))
         }
         if studio.drawing {
             var path = Path()

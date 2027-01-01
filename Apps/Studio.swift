@@ -84,6 +84,13 @@ final class Studio: ObservableObject {
     private var coached = false
     /// The pads this guide set out to learn. Nil when one pad was opened by itself.
     private var guideQueue: [Int]?
+    /// A clean pad moves on by itself, so nobody has to walk back to the device.
+    /// The mic is not learning during this pause, which leaves time to move.
+    static let guidePause = 2.0
+    @Published private(set) var upcomingPad: Int?
+    private var movesOnAt = 0.0
+    /// The pad to mark on the camera view and the pad grid.
+    var guideTarget: Int? { learningZone ?? upcomingPad ?? reviewZone }
     @Published var firstRun = false
     private var watchdog = FrameWatchdog()
     @Published var metronome = false
@@ -1099,6 +1106,7 @@ final class Studio: ObservableObject {
         }
         if fastChecking { advanceFastCheck(to: hostTime()) }
         if learningZone != nil { updateGuideAdvice(at: hostTime()) }
+        advanceGuide(at: hostTime())
         if midiDrained { finishPads() }
         else if liveTake && padStatus != padTake.status { padStatus = padTake.status }
         if calibrating, let onset, hostTime() - onset > 0.33 {
@@ -1429,6 +1437,14 @@ final class Studio: ObservableObject {
         return played
     }
 
+    func previewGuideAdvance(after seconds: Double) {
+        precondition(preview)
+        advanceGuide(at: hostTime() + seconds)
+    }
+    func previewUpcoming(_ pad: Int?) {
+        precondition(preview)
+        upcomingPad = pad
+    }
     func previewGuideAdvice(_ advice: GuideHelp.Advice?) {
         precondition(preview)
         guideAdvice = advice
@@ -1672,6 +1688,7 @@ final class Studio: ObservableObject {
         keptPreviousGuide = false
         guideHelp = nil
         if guideAdvice != nil { guideAdvice = nil }
+        if upcomingPad != nil { upcomingPad = nil }
         analyzer.collect(nil)
         surfaceGuide = SurfaceGuide()
     }
@@ -1719,12 +1736,25 @@ final class Studio: ObservableObject {
         clearCheck()
         setup.zones[i] = learned
         guideTimingOffer = guideTiming.flatMap { PairTimingTrial(setup: setup, guide: $0) }
-        guard let review else { return }
-        if let rival = review.conflict, let votes = review.wrong[rival] {
-            guideWarning = GuideWarning(target: review.target, rival: rival, finding: .conflict(votes), reviewed: review.total)
-        } else if let partner = review.weakPair(in: setup) {
-            guideWarning = GuideWarning(target: review.target, rival: partner, finding: .weak(review.correct), reviewed: review.total)
+        if let review {
+            if let rival = review.conflict, let votes = review.wrong[rival] {
+                guideWarning = GuideWarning(target: review.target, rival: rival, finding: .conflict(votes), reviewed: review.total)
+            } else if let partner = review.weakPair(in: setup) {
+                guideWarning = GuideWarning(target: review.target, rival: partner, finding: .weak(review.correct), reviewed: review.total)
+            }
         }
+        // Stop for anything the player should read or decide.
+        if guideQueue != nil, afterLearning == nil, guideWarning == nil, guideTimingOffer == nil, guideTip(for: i) == nil {
+            upcomingPad = guideRun.first { $0 > i }
+            movesOnAt = hostTime() + Self.guidePause
+        }
+    }
+    func guideTip(for i: Int) -> String? { setup.guidance(for: i, sound: setup.useSurfaceAudio == true).first }
+    private func advanceGuide(at now: Double) {
+        guard upcomingPad != nil else { return }
+        // Wait while Settings or another sheet covers the guide.
+        if panel != nil { movesOnAt = max(movesOnAt, now + Self.guidePause) }
+        else if now >= movesOnAt { continueGuide() }
     }
     func forgetSurface() {
         var edited = setup
