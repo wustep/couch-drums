@@ -49,7 +49,6 @@ struct SetupCoach: View {
     private var title: String {
         switch step {
         case .outlines: return "Place the outlines"
-        case .clap: return "Clap three times"
         case .speaker: return "Check the speaker"
         case .learn: return "Teach it your pads"
         case .ready: return unlearned == 0 ? "Ready to play" : "Almost ready"
@@ -58,9 +57,6 @@ struct SetupCoach: View {
     private var detail: String {
         switch step {
         case .outlines: return "Drag each one onto its surface."
-        case .clap:
-            return studio.calibrating ? "Heard \(studio.clapCount) of 3. Leave a second between claps."
-                : "Clap over any pad, in view of the camera."
         case .speaker:
             return studio.testingEcho ? "Listening…" : "Avoids extra notes. Skip with headphones."
         case .learn:
@@ -74,12 +70,6 @@ struct SetupCoach: View {
     @ViewBuilder private var action: some View {
         switch step {
         case .outlines: FilledButton(title: "Done") { studio.advanceSetup() }
-        case .clap:
-            if studio.calibrating {
-                Button("Cancel") { studio.cancelCalibration() }.buttonStyle(.bordered).frame(minHeight: 40)
-            } else {
-                FilledButton(title: "Start") { studio.calibrate() }
-            }
         case .speaker:
             FilledButton(title: "Play click") { studio.testEcho() }.disabled(studio.testingEcho)
         case .learn: FilledButton(title: "Start") { studio.startSurfaceGuide() }.disabled(!studio.canLearn)
@@ -106,7 +96,7 @@ struct SetupCoach: View {
                 }
                 Spacer(minLength: 0)
                 Button(step == .ready ? "Play" : "Skip") { studio.advanceSetup() }
-                    .buttonStyle(.bordered).disabled(studio.calibrating || studio.testingEcho)
+                    .buttonStyle(.bordered).disabled(studio.testingEcho)
             }.frame(minHeight: compact ? 40 : 32)
             HStack(spacing: 5) {
                 ForEach(0..<WalkthroughStep.total, id: \.self) { n in

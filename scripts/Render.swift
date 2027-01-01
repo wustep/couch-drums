@@ -824,18 +824,17 @@ struct Render {
         precondition(studio.coachStep == .outlines && studio.editing)
         // The Zones button and the card's Done both finish this step.
         studio.toggleEditing()
-        precondition(studio.coachStep == .clap && !studio.editing)
+        precondition(studio.coachStep == .speaker && !studio.editing)
         // Reopening the outlines later keeps the player's place.
         studio.toggleEditing()
         precondition(studio.editing && studio.coachStep == nil)
         studio.toggleEditing()
-        precondition(studio.coachStep == .clap)
-        studio.calibrate()
-        precondition(studio.calibrating && studio.coachStep == .clap && studio.clapCount == 0)
-        studio.cancelCalibration()
-        precondition(!studio.calibrating && studio.coachStep == .clap)
-        studio.advanceSetup()
         precondition(studio.coachStep == .speaker)
+        // Claps started from Settings show their own prompt, then setup returns.
+        studio.calibrate()
+        precondition(studio.calibrating && studio.coachStep == nil)
+        studio.cancelCalibration()
+        precondition(!studio.calibrating && studio.coachStep == .speaker)
         studio.advanceSetup()
         precondition(studio.coachStep == .learn)
         // Skipping every pad still returns to setup, which says what is missing.
@@ -855,6 +854,23 @@ struct Render {
         studio.continueGuide()
         studio.continueGuide()
         precondition(studio.coachStep == nil && studio.learningZone == nil)
+
+        // A new layout takes the speaker result but not the camera lag.
+        let device = Studio(previewSetup: .couch)
+        device.setup.bleedDelay = 0.031
+        device.setup.bleedGain = 0.6
+        device.setup.lag = 0.2
+        device.choose(.tablePair)
+        precondition(device.setup.bleedDelay == 0.031 && device.setup.bleedGain == 0.6 && device.setup.lag == 0)
+        var own = Setup.desk
+        own.bleedGain = 0.3
+        device.choose(own)
+        precondition(device.setup == own, "A layout keeps its own result")
+        precondition(device.cameraTimed, "Assume frame times until the camera shows otherwise")
+        device.previewDelivery(waiting: false, timestamps: false)
+        precondition(!device.cameraTimed)
+        device.previewDelivery(waiting: false)
+        precondition(device.cameraTimed)
 
         // Resuming visits only the pads that are left, and returns to setup.
         let partial = Studio(previewSetup: .couch)
@@ -885,7 +901,7 @@ struct Render {
         precondition(studio.setup.name == "Table pair" && studio.coachStep == .outlines && studio.editing)
         studio.stopLive()
         precondition(!studio.editing && studio.tutorial == nil)
-        print("Setup coach · kit choice, outlines, clap, skips, finish, resuming, cancel and stop verified")
+        print("Setup coach · kit choice, outlines, skips, finish, resuming, cancel and stop verified")
     }
 
     @MainActor static func verifyPairRecording() throws -> (PlaytestMetadata, PlaytestMetadata) {
@@ -1061,8 +1077,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "guide-quiet", "guide-softer", "small-guide-quiet", "small-guide-closer", "wide-guide-quiet", "phrase-tap", "phrase-play", "phrase-saved", "small-phrase-play", "small-phrase-saved", "small-phrase-partial", "wide-phrase-play", "wide-phrase-saved", "fast-start", "fast-retry", "fast-result", "small-fast-start", "small-fast-result", "wide-fast-result", "fast-offer", "welcome", "small-welcome", "first-welcome", "small-first-welcome", "wide-first-welcome", "coach-place", "small-coach-place", "wide-coach-place", "coach-clap", "small-coach-clap", "wide-coach-clap", "coach-speaker", "small-coach-speaker", "wide-coach-speaker", "resume-guide", "coach-learn", "small-coach-learn", "coach-ready", "small-coach-ready", "wide-coach-ready", "coach-partial", "small-coach-partial", "small-mic-shift", "small-mic-shifts", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "small-conflict-guide-review", "small-fix-guide-review", "conflict-guide-review", "fix-guide-review", "wide-conflict-guide-review", "wide-fix-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "guide-quiet", "guide-softer", "guide-closer", "phrase-tap", "phrase-play", "phrase-saved", "phrase-partial", "fast-start", "fast-retry", "fast-result", "fast-missed", "fast-offer", "welcome", "first-welcome", "coach-partial", "coach-place", "coach-clap", "coach-speaker", "resume-guide", "coach-learn", "coach-ready", "mic-shift", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "conflict-guide-review", "fix-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "guide-quiet", "guide-softer", "small-guide-quiet", "small-guide-closer", "wide-guide-quiet", "phrase-tap", "phrase-play", "phrase-saved", "small-phrase-play", "small-phrase-saved", "small-phrase-partial", "wide-phrase-play", "wide-phrase-saved", "fast-start", "fast-retry", "fast-result", "small-fast-start", "small-fast-result", "wide-fast-result", "fast-offer", "welcome", "small-welcome", "first-welcome", "small-first-welcome", "wide-first-welcome", "coach-place", "small-coach-place", "wide-coach-place", "coach-speaker", "small-coach-speaker", "wide-coach-speaker", "resume-guide", "coach-learn", "small-coach-learn", "coach-ready", "small-coach-ready", "wide-coach-ready", "coach-partial", "small-coach-partial", "small-mic-shift", "small-mic-shifts", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "camera-lag", "camera-unknown", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "small-conflict-guide-review", "small-fix-guide-review", "conflict-guide-review", "fix-guide-review", "wide-conflict-guide-review", "wide-fix-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "guide-quiet", "guide-softer", "guide-closer", "phrase-tap", "phrase-play", "phrase-saved", "phrase-partial", "fast-start", "fast-retry", "fast-result", "fast-missed", "fast-offer", "welcome", "first-welcome", "coach-partial", "coach-place", "coach-speaker", "resume-guide", "coach-learn", "coach-ready", "mic-shift", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "camera-lag", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "conflict-guide-review", "fix-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
             {
                 if let only = ProcessInfo.processInfo.environment["RENDER_ONLY"],
                     !only.split(separator: ",").contains(where: { $0 == view }) { continue }
@@ -1252,8 +1268,12 @@ struct Render {
                     reviewStudio.videoReady = true
                     timingCheck(reviewStudio, repeatTrial: view.hasSuffix("comparison"))
                 }
+                // A delay left over from the old clap step.
+                let leftover = view.hasSuffix("camera-lag")
+                if leftover { studio.setup.lag = 0.201 }
+                defer { if leftover { studio.setup.lag = 0 } }
                 let coached = view.contains("coach-")
-                studio.tutorial = !coached ? nil : view.hasSuffix("place") ? .outlines : view.hasSuffix("clap") ? .clap
+                studio.tutorial = !coached ? nil : view.hasSuffix("place") ? .outlines
                     : view.hasSuffix("speaker") ? .speaker : view.hasSuffix("learn") ? .learn : .ready
                 studio.firstRun = view.hasSuffix("first-welcome")
                 studio.editing = view.hasSuffix("coach-place")

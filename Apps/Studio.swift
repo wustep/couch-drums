@@ -85,7 +85,6 @@ final class Studio: ObservableObject {
     /// The pads this guide set out to learn. Nil when one pad was opened by itself.
     private var guideQueue: [Int]?
     @Published var firstRun = false
-    var clapCount: Int { claps.count }
     private var watchdog = FrameWatchdog()
     @Published var metronome = false
     @Published var beatGuide = BeatGuide()
@@ -186,6 +185,11 @@ final class Studio: ObservableObject {
     @Published var hardware: HardwareLatency?
     #endif
     @Published private(set) var cameraReading = CameraDelivery.Reading.measuring
+    /// False once a live camera turns out not to say when its frames were taken.
+    var cameraTimed: Bool {
+        if case .live(_, .none, _) = cameraReading { return false }
+        return true
+    }
     @Published var prompt = ""
     @Published var lastTake: URL?
     @Published var guiding = false
@@ -538,10 +542,10 @@ final class Studio: ObservableObject {
         else if !audio.hasInput && !preview { tutorial = nil }
         else { placeOutlines() }
     }
-    /// The step to show now. A clap or speaker check keeps its own card up.
+    /// The step to show now. The speaker check keeps its own card up.
     var coachStep: WalkthroughStep? {
         guard let tutorial else { return nil }
-        let working = editing ? tutorial == .outlines : canRecord || calibrating || testingEcho
+        let working = editing ? tutorial == .outlines : canRecord || testingEcho
         return working ? tutorial : nil
     }
     private func placeOutlines() {
@@ -1105,11 +1109,7 @@ final class Studio: ObservableObject {
                 calibrating = false
                 configure()
                 prompt = ""
-                if tutorial == .clap {
-                    tutorial = .speaker
-                } else {
-                    message = String(format: "Camera lead set to %.1f ms", estimate * 1000)
-                }
+                message = String(format: "Camera lead set to %.1f ms", estimate * 1000)
             } else {
                 prompt = "Clap over a zone · \(claps.count)/3"
             }
@@ -2071,7 +2071,9 @@ final class Studio: ObservableObject {
         setup = copy
         panel = nil
     }
-    func choose(_ new: Setup) {
+    func choose(_ layout: Setup) {
+        var new = layout
+        new.adoptSpeaker(from: setup)
         resetPairTiming()
         dismissResult()
         do {

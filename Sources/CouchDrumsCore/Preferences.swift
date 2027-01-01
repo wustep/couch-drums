@@ -102,6 +102,14 @@ extension Setup {
         get { max(0, min(1, log(0.2 / Double(threshold)) / log(200))) }
         set { threshold = Float(0.2 / pow(200, max(0, min(1, newValue)))) }
     }
+    /// The speaker check describes the device, not the layout. Use the last result
+    /// for a layout that has none, and leave one that was measured or tuned alone.
+    public mutating func adoptSpeaker(from other: Setup) {
+        let base = Setup.desk
+        guard bleedDelay == base.bleedDelay, bleedGain == base.bleedGain else { return }
+        bleedDelay = other.bleedDelay
+        bleedGain = other.bleedGain
+    }
     public mutating func resetControls() {
         let base = Setup.desk
         trigger = base.trigger
@@ -162,7 +170,7 @@ public struct CameraViewport: Equatable {
 /// or the player explicitly skips it. No synthetic calibration values.
 /// First-run setup in order. `ready` is the finish rather than a step.
 public enum WalkthroughStep: Int, Equatable, Sendable {
-    case outlines, clap, speaker, learn, ready
+    case outlines, speaker, learn, ready
     public static let total = WalkthroughStep.ready.rawValue
     public var next: Self? { Self(rawValue: rawValue + 1) }
 }

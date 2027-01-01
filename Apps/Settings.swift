@@ -674,12 +674,18 @@ struct StudioSettings: View {
             slider(
                 "Camera lag", $studio.setup.lag, 0...0.5, studio.setup.lag == 0 ? "Auto" : ms(studio.setup.lag))
             rule
-            action("Calibrate with three claps", "hands.clap") { studio.calibrate() }.disabled(!studio.canRecord)
-            rule
+            if !studio.cameraTimed {
+                action("Calibrate with three claps", "hands.clap") { studio.calibrate() }.disabled(!studio.canRecord)
+                rule
+            } else if studio.setup.lag > 0 {
+                action("Use automatic lag", "arrow.uturn.backward") { studio.setup.lag = 0 }
+                rule
+            }
             action("Re-anchor zones", "scope") { studio.reanchor() }.disabled(!studio.videoReady)
         }.disabled(studio.busy)
         Text(
-            "With live mic and camera enabled, clap over a zone three times, one second apart. Auto uses each frame’s delay before analysis."
+            studio.cameraTimed ? "Auto uses each frame’s own delay."
+                : "This camera doesn’t say when a frame was taken. Clap over a zone three times, one second apart."
         ).font(.caption).foregroundStyle(dim)
         if !studio.live {
             action("Go live", "video.fill") {
