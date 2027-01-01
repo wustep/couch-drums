@@ -45,6 +45,11 @@ public struct Session: Codable {
                 else { throw CocoaError(.fileReadCorruptFile) }
             }
         }
+        for attempt in session.playtest?.attempts ?? [] {
+            guard attempt.start >= 0, attempt.end >= attempt.start, attempt.heard >= 0,
+                attempt.pads.allSatisfy({ id in session.setup.zones.contains { $0.id == id } })
+            else { throw CocoaError(.fileReadCorruptFile) }
+        }
         if let arrivals = session.frameArrivals {
             guard arrivals.count == session.frameTimes.count, arrivals == arrivals.sorted(),
                 zip(session.frameTimes, arrivals).allSatisfy({ $1 >= $0 })
@@ -370,6 +375,9 @@ public final class SessionRecorder {
             if phrasePads != nil {
                 // A lost event would shift the order without changing the count heard here.
                 session.playtest?.phrases = missedQueueWrites == 0 ? fast?.recorded(from: start) ?? [] : []
+                session.playtest?.attempts = pattern.freePlayStart.flatMap {
+                    duration > $0 ? fast?.recordedAttempts(from: start, playing: $0, until: duration) : nil
+                }
             }
             if let rest = pattern.restStart {
                 let review = CheckReview(pattern: pattern, responses: responses, elapsed: duration)

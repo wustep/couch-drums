@@ -150,6 +150,15 @@ public struct RecordedPhrase: Codable, Equatable, Sendable {
     public var right: Int { zip(notes, played).count { $0.zone == $1 } }
 }
 
+/// One try at a fast phrase, heard in full or not.
+public struct RecordedAttempt: Codable, Equatable, Sendable {
+    /// The pads asked for, in playing order.
+    public let pads: [String]
+    public let start, end: Double
+    /// How many taps the mic heard.
+    public let heard: Int
+}
+
 public struct PlaytestMetadata: Codable, Sendable {
     public var duration: Double
     public var freePlayStart: Double?
@@ -159,6 +168,8 @@ public struct PlaytestMetadata: Codable, Sendable {
     public var pair: RecordedPair?
     /// Nil for other takes. Empty if neither phrase was heard in full.
     public var phrases: [RecordedPhrase]?
+    /// Nil for other takes and for those saved before round 20.
+    public var attempts: [RecordedAttempt]?
 }
 
 extension Replay {
@@ -181,6 +192,7 @@ extension Replay {
         copy.session.playtest?.duration = end
         copy.session.playtest?.freePlayStart = nil
         copy.session.playtest?.phrases = nil
+        copy.session.playtest?.attempts = nil
         return copy
     }
 }

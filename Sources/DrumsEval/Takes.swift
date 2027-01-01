@@ -30,7 +30,9 @@ func scoreTakes(in folder: URL, keptBack: Bool) throws {
             continue
         }
         guard !phrases.isEmpty else {
-            rows.append((name, "no fast phrase was heard in full"))
+            let heard = (replay.session.playtest?.attempts ?? []).map { String($0.heard) }
+            rows.append((name, "no fast phrase was heard in full"
+                + (heard.isEmpty ? "" : " · heard \(heard.joined(separator: ", ")) of 8 taps")))
             continue
         }
         let usual = try FastTake(replay, quantum: 64), small = try FastTake(replay, quantum: 32)

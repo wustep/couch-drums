@@ -35,6 +35,12 @@ public struct FastCheck: Equatable, Sendable {
         Phrase(order: [0, 1, 0, 1, 0, 1, 0, 1]), Phrase(order: [0, 0, 1, 1, 0, 0, 1, 1]),
     ]
     public private(set) var current = 0
+    /// Every attempt that has ended, including those with the wrong count.
+    public private(set) var attempts = [Attempt]()
+    public struct Attempt: Equatable, Sendable {
+        public let phrase, heard: Int
+        public let end: Double
+    }
 
     public init?(_ first: String, _ second: String) {
         guard first != second else { return nil }
@@ -52,6 +58,7 @@ public struct FastCheck: Equatable, Sendable {
     /// when the count is wrong, then the check moves on.
     public mutating func advance(to now: Double) {
         guard !finished, let last = phrases[current].notes.last, now - last.time >= Self.quiet else { return }
+        attempts.append(Attempt(phrase: current, heard: phrases[current].notes.count, end: now))
         if phrases[current].counted || phrases[current].miscount != nil {
             current += 1
         } else {
@@ -78,6 +85,18 @@ public struct FastCheck: Equatable, Sendable {
         phrases.prefix(current).filter(\.counted).map { phrase in
             RecordedPhrase(notes: zip(phrase.order, phrase.notes).map { Hit($1.time - start, pads[$0], 0) },
                            played: phrase.notes.map(\.zone))
+        }
+    }
+
+    /// Where each attempt lies in the recording and what was asked for. An attempt with
+    /// the wrong count has no labels, but its taps are still in the raw sound.
+    public func recordedAttempts(from start: Double, playing: Double, until end: Double) -> [RecordedAttempt] {
+        let open = finished ? [] : [Attempt(phrase: current, heard: phrases[current].notes.count, end: start + end)]
+        var began = playing
+        return (attempts + open).map { attempt in
+            defer { began = attempt.end - start }
+            return RecordedAttempt(pads: phrases[attempt.phrase].order.map { pads[$0] },
+                                   start: began, end: max(began, min(end, attempt.end - start)), heard: attempt.heard)
         }
     }
 

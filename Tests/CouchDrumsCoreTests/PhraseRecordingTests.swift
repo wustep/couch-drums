@@ -34,6 +34,18 @@ final class PhraseRecordingTests: XCTestCase {
                 XCTAssertEqual(tap.time, note.time, accuracy: 0.005)
             }
             XCTAssertEqual(phrases.map(\.right), [8, 8])
+
+            // The short attempt is kept too, with the taps it asked for.
+            let attempts = try XCTUnwrap(session.playtest?.attempts)
+            XCTAssertEqual(attempts.map(\.heard), [7, 8, 8])
+            XCTAssertEqual(attempts[0].pads, attempts[1].pads)
+            XCTAssertEqual(attempts[1].pads, phrases[0].notes.map(\.zone))
+            XCTAssertEqual(attempts[2].pads, phrases[1].notes.map(\.zone))
+            XCTAssertEqual(attempts[0].start, session.playtest?.freePlayStart)
+            for (attempt, count) in zip(attempts, [7, 8, 8]) {
+                XCTAssertEqual(taps.count { attempt.start < $0.time && $0.time < attempt.end }, count)
+            }
+            XCTAssertEqual(attempts.dropFirst().map(\.start), attempts.dropLast().map(\.end))
         }
     }
 
@@ -54,6 +66,18 @@ final class PhraseRecordingTests: XCTestCase {
         }
         XCTAssertTrue(check.finished)
         XCTAssertEqual(check.recorded(from: 90).count, 1)
+    }
+
+    func testAnUnfinishedAttemptEndsWithTheTake() throws {
+        var check = try XCTUnwrap(FastCheck("a", "b"))
+        XCTAssertEqual(check.recordedAttempts(from: 90, playing: 15, until: 20).map(\.heard), [0])
+        for i in 0..<5 { check.observe("a", at: 106 + Double(i) * 0.1) }
+        check.advance(to: 107.5)
+        check.observe("a", at: 109)
+        let attempts = check.recordedAttempts(from: 90, playing: 15, until: 19.5)
+        XCTAssertEqual(attempts.map(\.heard), [5, 1])
+        XCTAssertEqual(attempts.map(\.start), [15, 17.5])
+        XCTAssertEqual(attempts.map(\.end), [17.5, 19.5])
     }
 
     func testLostEventsRemoveEveryLabel() throws {
@@ -84,6 +108,12 @@ final class PhraseRecordingTests: XCTestCase {
         let pad = session.setup.zones[0].id
         for (note, played) in [(Hit(1, "missing", 0), [pad]), (Hit(-1, pad, 0), [pad]), (Hit(1, pad, 0), [])] {
             session.playtest?.phrases = [RecordedPhrase(notes: [note], played: played)]
+            try session.save(at: url)
+            XCTAssertThrowsError(try Session.read(url))
+        }
+        session.playtest?.phrases = nil
+        for (pads, start, end) in [(["missing"], 1.0, 2.0), ([pad], -1, 2), ([pad], 2, 1)] {
+            session.playtest?.attempts = [RecordedAttempt(pads: pads, start: start, end: end, heard: 7)]
             try session.save(at: url)
             XCTAssertThrowsError(try Session.read(url))
         }
