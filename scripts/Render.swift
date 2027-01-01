@@ -33,6 +33,58 @@ struct Render {
         print("MIDI controller · immediate Finish, remap and velocity verified")
     }
 
+
+    @MainActor static func verifyLiveMIDI() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var setup = Setup.tablePair
+        setup.trigger = .camera
+        setup.sounds[0].channels[setup.zones[0].id] = Mix(.floorTom)
+        let studio = Studio(previewSetup: setup, padDirectory: dir)
+        studio.live = true
+        studio.videoReady = true
+        studio.tap(0, velocity: 25)  // still queued at arm time
+        studio.togglePadRecording()
+        precondition(studio.showMIDI && studio.lockSettings && studio.lockMix && !studio.canRecord)
+        studio.beginTake()
+        studio.beginCheck()
+        studio.toggleLive()
+        studio.toggleLoop()
+        studio.pair()
+        precondition(studio.live && !studio.sensor && !studio.looping && !studio.busy && studio.previewRecording == nil)
+        studio.tap(0, velocity: 87)
+        precondition(studio.padStatus == .recording(0))
+        studio.togglePadRecording()
+        studio.tap(1, velocity: 41)
+        studio.previewMIDIRender(submitFrame: false)
+        precondition(studio.finishingMIDI && studio.padStatus == .recording(1))
+        studio.previewMIDIRender()
+        guard case .saved(1, let url) = studio.padStatus else { throw CocoaError(.fileWriteUnknown) }
+        var reference = MIDIClip(bpm: studio.preferences.bpm)
+        reference.append(note: Instrument.floorTom.note, velocity: 87, time: 0)
+        let matches = try Data(contentsOf: url) == reference.data()
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        precondition(matches, "Saved MIDI differs from the expected assigned note and velocity")
+        precondition(files.map { $0.resolvingSymlinksInPath().path } == [url.resolvingSymlinksInPath().path],
+                     "Live MIDI must write only one file")
+        precondition(studio.live && studio.showMIDI && studio.midiIssue == nil, "Expected a complete live result")
+        precondition(!studio.finishingMIDI && !studio.lockMix && !studio.lockSettings)
+        studio.calibratePad()
+        precondition(studio.isCalibrating && !studio.showMIDI)
+        studio.cancelCalibration()
+        precondition(studio.showMIDI)
+        studio.togglePadRecording()
+        studio.tap(1)
+        studio.previewMIDIRender(pollEvents: false)
+        studio.stopLive()
+        guard case .saved(1, let salvage) = studio.padStatus else { throw CocoaError(.fileWriteUnknown) }
+        precondition(studio.showMIDI && !studio.live && salvage.lastPathComponent.hasPrefix("Live-partial-"))
+        precondition(studio.midiIssue == .interrupted)
+        studio.dismissResult()
+        precondition(!studio.showMIDI && studio.midiIssue == nil)
+        print("Live MIDI · final drain, single capture, remap, interruption and MIDI-only output verified")
+    }
+
     @MainActor static func verifyDamping() throws {
         var kit = Setup.tablePair
         let first = kit.zones[0].id
@@ -643,6 +695,7 @@ struct Render {
         try verifySurfaceTrial()
         try verifyAdjustmentReview()
         try verifyPadTake()
+        try verifyLiveMIDI()
         try verifyDamping()
         try verifyPairCheck()
         let learnedPair = try verifyLearnedPair()
@@ -691,8 +744,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
             {
                 let weak = view.hasSuffix("weak-guide-review")
                 let kept = view.hasSuffix("retake-guide-review")
@@ -765,11 +818,12 @@ struct Render {
                 let loop = view.hasSuffix("loop")
                 studio.padLoop = view == "small-loop" ? .recording(7, full: false)
                     : loop ? .playing(12, full: false) : .idle
-                let midi = view.hasSuffix("midi")
+                let liveMIDI = view.contains("live-midi")
+                let midi = view.hasSuffix("midi") && !liveMIDI
                 studio.padStatus = view.hasSuffix("saved-loop") ? .saved(12, URL(fileURLWithPath: "/preview.mid"))
                     : view.hasSuffix("retry-loop") ? .retry(12)
-                    : view == "saved-midi" ? .saved(36, URL(fileURLWithPath: "/preview.mid"))
-                    : midi ? .recording(36) : .idle
+                    : view == "saved-midi" || view.hasSuffix("live-midi-saved") ? .saved(36, URL(fileURLWithPath: "/preview.mid"))
+                    : midi || liveMIDI ? .recording(36) : .idle
                 let beats = ["beats", "wide-beats", "small-beats", "small-midi", "wide-midi", "small-loop", "wide-loop", "small-playing-loop",
                              "small-saved-loop", "small-retry-loop", "wide-saved-loop"].contains(view)
                 studio.metronome = beats

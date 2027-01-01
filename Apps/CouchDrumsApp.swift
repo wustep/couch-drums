@@ -57,6 +57,7 @@ struct PressStyle: ButtonStyle {
 #endif
 
 struct Console: View {
+    @State private var choosingRecording = false
     @Environment(\.accessibilityReduceMotion) private var reduce
     @ObservedObject var studio: Studio
     var compact: Bool = {
@@ -154,7 +155,7 @@ struct Console: View {
             editBar
         } else if studio.looping {
             PadLoopStrip(studio: studio, compact: compact)
-        } else if studio.padsOnly && studio.padStatus != .idle {
+        } else if studio.showMIDI {
             midiRecording(narrow: narrow)
         } else if let i = studio.learningZone ?? studio.reviewZone {
             guide(i)
@@ -215,18 +216,34 @@ struct Console: View {
                 EmptyView()
             case .recording(let count):
                 Image(systemName: "record.circle.fill").foregroundStyle(Color.ember)
-                takeLabel(count == 0 ? "MIDI ready" : "Recording MIDI · \(hitCount(count))",
-                          count == 0 ? "Tap a pad to start" : "Pads only · \(studio.preferences.bpm) BPM")
+                if studio.live {
+                    takeLabel(studio.finishingMIDI ? "Finishing MIDI…" : "Live MIDI · \(hitCount(count))",
+                              "No audio or video saved")
+                } else {
+                    takeLabel(count == 0 ? "MIDI ready" : "Recording MIDI · \(hitCount(count))",
+                              count == 0 ? "Tap a pad to start" : "Pads only · \(studio.preferences.bpm) BPM")
+                }
                 Spacer(minLength: 0)
-                DynamicsMenu(studio: studio, narrow: narrow)
+                if !studio.live { DynamicsMenu(studio: studio, narrow: narrow) }
             case .retry(let count):
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.ember)
                 takeLabel("Unsaved MIDI · \(hitCount(count))", "Retry before quitting")
                 Spacer(minLength: 0)
             case .saved(let count, let url):
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.mint)
-                takeLabel("MIDI saved · \(hitCount(count))",
-                          compact ? "Files / Couch Drums" : "Documents / Couch Drums")
+                if let issue = studio.midiIssue {
+                    let detail = switch issue {
+                    case .interrupted: "Live play was interrupted"
+                    case .timeout: "Last notes may be missing"
+                    case .queueLoss: "Some events were dropped"
+                    case .limit: "Recording limit reached"
+                    }
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.ember)
+                    takeLabel("Partial MIDI · \(hitCount(count))", detail)
+                } else {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.mint)
+                    takeLabel("MIDI saved · \(hitCount(count))",
+                              compact ? "Files / Couch Drums" : "Documents / Couch Drums")
+                }
                 Spacer(minLength: 0)
                 if compact {
                     ShareLink(item: url) { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
@@ -318,7 +335,7 @@ struct Console: View {
                 }
                 if studio.editing || studio.isCalibrating || studio.tutorial != nil || studio.guiding
                     || studio.checking || studio.checkResult != nil || studio.savedLabels != nil
-                    || (studio.padsOnly && (studio.padStatus != .idle || studio.looping || studio.showingBeatGuide)) {
+                    || studio.showMIDI || (studio.padsOnly && (studio.looping || studio.showingBeatGuide)) {
                     footer(narrow: true)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -505,6 +522,7 @@ struct Console: View {
                         .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
                         .frame(minHeight: 30)
                 }.buttonStyle(PressStyle()).fixedSize()
+                    .disabled(studio.lockSettings)
                     .help("Analyzed frames and average frame age. Open Camera for details.")
                     .accessibilityLabel("Camera delivery, " + cameraStatus)
             }
@@ -699,7 +717,7 @@ struct Console: View {
                     studio.panel = .settings
                 } label: {
                     telemetry("waveform", String(format: "≈ %.1f ms", timing.total * 1000))
-                }.buttonStyle(PressStyle()).help(
+                }.buttonStyle(PressStyle()).disabled(studio.lockSettings).help(
                     "Estimated round trip including hardware. Open Audio for details."
                 )
                 .accessibilityLabel(
@@ -707,7 +725,7 @@ struct Console: View {
             } else if compact && studio.live, case .live(let fps, _, _) = studio.cameraReading {
                 Button { studio.panel = .cameraSettings } label: {
                     telemetry("camera", String(format: "%.0f fps", fps)).frame(minHeight: 44)
-                }.buttonStyle(PressStyle())
+                }.buttonStyle(PressStyle()).disabled(studio.lockSettings)
                     .accessibilityLabel(String(format: "Camera, %.0f analyzed frames per second", fps))
                     .accessibilityHint("Open Camera settings")
             } else if !compact {
@@ -783,7 +801,7 @@ struct Console: View {
         }.disabled(studio.lockMix)
         if studio.looping {
             loopExport
-        } else if studio.padsOnly {
+        } else if studio.padsOnly || (studio.showMIDI && (studio.recordingPads || studio.retryMIDI)) {
             let active = studio.recordingPads
             let (text, hint) = switch studio.padStatus {
             case .retry: ("Retry MIDI", "Try saving the previous take again")
@@ -795,7 +813,7 @@ struct Console: View {
                 active ? "stop.circle.fill" : "record.circle", active, showText: true
             ) {
                 studio.togglePadRecording()
-            }.disabled(studio.busy).accessibilityHint(hint)
+            }.disabled(studio.busy || studio.finishingMIDI).accessibilityHint(hint)
         } else {
             transportButton("Re-anchor", "scope", false) { studio.reanchor() }.disabled(
                 !studio.videoReady || studio.busy)
@@ -804,9 +822,22 @@ struct Console: View {
                 studio.guiding || studio.checking ? "stop.circle.fill" : "record.circle",
                 studio.guiding || studio.checking, showText: !wide && studio.live
             ) {
-                if studio.guiding || studio.checking { studio.finishTake() } else { studio.beginTake() }
-            }.disabled(!studio.guiding && !studio.checking && !studio.canRecord)
-                .accessibilityHint(studio.busy ? "End this activity" : "Save prompted taps and free play with camera and microphone")
+                if studio.guiding || studio.checking { studio.finishTake() } else { choosingRecording = true }
+            }.disabled(!studio.guiding && !studio.checking && !studio.canRecordLiveMIDI)
+                .accessibilityHint(studio.busy ? "End this activity" : "Choose MIDI only or a camera and microphone playtest")
+                .confirmationDialog("What would you like to save?", isPresented: $choosingRecording,
+                                    titleVisibility: .visible) {
+                    Button("Record MIDI only") { studio.togglePadRecording() }
+                        .disabled(!studio.canRecordLiveMIDI)
+                    if studio.canRecord {
+                        Button("Record camera and mic") { studio.beginTake() }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text(studio.canRecord
+                         ? "MIDI saves the notes you play. A playtest saves camera and mic recordings of prompted taps and free play."
+                         : "MIDI saves the notes you play. No audio or video is saved.")
+                }
         }
     }
     @ViewBuilder private var loopExport: some View {

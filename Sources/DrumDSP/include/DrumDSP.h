@@ -71,6 +71,11 @@ bool cd_micComparisonValid(const CDKit *s, uint64_t token);
 bool cd_readMicComparison(CDKit *s, CDMicComparisonEvent *event);
 // After CDMicComplete, check pending routes before polling note events.
 bool cd_micRoutesDrained(const CDKit *s);
+// After sending camera commands and routing pre-cutoff surface impacts,
+// snapshot the output queues once. Poll played notes AFTER checking the fence.
+typedef struct { unsigned commands, attacks; } CDMIDIFence;
+bool cd_midiFence(const CDKit *s, double end, bool requireMic, CDMIDIFence *fence);
+bool cd_midiRendered(const CDKit *s, CDMIDIFence fence);
 // One bar of manual pad commands. Arm and clear are ordered with strikes.
 enum { CDLoopIdle, CDLoopArmed, CDLoopRecording, CDLoopPlaying };
 // Phase describes the last render. Current is false until that render

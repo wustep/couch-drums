@@ -509,6 +509,12 @@ public final class DrumAudio {
         cd_input(dsp, pcm.baseAddress!, Int32(pcm.count), time)
         cd_output(dsp, &left, &right, Int32(pcm.count), time + 0.0035)
     }
+    /// Give the offscreen app controller one output callback without a device.
+    @_spi(Preview) public func renderPreview(at time: Double) {
+        precondition(!running)
+        var left = [Float](repeating: 0, count: 64), right = left
+        cd_output(dsp, &left, &right, 64, time)
+    }
     @discardableResult public func play(
         _ zone: Int, velocity: Int = 100, time: Double = ProcessInfo.processInfo.systemUptime
     ) -> Bool {
@@ -572,6 +578,16 @@ public final class DrumAudio {
     /// Check before draining played notes, after input has crossed the end of a take.
     public var recordingRoutesDrained: Bool {
         pendingSurfaces.isEmpty && cd_micRoutesDrained(dsp)
+    }
+    /// Called after processing surface signatures and before polling events.
+    /// Freeze the queue positions once so continuing to play cannot stall Finish.
+    func renderedMIDI(through end: Double, mic: Bool, fence: inout CDMIDIFence?) -> Bool {
+        if let fence { return cd_midiRendered(dsp, fence) }
+        if let first = pendingSurfaces.first, first.time < end { return false }
+        var snapshot = CDMIDIFence()
+        guard cd_midiFence(dsp, end, mic, &snapshot) else { return false }
+        fence = snapshot
+        return cd_midiRendered(dsp, snapshot)
     }
     public func record(_ enabled: Bool) { cd_record(dsp, enabled) }
     public func drain(_ write: (Double, UnsafeBufferPointer<Float>, UnsafeBufferPointer<Float>) throws -> Void)

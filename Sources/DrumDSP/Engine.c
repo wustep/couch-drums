@@ -86,7 +86,7 @@ struct CDKit {
     double untilBeat;
     int beatNumber, clickIndex, countLeft, lastTempo;
     bool continueClick, counting;
-    _Atomic double delay, lookAhead, probeTime, echo;
+    _Atomic double delay, lookAhead, probeTime, echo, inputThrough;
     _Atomic bool listen, record, muted, probe, measure;
     _Atomic int frames, inputFrames, dropped;
     // Millisecond tag, peak first difference and peak level, both Q15.
@@ -312,6 +312,7 @@ void cd_prepare(CDKit *s, double inputRate, double outputRate) {
     s->loopRequest=0; s->renderedLoop=0; s->completedLoop=0;
     s->focus=(Command){.chord={{.zone=-1},{.zone=-1},{.zone=-1}}};
     s->frames=0; s->inputFrames=0; s->record=false;
+    s->inputThrough=-INFINITY;
     s->lastL=s->lastR=0;
     memset(s->active,0,sizeof(s->active));
     s->attacksPos.tail=s->attacksPos.head;
@@ -493,6 +494,19 @@ bool cd_micRoutesDrained(const CDKit *s) {
     return s->impactsPos.head==s->impactsPos.tail &&
            s->commandsPos.head==s->commandsPos.tail &&
            s->attacksPos.head==s->attacksPos.tail;
+}
+bool cd_midiFence(const CDKit *s, double end, bool requireMic, CDMIDIFence *fence) {
+    if (requireMic && !(atomic_load_explicit(&s->inputThrough,memory_order_acquire)>=end)) return false;
+    if (s->impactsPos.head!=s->impactsPos.tail) return false;
+    *fence=(CDMIDIFence){s->commandsPos.head,s->attacksPos.head};
+    return true;
+}
+bool cd_midiRendered(const CDKit *s, CDMIDIFence fence) {
+    // Both consumers publish the tail after firing every note in a chord.
+    // Use unsigned distances across wrap. Within the bounded wait a queue
+    // cannot advance anywhere near half the cursor range.
+    return s->commandsPos.tail-fence.commands < (1u<<31) &&
+           s->attacksPos.tail-fence.attacks < (1u<<31);
 }
 uint64_t cd_beginMicComparison(CDKit *s, float threshold, float floor, double start, double end) {
     cd_cancelMicComparison(s);
@@ -683,6 +697,11 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
         if (cd_micComparisonValid(s,finish->token)) micEvent(s,finish->token,finish->time,finish->kind);
         finish->token=0;
     }
+    // Publish only after enqueuing the block's onsets. An unfinished
+    // surface signature can still turn into a note at its original time.
+    double through=time+frames/s->inputRate;
+    if (s->pending.count && s->pending.generation==s->surfaceMode) through=s->pending.time;
+    atomic_store_explicit(&s->inputThrough,through,memory_order_release);
 }
 static void fire(CDKit *s, CDRoute r, int velocity, float peak, double time, double output, const Attack *attack,
                  bool looped, int originalPairZone) {
