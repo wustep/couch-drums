@@ -6,7 +6,7 @@
 
 Each take is 20 to 40 seconds. Set up two pads, go live, then open **Settings → Practice → Record pair…** and choose **Record slow and fast taps**.
 
-Six surfaces, two takes each, would more than replace what we have:
+Six surfaces, two takes each, would add up to 192 labelled fast taps. Unlike four of our nine recordings, each scored take also has a finished guide:
 
 1. A bare hard table in daylight, tapped with fingers.
 2. The same table in the evening with one lamp.

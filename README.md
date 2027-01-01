@@ -204,7 +204,7 @@ python3 eval/round9_summary.py build/r9/results
 python3 eval/round9_gate.py build/r9/results
 ```
 
-After building both apps and the Release CLI, run `python3 eval/check_bundles.py` to verify the Mac signature, simulator SDK, architecture and tracker symbols. The [previous release script](scripts/release-check.sh) runs the Round 8 matrix. Use `python3 eval/release.py --round8` or `python3 eval/release.py` for the archived R8 and R7 scores.
+After building both apps and the Release CLI, run `python3 eval/check_bundles.py` to verify the Mac signature, simulator SDK, architecture and tracker symbols. To check a real iPhone build without signing it, build with `xcodebuild -project CouchDrums.xcodeproj -scheme CouchDrumsIOS -configuration Release -derivedDataPath build/DerivedDevice -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`, then add `--device-app build/DerivedDevice/Build/Products/Release-iphoneos/CouchDrumsIOS.app`. The [previous release script](scripts/release-check.sh) runs the Round 8 matrix. Use `python3 eval/release.py --round8` or `python3 eval/release.py` for the archived R8 and R7 scores.
 
 ### Historical Round 6 experiments
 
