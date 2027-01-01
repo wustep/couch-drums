@@ -132,6 +132,78 @@ struct Render {
         print("Sensitivity · same-input ties, missing audio, cancel, stale trial, apply once and repeat verified")
     }
 
+    @MainActor static func surfaceStudio() throws -> Studio {
+        var setup = Setup.tablePair
+        for i in 0..<2 {
+            let wave = ModalImpacts.render(surface: i, seed: 123)
+            guard let sound = SurfaceSignature(samples: wave, rate: 48000),
+                let profile = SurfaceSignature.learn(Array(repeating: sound, count: 6))
+            else { throw CocoaError(.fileReadCorruptFile) }
+            setup.zones[i].acoustic = profile
+        }
+        let studio = Studio(previewSetup: setup)
+        studio.live = true
+        studio.videoReady = true
+        return studio
+    }
+
+    @MainActor static func surfaceCheck(_ studio: Studio, repeatTrial: Bool, spoil: Bool = false) {
+        let a = studio.setup.zones[0], b = studio.setup.zones[1]
+        let pattern = GuidedPattern(pair: b, and: a)!
+        var camera = pattern.prompts
+        for i in [0, 1, 5] { camera[i].zone = camera[i].zone == a.id ? b.id : a.id }
+        studio.beginPair(b.id, a.id)
+        studio.finishCheck(responses: camera, elapsed: pattern.duration)
+        precondition(studio.surfaceOffer != nil && studio.panel == .checkResults)
+        guard repeatTrial else { return }
+        studio.trySurfaceAudio()
+        precondition(studio.tryingSurfaceAudio && studio.setup.useSurfaceAudio != true)
+        var assisted = pattern.prompts
+        if spoil { assisted[7].zone = b.id }
+        let played = studio.previewSurfaceComparison(camera: camera, assisted: assisted)
+        studio.finishCheck(responses: played, elapsed: pattern.duration)
+        precondition(studio.surfaceComparison?.fixed == 3 && studio.canUseSurfaceAudio != spoil)
+        precondition(studio.surfaceComparison?.spoiled == (spoil ? 1 : 0))
+        precondition(!studio.tryingSurfaceAudio && studio.setup.useSurfaceAudio != true)
+        precondition(studio.panel == .checkResults && studio.sensitivityOffer == nil && studio.timingOffer == nil)
+    }
+
+    @MainActor static func verifySurfaceTrial() throws {
+        let studio = try surfaceStudio()
+        let original = studio.setup
+        surfaceCheck(studio, repeatTrial: false)
+        studio.latency = 0.004
+        studio.bufferInterval = 0.005
+        studio.trySurfaceAudio()
+        precondition(studio.latency == nil && studio.bufferInterval == nil)
+        studio.latency = 0.011
+        studio.bufferInterval = 0.012
+        studio.finishTake()
+        precondition(studio.latency == nil && studio.bufferInterval == nil)
+        precondition(!studio.tryingSurfaceAudio && studio.setup == original && studio.surfaceOffer != nil)
+        studio.trySurfaceAudio()
+        studio.resetPairTiming()
+        precondition(!studio.tryingSurfaceAudio)
+        studio.finishTake()
+        precondition(studio.setup == original && studio.surfaceCard == nil)
+        surfaceCheck(studio, repeatTrial: true, spoil: true)
+        studio.useSurfaceAudio()
+        precondition(studio.setup == original)
+        studio.repeatCheck()
+        precondition(studio.checking && !studio.tryingSurfaceAudio)
+        studio.finishTake()
+        surfaceCheck(studio, repeatTrial: true)
+        studio.setup.lookAhead = 0.01
+        studio.setup.lookAhead = 0
+        studio.useSurfaceAudio()
+        precondition(studio.setup == original && studio.surfaceCard == nil)
+        surfaceCheck(studio, repeatTrial: true)
+        studio.useSurfaceAudio()
+        precondition(studio.setup.useSurfaceAudio == true && studio.panel == nil && studio.surfaceCard == nil)
+        precondition(studio.checkResult == nil && !studio.canUseSurfaceAudio)
+        print("Surface audio · cancel, rotation, spoils, default repeat, stale settings and explicit save verified")
+    }
+
     /// Move the intended side three frames before each strike, followed by
     /// the opposite side. Only synthetic luma enters this controller check.
     @MainActor static func timingCheck(_ studio: Studio, repeatTrial: Bool) {
@@ -320,6 +392,7 @@ struct Render {
         verifyLoopControls()
         try verifyTiming()
         verifySensitivity()
+        try verifySurfaceTrial()
         try verifyPadTake()
         try verifyPairCheck()
         let learnedPair = try verifyLearnedPair()
@@ -368,8 +441,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
             {
                 let weak = view.hasSuffix("weak-guide-review")
                 let neutral = view.hasSuffix("pair-guide-review")
@@ -473,8 +546,12 @@ struct Render {
                                      repeatTrial: !view.hasSuffix("offer"), tied: view.hasSuffix("tie"))
                 }
                 let timingReview = view.contains("timing-")
-                let sheet = micReview || timingReview || view == "pair-review"
-                let reviewStudio = timingReview ? Studio(previewSetup: .tablePair) : studio
+                let surfaceReview = view.contains("surface-")
+                let sheet = micReview || timingReview || surfaceReview || view == "pair-review"
+                let reviewStudio = surfaceReview ? try surfaceStudio() : timingReview ? Studio(previewSetup: .tablePair) : studio
+                if surfaceReview {
+                    surfaceCheck(reviewStudio, repeatTrial: !view.hasSuffix("offer"), spoil: view.hasSuffix("spoiled"))
+                }
                 if timingReview {
                     reviewStudio.live = true
                     reviewStudio.videoReady = true

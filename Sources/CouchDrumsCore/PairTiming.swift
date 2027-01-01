@@ -139,31 +139,36 @@ public struct PairTimingTrial: Sendable, Equatable {
     }
 }
 
+/// Source compatibility for the earlier-motion check.
+public typealias PairTimingComparison = PairRouteComparison
+
 /// Compare both choices on the very same eight rendered mic attacks.
 /// This is independent of the first check, where the player may have
 /// used a different strength, hand position or tempo.
-public struct PairTimingComparison: Equatable, Sendable {
+public struct PairRouteComparison: Equatable, Sendable {
     /// Group by what the player was asked to do, independent of the
     /// previous prediction. The first tap has no preceding prompt.
     public struct Transitions: Equatable, Sendable {
         public fileprivate(set) var prompts = 0
         public fileprivate(set) var ordinary = 0
-        public fileprivate(set) var earlier = 0
-        public var improved: Bool { earlier > ordinary }
+        public fileprivate(set) var candidate = 0
+        public var earlier: Int { candidate }
+        public var improved: Bool { candidate > ordinary }
 
         fileprivate mutating func add(_ id: String, usual: Hit, played: Hit) {
             prompts += 1
             if usual.zone == id { ordinary += 1 }
-            if played.zone == id { earlier += 1 }
+            if played.zone == id { candidate += 1 }
         }
     }
 
     public let repeats, switches: Transitions
     public var helpedBothTransitions: Bool { repeats.improved && switches.improved }
-    public let ordinary, earlier: CheckReview
+    public let ordinary, candidate: CheckReview
+    public var earlier: CheckReview { candidate }
     public let fixed, spoiled: Int
     public var helpedBoth: Bool {
-        zip(ordinary.rows, earlier.rows).allSatisfy { $0.correct < $1.correct }
+        zip(ordinary.rows, candidate.rows).allSatisfy { $0.correct < $1.correct }
     }
 
     public init?(pattern: GuidedPattern, played: [Hit], uncorrected: [Hit], elapsed: Double) {
@@ -174,8 +179,8 @@ public struct PairTimingComparison: Equatable, Sendable {
                 $0.time == $1.time && ids.contains($0.zone) && ids.contains($1.zone)
             })
         else { return nil }
-        earlier = CheckReview(pattern: pattern, responses: played, elapsed: elapsed)
-        guard earlier.finished, earlier.score.hits == 8, earlier.score.extras == 0 else { return nil }
+        candidate = CheckReview(pattern: pattern, responses: played, elapsed: elapsed)
+        guard candidate.finished, candidate.score.hits == 8, candidate.score.extras == 0 else { return nil }
         ordinary = CheckReview(pattern: pattern, responses: uncorrected, elapsed: elapsed)
         // Responses can arrive out of cue order. Complete one-to-one
         // coverage above lets us order the matched pairs by input time.
@@ -195,7 +200,7 @@ public struct PairTimingComparison: Equatable, Sendable {
         // With one response per prompt and two pads, every changed vote
         // either fixes or spoils exactly one assignment.
         let changes = zip(played, uncorrected).filter { $0.zone != $1.zone }.count
-        let gain = earlier.score.correct - ordinary.score.correct
+        let gain = candidate.score.correct - ordinary.score.correct
         fixed = (changes + gain) / 2
         spoiled = changes - fixed
     }

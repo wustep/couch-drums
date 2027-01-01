@@ -431,7 +431,8 @@ struct Console: View {
                 Image(systemName: studio.guiding ? "record.circle.fill" : "checkmark.circle")
                     .foregroundStyle(studio.guiding ? Color.ember : .mint)
                 Text(studio.guiding ? "Recording" : studio.micTrial != nil ? "Mic trial"
-                    : studio.timingTrial != nil ? "Timing trial" : studio.checkedPair ? "Pair check" : "Quick check")
+                    : studio.timingTrial != nil ? "Timing trial" : studio.tryingSurfaceAudio ? "Surface trial"
+                    : studio.checkedPair ? "Pair check" : "Quick check")
                     .font(.subheadline).foregroundStyle(.secondary).fixedSize()
                 Spacer(minLength: 0)
                 Text(studio.prompt)

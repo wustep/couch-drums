@@ -36,13 +36,16 @@ struct CheckResults: View {
                 } else {
                     let saving = studio.canSaveTrial
                     let earlier = studio.canUseEarlierMotion
+                    let surface = studio.canUseSurfaceAudio
+                    let action = earlier ? "Use earlier motion" : saving ? "Save sensitivity"
+                        : surface ? "Use surface audio" : "Check again"
                     Button {
-                        if earlier { studio.useEarlierMotion() }
+                        if surface { studio.useSurfaceAudio() }
+                        else if earlier { studio.useEarlierMotion() }
                         else if saving { studio.saveSensitivity() }
                         else { studio.repeatCheck() }
                     } label: {
-                        Label(earlier ? "Use earlier motion" : saving ? "Save sensitivity" : "Check again",
-                              systemImage: saving || earlier ? "checkmark" : "arrow.clockwise")
+                        Label(action, systemImage: saving || earlier || surface ? "checkmark" : "arrow.clockwise")
                             .font(.headline).foregroundStyle(.black)
                             .frame(maxWidth: .infinity, minHeight: 46)
                             .background(Color.ember, in: Capsule())
@@ -79,6 +82,8 @@ struct CheckResults: View {
                 timing(trial)
             } else if let trial = studio.sensitivityCard {
                 sensitivity(trial)
+            } else if let trial = studio.surfaceCard {
+                surface(trial)
             }
             ForEach(report.rows) { row in
                 padRow(row)
@@ -139,6 +144,48 @@ struct CheckResults: View {
         .font(.callout).fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func surface(_ trial: SurfaceTrial) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Surface audio", systemImage: "waveform").font(.headline)
+            if studio.surfaceTrial == nil {
+                Text("Repeat the check to hear whether the sound of each pad helps the camera tell them apart.")
+                Text("This adds 5 ms plus processing time. It turns off after the check.")
+                    .foregroundStyle(.secondary)
+                trialButton("Try surface audio") { studio.trySurfaceAudio() }
+            } else if !report.finished {
+                Text("The check ended early. Surface audio is off.")
+            } else if let comparison = studio.surfaceComparison {
+                Text("Same 8 taps · correct pads").font(.subheadline.weight(.medium))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Camera at impact  \(comparison.ordinary.score.correct)/8")
+                    Text("With surface audio  \(comparison.candidate.score.correct)/8")
+                }.font(.headline.monospacedDigit()).accessibilityElement(children: .combine)
+                Text("\(comparison.fixed) fixed · \(comparison.spoiled) made worse")
+                    .foregroundStyle(.secondary).monospacedDigit()
+                if let issue = trial.issue(comparison) {
+                    Text(surfaceMessage(issue))
+                } else {
+                    Text("Turn it on for this setup if the extra wait feels right. Done leaves it off.")
+                }
+            } else {
+                Text("Surface audio is off. A comparison needs one mic hit and one pad choice from each route per tap, plus a quiet rest.")
+            }
+        }
+        .font(.callout).fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func surfaceMessage(_ issue: SurfaceTrial.Issue) -> String {
+        switch issue {
+        case .spoiled: "Surface audio changed a correct tap to the wrong pad. It’s off."
+        case .unchanged: "Both routes picked the same pads. Surface audio is off."
+        case .oneFix: "Only one tap improved. Surface audio is off."
+        case .weakPad: "Aim for three correct taps on each pad. Surface audio is off."
+        case .firstCheck: "The score needs to beat the first check without either pad getting worse. Surface audio is off."
+        }
     }
 
     private func sensitivityMessage(_ issue: SensitivityTrial.Issue) -> String {

@@ -248,6 +248,7 @@ public final class DrumAudio {
     }
     public func stop() {
         cancelMicComparison()
+        if capturingSurfaces { captureSurfaces(false) }
         engine?.stop()
         #if os(iOS)
         if engine != nil {
@@ -377,6 +378,19 @@ public final class DrumAudio {
             pattern.freePlayStart == nil, !pattern.prompts.isEmpty else { return false }
         var candidate = setup
         candidate.threshold = trial.threshold
+        return beginInputWindow(candidate, pattern: pattern, start: start)
+    }
+
+    /// Reuse the same bounded input window and final route drain as a mic
+    /// trial. Both detectors keep the saved threshold and learned floor.
+    public func beginSurfaceComparison(setup: Setup, pattern: GuidedPattern, start: Double) -> Bool {
+        cancelMicComparison()
+        guard PairTimingTrial.supports(setup), setup.learnedSurfaces == 2,
+            pattern.restStart != nil, capturingSurfaces else { return false }
+        return beginInputWindow(setup, pattern: pattern, start: start)
+    }
+
+    private func beginInputWindow(_ candidate: Setup, pattern: GuidedPattern, start: Double) -> Bool {
         let token = cd_beginMicComparison(dsp, candidate.threshold, candidate.strikeFloor, start, start + pattern.duration)
         guard token != 0 else { return false }
         micCapture = MicCapture(token: token, pattern: pattern, start: start)
@@ -461,14 +475,18 @@ public final class DrumAudio {
     }
     private var surfaceGeneration: UInt32 = 0
     private var pendingSurfaces = [CDImpact]()
+    public var supportsSurfaceAudio: Bool { (16000...192000).contains(rate) }
+    private var capturingSurfaces = false
     public func captureSurfaces(_ enabled: Bool) {
-        surfaceGeneration = cd_surfaceMode(dsp, enabled && (16000...192000).contains(rate))
+        capturingSurfaces = enabled && supportsSurfaceAudio
+        surfaceGeneration = cd_surfaceMode(dsp, capturingSurfaces)
         pendingSurfaces.removeAll()
     }
     /// Off the audio callback, on the same serial control queue as focus.
     /// Never substitute timbre for a predicted chord or a camera-only pad.
     public func processSurfaces(
         _ setup: Setup, now: Double, learning: Bool,
+        compare: ((SurfaceDecision) -> Void)? = nil,
         observe: (Double, SurfaceSignature) -> Void
     ) {
         var item = CDImpact()
@@ -492,6 +510,7 @@ public final class DrumAudio {
                 focusChanges.isEmpty ? activeFocus : focusChanges.last { $0.time <= cutoff }?.scene ?? Focus([])
             let choice = focus.atOnset(previous: captured.previous, current: captured.time)
             let indices = setup.surfaceRoutes(focus: choice, signature: signature)
+            compare?(SurfaceDecision(time: captured.time, camera: choice.zones, assisted: indices))
             let peak = cd_splitPeak(captured.peak, Int32(indices.count))
             for i in indices where routes.indices.contains(i) {
                 cd_routeImpact(dsp, routes[i], captured.time, captured.block, peak)

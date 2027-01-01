@@ -38,7 +38,7 @@ final class Studio: ObservableObject {
                 generation = analyzer.reset(setup)
             }
             if oldValue.lookAhead != setup.lookAhead || oldValue.useSurfaceAudio != setup.useSurfaceAudio {
-                latency = nil
+                resetRouteMeasurements()
             }
             if !testingLatency { configure() }
             saveSoon()
@@ -149,6 +149,12 @@ final class Studio: ObservableObject {
     @Published var history: [Flash] = []
     @Published var latency: Double?
     @Published var bufferInterval: Double?
+    private var routeBegan = -Double.infinity
+    private func resetRouteMeasurements() {
+        routeBegan = hostTime()
+        latency = nil
+        bufferInterval = nil
+    }
     @Published var acousticPeak: Double?
     #if os(macOS)
     @Published var hardware: HardwareLatency?
@@ -165,6 +171,9 @@ final class Studio: ObservableObject {
     @Published private(set) var timingTrial: PairTimingTrial?
     @Published private(set) var timingOffer: PairTimingTrial?
     @Published private(set) var timingComparison: PairTimingComparison?
+    @Published private(set) var surfaceTrial: SurfaceTrial?
+    @Published private(set) var surfaceComparison: PairRouteComparison?
+    private var surfaceDecisions = [SurfaceDecision]()
     @Published private(set) var earlierFrames: Int?
     private var pairHistory = PairMotionHistory()
     private var micResponsesOnly = true
@@ -172,7 +181,17 @@ final class Studio: ObservableObject {
     private var frameSize: (width: Int, height: Int)?
     @Published private(set) var savedTrial = false
     private var checkEpoch: UUID? {
-        didSet { if checkEpoch == nil { stopMicComparison() } }
+        didSet {
+            if checkEpoch == nil {
+                stopMicComparison()
+                if checking && surfaceTrial != nil {
+                    audio.captureSurfaces(false)
+                    resetRouteMeasurements()
+                }
+                surfaceDecisions.removeAll()
+                surfaceComparison = nil
+            }
+        }
     }
     @Published private(set) var micComparison: MicComparison?
     private var awaitingMic = false
@@ -195,8 +214,26 @@ final class Studio: ObservableObject {
         canLearn && checkEpoch == epoch
     }
     var sensitivityOffer: SensitivityTrial? {
-        guard micTrial == nil, timingTrial == nil, micResponsesOnly, currentCheck, let checkReview else { return nil }
+        guard micTrial == nil, timingTrial == nil, surfaceTrial == nil,
+            micResponsesOnly, currentCheck, let checkReview else { return nil }
         return SensitivityTrial(report: checkReview, setup: setup)
+    }
+    var surfaceOffer: SurfaceTrial? {
+        guard currentCheck, checkedPair, micResponsesOnly, earlierFrames == nil, audio.supportsSurfaceAudio,
+            timingOffer == nil, timingTrial == nil, micTrial == nil, surfaceTrial == nil,
+            let checkReview else { return nil }
+        return SurfaceTrial(report: checkReview, setup: setup)
+    }
+    var surfaceCard: SurfaceTrial? {
+        currentCheck ? surfaceTrial ?? surfaceOffer : nil
+    }
+    var tryingSurfaceAudio: Bool {
+        checking && surfaceTrial != nil && checkEpoch == epoch
+    }
+    var canUseSurfaceAudio: Bool {
+        guard currentCheck, micResponsesOnly, let surfaceTrial, let surfaceComparison,
+            surfaceComparison.candidate == checkReview else { return false }
+        return surfaceTrial.issue(surfaceComparison) == nil
     }
     var canSaveTrial: Bool {
         !savedTrial && sensitivityIssue == nil
@@ -480,7 +517,8 @@ final class Studio: ObservableObject {
             message = "Unable to prepare the drum sounds. Free some memory and choose a kit again."
             return
         }
-        let assist = !isCalibrating && !testingEcho && !testingLatency && setup.useSurfaceAudio == true && setup.learnedSurfaces >= 2
+        let assist = !isCalibrating && !testingEcho && !testingLatency
+            && (setup.useSurfaceAudio == true || tryingSurfaceAudio) && setup.learnedSurfaces >= 2
         audio.captureSurfaces(active.trigger == .fused && (learningZone != nil || assist))
         if isCalibrating {
             audio.focus([padIndex ?? selected])
@@ -786,8 +824,11 @@ final class Studio: ObservableObject {
                 if prompt != next { prompt = next }
             }
         }
-        if learningZone != nil || setup.useSurfaceAudio == true {
-            audio.processSurfaces(setup, now: hostTime(), learning: learningZone != nil) { time, sound in
+        if learningZone != nil || setup.useSurfaceAudio == true || tryingSurfaceAudio {
+            var route = setup
+            if tryingSurfaceAudio { route.useSurfaceAudio = true }
+            audio.processSurfaces(route, now: hostTime(), learning: learningZone != nil,
+                                  compare: tryingSurfaceAudio ? observeSurfaceDecision : nil) { time, sound in
                 self.learn(time, sound)
             }
         }
@@ -809,7 +850,7 @@ final class Studio: ObservableObject {
             if learningZone != nil || reviewZone != nil { continue }
             guard setup.zones.indices.contains(event.zone) else { continue }
             let verified = !testingLatency || probeCalibration?.matches(event.input - audio.probeTime) == true
-            if verified && event.mic && event.latency >= 0 && event.latency < 1 {
+            if verified && event.mic && event.input >= routeBegan && event.latency >= 0 && event.latency < 1 {
                 latency = event.latency
                 bufferInterval = event.output - event.inputBlock
             }
@@ -846,7 +887,7 @@ final class Studio: ObservableObject {
             if showingBeatGuide, panel == nil, let origin = audio.beatOrigin(bpm: preferences.bpm) {
                 beatGuide.observe(time: event.input, origin: origin, bpm: preferences.bpm, grid: preferences.beatGrid)
             }
-            if checking, event.input >= checkStart {
+            if checking, acceptsCheckInput(event.input) {
                 if !event.mic { micResponsesOnly = false }
                 let reply = Hit(event.input - checkStart, zone.id, event.velocity)
                 responses.append(reply)
@@ -939,12 +980,13 @@ final class Studio: ObservableObject {
         if timingTrial != nil { restoreCameraFocus() }
         checkReview = nil
         micTrial = nil
+        checkEpoch = nil
+        surfaceTrial = nil
         micComparison = nil
         timingTrial = nil
         timingOffer = nil
         timingComparison = nil
         if earlierFrames == nil { pairHistory = PairMotionHistory() }
-        checkEpoch = nil
         savedTrial = false
         lastCheck = nil
         if panel == .checkResults { panel = nil }
@@ -984,6 +1026,26 @@ final class Studio: ObservableObject {
         setup.threshold = micTrial.threshold
         savedTrial = true
     }
+    func trySurfaceAudio() {
+        guard let surfaceOffer, let lastCheck else { return }
+        beginCheck(lastCheck, surface: surfaceOffer)
+    }
+    func useSurfaceAudio() {
+        guard canUseSurfaceAudio else { return }
+        clearCheck()
+        setup.useSurfaceAudio = true
+    }
+    // Input time decides membership, even if the output arrives during the
+    // final drain or a later stroke arrives in the same poll.
+    private func acceptsCheckInput(_ time: Double) -> Bool {
+        guard let checkPattern else { return false }
+        return time >= checkStart && time < checkStart + checkPattern.duration
+    }
+    private func observeSurfaceDecision(_ decision: SurfaceDecision) {
+        guard acceptsCheckInput(decision.time), surfaceDecisions.count < 9 else { return }
+        // The ninth crossing invalidates the comparison. No further details are needed.
+        surfaceDecisions.append(decision)
+    }
     func tryEarlierMotion() {
         guard currentCheck, let timingOffer, let lastCheck else { return }
         beginCheck(lastCheck, timing: timingOffer)
@@ -994,7 +1056,7 @@ final class Studio: ObservableObject {
         clearCheck()
     }
     func resetPairTiming() {
-        if checking && checkedPair { checkEpoch = nil }
+        if checkedPair { checkEpoch = nil }
         if earlierFrames != nil { earlierFrames = nil }
         if timingOffer != nil { timingOffer = nil }
         if timingTrial != nil { timingTrial = nil }
@@ -1011,7 +1073,8 @@ final class Studio: ObservableObject {
     private func pairFocus(_ motion: MotionResult, capture: Double, delivery: Double, now: Double? = nil) -> Focus {
         let raw = motion.scene
         let offset = activeFrameOffset
-        let reviewing = checking && checkedPair && checkEpoch == epoch && micTrial == nil && offset == nil
+        let reviewing = checking && checkedPair && checkEpoch == epoch && micTrial == nil
+            && surfaceTrial == nil && offset == nil
         guard (reviewing || offset != nil) && PairTimingTrial.supports(setup) else { return raw }
         pairHistory.append(capture: capture, delivery: delivery, side: motion.pairSide, reviewing: reviewing)
         guard let offset else { return raw }
@@ -1040,6 +1103,25 @@ final class Studio: ObservableObject {
         micComparison = MicComparison(pattern: checkPattern!, usual: usual, trial: trial)
     }
 
+    func previewSurfaceComparison(camera: [Hit], assisted: [Hit]) -> [Hit] {
+        precondition(preview && awaitingMic && tryingSurfaceAudio)
+        stopMicComparison()
+        let end = checkStart + checkPattern!.duration
+        precondition(acceptsCheckInput(checkStart) && acceptsCheckInput(end.nextDown))
+        precondition(!acceptsCheckInput(checkStart.nextDown) && !acceptsCheckInput(end))
+        let zones = setup.zones.map(\.id)
+        let played = zip(camera, assisted).map { original, note in
+            let time = checkStart + note.time
+            observeSurfaceDecision(SurfaceDecision(
+                time: time, camera: [zones.firstIndex(of: original.zone)!],
+                assisted: [zones.firstIndex(of: note.zone)!]))
+            return Hit(time - checkStart, note.zone, note.velocity)
+        }
+        let times = played.map(\.time)
+        micComparison = MicComparison(pattern: checkPattern!, usual: times, trial: times)
+        return played
+    }
+
     func previewGuideFrame(_ frame: GrayFrame, tap: SurfaceSignature? = nil) {
         precondition(preview && learningZone != nil)
         _ = analyzer.analyze(frame, arrival: frame.time)
@@ -1055,7 +1137,8 @@ final class Studio: ObservableObject {
         learnSurface()
         if learningZone == index { afterLearning = lastCheck }
     }
-    private func beginCheck(_ pattern: GuidedPattern, trial: SensitivityTrial? = nil, timing: PairTimingTrial? = nil) {
+    private func beginCheck(_ pattern: GuidedPattern, trial: SensitivityTrial? = nil,
+                            timing: PairTimingTrial? = nil, surface: SurfaceTrial? = nil) {
         guard canRecord else { return }
         dismissResult()
         panel = nil
@@ -1067,17 +1150,21 @@ final class Studio: ObservableObject {
         checkEpoch = epoch
         micTrial = trial
         timingTrial = timing
+        surfaceTrial = surface
+        if surface != nil { resetRouteMeasurements() }
         checking = true
         checkPattern = pattern
         lastPrompt = -1
         configure()
         // Arm before the first sample of the comparison. The two mic
         // streams and the displayed prompts use the same host clock.
-        checkStart = hostTime() + (trial == nil ? 0 : 0.1)
-        if let trial {
-            guard checkEpoch == epoch,
-                audio.beginMicComparison(trial, setup: setup, pattern: pattern, start: checkStart)
-            else {
+        let checkInput = trial != nil || surface != nil
+        checkStart = hostTime() + (checkInput ? 0.1 : 0)
+        if checkInput {
+            let started = checkEpoch == epoch && (trial.map {
+                audio.beginMicComparison($0, setup: setup, pattern: pattern, start: checkStart)
+            } ?? audio.beginSurfaceComparison(setup: setup, pattern: pattern, start: checkStart))
+            guard started else {
                 finishCheck(responses: [], elapsed: 0)
                 message = "Couldn’t start the mic comparison. Check your audio input and try again."
                 return
@@ -1092,7 +1179,7 @@ final class Studio: ObservableObject {
             lastCheck = pattern
             checkReview = result
             if checking, micResponsesOnly, checkEpoch == epoch, earlierFrames == nil,
-                timingTrial == nil, micTrial == nil
+                timingTrial == nil, micTrial == nil, surfaceTrial == nil
             {
                 timingOffer = PairTimingTrial(setup: setup, pattern: pattern, responses: responses,
                                               elapsed: elapsed, start: checkStart, history: pairHistory)
@@ -1102,6 +1189,10 @@ final class Studio: ObservableObject {
             checkReview = timingTrial.baseline
             timingOffer = timingTrial
             self.timingTrial = nil
+        } else if let surfaceTrial {
+            lastCheck = pattern
+            checkReview = surfaceTrial.baseline
+            self.surfaceTrial = nil
         } else if let micTrial {
             // Stopping before the first prompt preserves the original result.
             lastCheck = pattern
@@ -1162,7 +1253,7 @@ final class Studio: ObservableObject {
     }
     func learnSurface() {
         guard canLearn, setup.zones.indices.contains(selected), !zone.cameraOnly,
-            (16000...192000).contains(audio.rate)
+            audio.supportsSurfaceAudio
         else { return }
         endLearning()
         tutorial = nil
@@ -1361,6 +1452,7 @@ final class Studio: ObservableObject {
     func finishCheck(responses: [Hit], elapsed: Double, ordinary: [Hit] = []) {
         guard let pattern = checkPattern else { return }
         let wasTimingTrial = timingTrial != nil
+        if surfaceTrial != nil { resetRouteMeasurements() }
         if awaitingMic || elapsed < pattern.duration {
             micComparison = nil
         }
@@ -1374,6 +1466,12 @@ final class Studio: ObservableObject {
             timingComparison = PairTimingComparison(
                 pattern: pattern, played: responses, uncorrected: ordinary, elapsed: elapsed)
         }
+        if let surfaceTrial, micResponsesOnly, checkEpoch == epoch {
+            surfaceComparison = surfaceTrial.compare(
+                pattern: pattern, played: responses, elapsed: elapsed, start: checkStart,
+                decisions: surfaceDecisions, input: micComparison)
+        }
+        surfaceDecisions.removeAll()
         checking = false
         if wasTimingTrial { restoreCameraFocus() }
         if earlierFrames == nil { pairHistory = PairMotionHistory() }
@@ -1384,7 +1482,7 @@ final class Studio: ObservableObject {
         promptZone = nil
         prompt = ""
         configure()
-        if (micTrial != nil || timingOffer != nil || timingTrial != nil) && currentCheck
+        if (micTrial != nil || timingOffer != nil || timingTrial != nil || surfaceCard != nil) && currentCheck
             && checkReview?.finished == true { panel = .checkResults }
     }
     func finishTake() {
