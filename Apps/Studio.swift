@@ -331,6 +331,8 @@ final class Studio: ObservableObject {
     private var dropsAtStart = 0
     @Published var calibrating = false
     @Published var testingEcho = false
+    /// The last speaker check finished without hearing its own clicks.
+    @Published private(set) var noEcho = false
     @Published var testingLatency = false
     private var probeCalibration: ProbeCalibration?
     @Published var sensor = false
@@ -565,6 +567,7 @@ final class Studio: ObservableObject {
     /// Finish or skip this step. Skipping the learning step ends setup.
     func advanceSetup() {
         let next = tutorial == .learn ? nil : tutorial?.next
+        noEcho = false
         if tutorial == .outlines && editing { stopEditing() }
         tutorial = next
     }
@@ -897,6 +900,7 @@ final class Studio: ObservableObject {
         live = false
         testingLatency = false
         testingEcho = false
+        noEcho = false
         probeCalibration = nil
         acousticPeak = nil
         videoReady = false
@@ -1449,6 +1453,11 @@ final class Studio: ObservableObject {
         precondition(preview)
         upcomingPad = pad
     }
+    func previewEcho(_ echo: (delay: Double, gain: Float)?) {
+        precondition(preview)
+        testingEcho = true
+        finishEcho(echo)
+    }
     func previewReturning(to pattern: GuidedPattern?) {
         precondition(preview)
         afterLearning = pattern
@@ -1854,21 +1863,42 @@ final class Studio: ObservableObject {
         guard canRecord else { return }
         let token = epoch
         testingEcho = true
+        noEcho = false
         configure()
         acousticPeak = nil
+        playEchoClick(ClickReturn(inputRate: audio.rate, outputRate: audio.outputRate), token: token)
+    }
+    /// Click until enough returns agree. A quiet room needs three.
+    private func playEchoClick(_ check: ClickReturn, token: UUID) {
         audio.probe()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+        hearEchoClick(check, token: token, until: hostTime() + 0.8)
+    }
+    private func hearEchoClick(_ check: ClickReturn, token: UUID, until deadline: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
             guard let self, self.epoch == token, self.testingEcho else { return }
-            self.testingEcho = false
-            self.configure()
-            if let echo = self.audio.echo {
-                self.acousticPeak = echo.delay
-                self.setup.bleedDelay = echo.delay
-                self.setup.bleedGain = min(2, max(0.02, echo.gain * 1.55))
-                if self.tutorial == .speaker { self.tutorial = .learn }
-            } else {
-                self.message = "No click returned. Check the mic and speaker volume."
+            guard let heard = self.audio.heardAfterProbe() else {
+                if hostTime() < deadline { self.hearEchoClick(check, token: token, until: deadline) }
+                else { self.finishEcho(nil) }
+                return
             }
+            var check = check
+            check.add(heard.samples, offset: heard.offset)
+            if check.finished { self.finishEcho(check.result) } else { self.playEchoClick(check, token: token) }
+        }
+    }
+    private func finishEcho(_ echo: (delay: Double, gain: Float)?) {
+        testingEcho = false
+        noEcho = false
+        configure()
+        if let echo {
+            acousticPeak = echo.delay
+            setup.bleedDelay = echo.delay
+            setup.bleedGain = min(2, max(0.02, echo.gain * 1.55))
+            if tutorial == .speaker { tutorial = .learn }
+        } else if tutorial == .speaker {
+            noEcho = true
+        } else {
+            message = "No click heard. That's fine with headphones. With a speaker, turn it up and try again."
         }
     }
     func beginTake() {

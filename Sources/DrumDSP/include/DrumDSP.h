@@ -117,6 +117,9 @@ void cd_probe(CDKit *s, bool trigger);
 double cd_echo(CDKit *s);
 double cd_probeTime(CDKit *s);
 float cd_echoGain(CDKit *s);
+// Mic samples from just before the last probe click, once 225 ms have arrived.
+// Returns 0 until then. Offset is the first sample's time after the click.
+int cd_probeInput(CDKit *s, float *out, int count, double *offset);
 int cd_buffer(CDKit *s);
 int cd_inputBuffer(CDKit *s);
 int cd_dropped(CDKit *s);

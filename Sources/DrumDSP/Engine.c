@@ -7,7 +7,8 @@
 #include <string.h>
 
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2 && ATOMIC_LLONG_LOCK_FREE == 2, "Requires lock-free atomics");
-enum { layers = 3, alternates = 3, sounds = 36, voices = 40, capacity = 256, history = 1024 };
+enum { layers = 3, alternates = 3, sounds = 36, voices = 40, capacity = 256, history = 1024,
+       probeSamples = 24576 };
 typedef struct { float *pcm; int count; double rate; } Sample;
 typedef struct {
     Sample sample;
@@ -113,6 +114,12 @@ struct CDKit {
     int probeIndex;
     float probePeak;
     double probeStart, measuredAt;
+    // What the mic heard after one probe click. Input writes it, then publishes
+    // the start time of the click it belongs to.
+    float heard[probeSamples];
+    int heardCount;
+    double heardOffset;
+    _Atomic double heardProbe;
 };
 
 // A struck, damped mode. Precompute the two-pole recurrence once per
@@ -321,7 +328,7 @@ void cd_prepare(CDKit *s, double inputRate, double outputRate) {
     s->pending.count=0;
     s->surfaceMode=0;
     s->eventsPos.tail=s->eventsPos.head;
-    s->probeTime=0; s->probe=false; s->probeIndex=480;
+    s->probeTime=0; s->probe=false; s->probeIndex=480; s->heardProbe=0;
     for (int i=0;i<history;i++) s->bins[i]=0;
 }
 // Called only while stopped. Switches between already prepared sounds are live.
@@ -477,6 +484,16 @@ void cd_probe(CDKit *s, bool trigger) {
     cd_cancelMicComparison(s);
     s->measure=trigger; s->echo=0; s->echoGain=0; s->probe=true;
 }
+int cd_probeInput(CDKit *s, float *out, int count, double *offset) {
+    // The last window can still be open when the next click is requested.
+    if (s->probe) return 0;
+    double probe=s->probeTime;
+    if (probe<=0 || s->heardProbe!=probe) return 0;
+    if (count>s->heardCount) count=s->heardCount;
+    memcpy(out,s->heard,count*sizeof(float));
+    *offset=s->heardOffset;
+    return count;
+}
 double cd_echo(CDKit *s) { return s->echo; }
 double cd_probeTime(CDKit *s) { return s->probeTime; }
 float cd_echoGain(CDKit *s) { return s->echoGain; }
@@ -615,6 +632,7 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
             if (token) failMicComparison(s,token);
             if(probe!=s->probeStart) {
                 s->probeStart=probe; s->probePeak=0; s->measuredAt=0;
+                s->heardCount=0; s->heardOffset=t-probe;
             }
             for (int j=0;j<n;j++) {
                 float amp=fabsf(x[i+j]);
@@ -629,6 +647,11 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
                     PUSH(attacks,((Attack){onset,time,mach_absolute_time()*s->scale,previous}));
                     s->measure=false;
                 }
+            }
+            if (s->heardProbe!=probe) {
+                for (int j=0;j<n && s->heardCount<probeSamples;j++) s->heard[s->heardCount++]=x[i+j];
+                if (t-probe>.225 || s->heardCount==probeSamples)
+                    s->heardProbe=probe;
             }
             if (t-probe>.22 && s->probePeak>.001) {
                 s->echoGain=s->probePeak/.24f;
@@ -852,7 +875,8 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
         fire(s,chord->c,0,peak,p->onset.time,time,p,false,-1);
         POP(attacks);
     }
-    if(atomic_exchange(&s->probe,false)) { s->probeIndex=0; s->probeTime=time; }
+    // Set the time before clearing the request, so cd_probeInput never pairs them wrongly.
+    if(s->probe) { s->probeIndex=0; s->probeTime=time; s->probe=false; }
     memset(left,0,sizeof(float)*frames); memset(right,0,sizeof(float)*frames);
     int mixed=0;
     if (s->loop.phase>=CDLoopRecording) mixed=renderLoop(s,left,right,frames,time);

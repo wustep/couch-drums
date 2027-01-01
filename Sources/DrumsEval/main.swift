@@ -28,6 +28,7 @@ let usage = """
     couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control|home|indoor|continuous [DIRECTORY]
     couch-drums-eval multi-limb DIRECTORY [--ensemble] [--quantum 32|64]   # frozen guide and scored suffix, four delays
     couch-drums-eval clap-timing DIRECTORY [--quantum 32|64]   # the three-clap step against automatic camera delay
+    couch-drums-eval click-check FILE   # the speaker check on prepared 48 kHz takes
     couch-drums-eval pair-delivery DIRECTORY constant|jitter|skip|stall|step PHASE [--quantum 32|64]
     --quantum 32|64   # also available for scenes continuous, defaults to 64
     --higher-sensitivity | --lower-sensitivity   # change playback threshold only after learning the guide
@@ -268,6 +269,9 @@ do {
         guard let folder = options.directory else { throw BenchError.invalid }
         try multiLimbReplay(at: URL(fileURLWithPath: folder), quantum: options.quantum)
     #if CURRENT_REPLAY
+    case "click-check":
+        guard args.count > 1 else { throw CocoaError(.fileNoSuchFile) }
+        try clickCheck(args[1])
     case "clap-timing":
         let options = try replayArguments(args.dropFirst())
         guard let folder = options.directory else { throw BenchError.invalid }

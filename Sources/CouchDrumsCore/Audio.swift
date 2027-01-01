@@ -575,6 +575,12 @@ public final class DrumAudio {
     }
     public var probeTime: Double { cd_probeTime(dsp) }
     public func probe(trigger: Bool = false) { cd_probe(dsp, trigger) }
+    /// What the mic heard after the last probe click, once enough has arrived.
+    public func heardAfterProbe() -> (samples: [Float], offset: Double)? {
+        var samples = [Float](repeating: 0, count: 24576), offset = 0.0
+        let count = Int(cd_probeInput(dsp, &samples, Int32(samples.count), &offset))
+        return count > 0 ? (Array(samples.prefix(count)), offset) : nil
+    }
     /// Check before draining played notes, after input has crossed the end of a take.
     public var recordingRoutesDrained: Bool {
         pendingSurfaces.isEmpty && cd_micRoutesDrained(dsp)

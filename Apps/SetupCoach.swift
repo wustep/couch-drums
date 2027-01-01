@@ -50,7 +50,7 @@ struct SetupCoach: View {
     private var title: String {
         switch step {
         case .outlines: return "Place the outlines"
-        case .speaker: return "Check the speaker"
+        case .speaker: return studio.noEcho ? "No click heard" : "Check the speaker"
         case .learn: return "Teach it your pads"
         case .ready: return unlearned == 0 ? "Ready to play" : "Almost ready"
         }
@@ -59,7 +59,9 @@ struct SetupCoach: View {
         switch step {
         case .outlines: return "Drag each one onto its surface."
         case .speaker:
-            return studio.testingEcho ? "Listening…" : "Avoids extra notes. Skip with headphones."
+            return studio.testingEcho ? "Listening…"
+                : studio.noEcho ? "Fine with headphones. With a speaker, turn it up."
+                : "Avoids extra notes. Skip with headphones."
         case .learn:
             let pads = studio.guideZones.count
             if unlearned > 0 && unlearned < pads { return stillNeeded }
@@ -72,7 +74,7 @@ struct SetupCoach: View {
         switch step {
         case .outlines: FilledButton(title: "Done", large: !compact) { studio.advanceSetup() }
         case .speaker:
-            FilledButton(title: "Play click", large: !compact) { studio.testEcho() }.disabled(studio.testingEcho)
+            FilledButton(title: studio.noEcho ? "Try again" : "Play clicks", large: !compact) { studio.testEcho() }.disabled(studio.testingEcho)
         case .learn: FilledButton(title: "Start", large: !compact) { studio.startSurfaceGuide() }.disabled(!studio.canLearn)
         case .ready:
             if unlearned == 0 {
@@ -96,7 +98,7 @@ struct SetupCoach: View {
                         .foregroundStyle(.secondary).accessibilityLabel("Step \(done + 1) of \(WalkthroughStep.total)")
                 }
                 Spacer(minLength: 0)
-                Button(step == .ready ? "Play" : "Skip") { studio.advanceSetup() }
+                Button(step == .ready ? "Play" : studio.noEcho ? "Continue" : "Skip") { studio.advanceSetup() }
                     .buttonStyle(.bordered).fixedSize().disabled(studio.testingEcho)
             }.frame(minHeight: compact ? 40 : 32)
             HStack(spacing: 5) {

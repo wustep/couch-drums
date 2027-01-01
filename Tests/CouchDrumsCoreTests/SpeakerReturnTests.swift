@@ -5,6 +5,10 @@ import XCTest
 /// A generated room between the app's speaker and its mic. No device is opened.
 private struct Room {
     let taps: [(delay: Int, gain: Float)]
+    var loudness: Float = 0.001
+    /// Seconds between knocks on the table, and how loud they are.
+    var knocks: (every: Double, peak: Float)?
+    private var ring: Float = 0, clock = 0
     private var past = [Float](repeating: 0, count: 1 << 15)
     private var now = 0, low: Float = 0, seed: UInt32
 
@@ -20,13 +24,19 @@ private struct Room {
     }
     mutating func noise() -> Float {
         seed = seed &* 1_664_525 &+ 1_013_904_223
-        return (Float(seed) / Float(UInt32.max) * 2 - 1) * 0.001
+        return (Float(seed) / Float(UInt32.max) * 2 - 1) * loudness
     }
     mutating func hear(_ out: [Float]) -> [Float] {
         out.map { x in
             low += 0.024 * (x - low)  // a small speaker has little below 180 Hz
             past[now] = x - low
             var sum = noise()
+            if let knocks {
+                if clock % Int(knocks.every * 48000) == 0 { ring = knocks.peak }
+                sum += ring * (sin(Float(clock % 48000) * 0.055) + noise() / loudness * 0.4)
+                ring *= 0.9985
+                clock += 1
+            }
             for tap in taps { sum += past[(now - tap.delay) & (past.count - 1)] * tap.gain }
             now = (now + 1) & (past.count - 1)
             return sum
@@ -35,6 +45,92 @@ private struct Room {
 }
 
 final class SpeakerReturnTests: XCTestCase {
+    /// The setup check, as the app runs it.
+    private func listen(_ kit: OpaquePointer, _ run: (Double) -> Void) -> ClickReturn {
+        var check = ClickReturn(inputRate: 48000, outputRate: 48000)
+        var samples = [Float](repeating: 0, count: 24576), offset = 0.0, last = [Float]()
+        while !check.finished {
+            cd_probe(kit, false)
+            var count = 0
+            for _ in 0..<40 where count == 0 {
+                run(0.02)
+                count = Int(cd_probeInput(kit, &samples, Int32(samples.count), &offset))
+            }
+            guard count > 0 else { XCTFail("No samples after the click"); break }
+            let heard = Array(samples.prefix(count))
+            XCTAssertNotEqual(heard, last, "The same click was counted twice")
+            last = heard
+            check.add(heard, offset: offset)
+        }
+        return check
+    }
+    private func check(_ room: Room) -> ClickReturn {
+        let kit = cd_create()
+        defer { cd_destroy(kit) }
+        cd_settings(kit, 0.018, 0.004, 0.18, 0, true)
+        var room = room, clock = 1.0, mic = [Float](repeating: 0, count: 64)
+        func run(_ seconds: Double) {
+            for _ in 0..<Int(seconds * 750) {
+                var left = mic, right = mic
+                cd_input(kit, &mic, 64, clock)
+                cd_output(kit, &left, &right, 64, clock)
+                mic = room.hear(zip(left, right).map { ($0 + $1) / 2 })
+                clock += 64.0 / 48000
+            }
+        }
+        run(0.3)
+        return listen(kit, run)
+    }
+
+    func testFindsTheSpeakerWithThreeClicks() throws {
+        for delay in [0.004, 0.012, 0.047, 0.12, 0.19] {
+            for gain in [Float(0.05), 0.2, 0.8] {
+                let check = check(Room(delay: delay, gain: gain, seed: 5))
+                let heard = try XCTUnwrap(check.result)
+                XCTAssertEqual(check.clicks, 3)
+                // The generated mic hears each block one block later.
+                XCTAssertEqual(heard.delay, delay + 64.0 / 48000, accuracy: 0.001)
+                XCTAssertEqual(heard.gain, gain, accuracy: gain * 0.35)
+            }
+        }
+    }
+
+    /// Headphones. The old check took any sound above 0.001 for the click.
+    func testRoomNoiseIsNotAClick() {
+        for loudness in [Float(0.0005), 0.003, 0.03, 0.2] {
+            for knocks in [nil, (every: 0.13, peak: Float(0.3)), (every: 0.31, peak: Float(0.05))] {
+                var room = Room(delay: 0.012, gain: 0, seed: 9)
+                room.loudness = loudness
+                room.knocks = knocks
+                let check = check(room)
+                XCTAssertNil(check.result)
+                XCTAssertEqual(check.clicks, ClickReturn.limit)
+            }
+        }
+    }
+
+    func testKnocksDoNotMoveTheDelay() throws {
+        for every in [0.13, 0.21, 0.37] {
+            var room = Room(delay: 0.047, gain: 0.3, seed: 3)
+            room.knocks = (every, 0.4)
+            XCTAssertEqual(try XCTUnwrap(check(room).result).delay, 0.047 + 64.0 / 48000, accuracy: 0.001)
+        }
+    }
+
+    func testMicAndSpeakerMayRunAtDifferentRates() throws {
+        for (input, output) in [(44100.0, 48000.0), (48000.0, 44100.0), (16000.0, 48000.0)] {
+            var check = ClickReturn(inputRate: input, outputRate: output)
+            for n in 0..<3 {
+                let offset = -0.0005 * Double(n)
+                check.add((0..<Int(0.226 * input)).map { i in
+                    let k = (Double(i) / input + offset - 0.03) * output
+                    return k < 0 || k >= 480 ? 0.0002 * Float(i % 7 - 3) : Float(0.06 * sin(k * (0.21 + 0.0009 * k)) * exp(-k * 0.008))
+                }, offset: offset)
+            }
+            XCTAssertEqual(try XCTUnwrap(check.result).delay, 0.03, accuracy: 0.0005)
+        }
+    }
+
     /// Notes the mic adds on its own after the app plays each sound.
     private func falseNotes(gain: Float, delay: Double, threshold: Float, checked: Bool) -> (notes: Int, extra: Int, echo: Float) {
         let kit = cd_create()
@@ -57,11 +153,9 @@ final class SpeakerReturnTests: XCTestCase {
         var bleed = setup.bleedGain, back = delay
         cd_settings(kit, threshold, back, bleed, 0, true)
         run(0.3)
-        cd_probe(kit, false)
-        run(0.5)
-        let echo = cd_echoGain(kit)
-        if checked {
-            back = cd_echo(kit)
+        var echo: Float = 0
+        if checked, let heard = listen(kit, run).result {
+            (back, echo) = heard
             bleed = min(2, max(0.02, echo * 1.55))
             cd_settings(kit, threshold, back, bleed, 0, true)
         }
