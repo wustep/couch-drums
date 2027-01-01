@@ -1,0 +1,62 @@
+--- Sources/CouchDrumsCore/SceneMotion.swift
++++ Sources/CouchDrumsCore/SceneMotion.swift
+@@ -152,8 +152,8 @@
+         // the preceding movement over two 60 Hz frames. At low frame rates
+         // there is little directional information, so retain the contact prior.
+         let age = Float(max(0, lag))
+-        let history = Self.historyWeight(age: age, locality: locality)
+-        let prior = (0.56 - 0.34 * locality) / (1 + age / 0.03)
++        let history = Self.historyWeight(age: studyPart == "history" || studyPart == "all" ? 0 : age, locality: locality)
++        let prior = (0.56 - 0.34 * locality) / (1 + (studyPart == "prior" || studyPart == "all" ? 0 : age) / 0.03)
+         var proposals = [Proposal]()
+         for (slot, source) in sources.enumerated() {
+             let i = source.index
+--- Sources/CouchDrumsCore/StudyPart.swift
++++ Sources/CouchDrumsCore/StudyPart.swift
+@@ -0,0 +1,2 @@
++import Foundation
++let studyPart = ProcessInfo.processInfo.environment["STUDY_PART"] ?? ""
+--- Sources/CouchDrumsCore/Vision.swift
++++ Sources/CouchDrumsCore/Vision.swift
+@@ -444,7 +444,7 @@
+         var energy = 0.0
+         var approach = false
+         let dt = min(0.25, max(0.001, frame.time - prev.time))
+-        let lead = predict ? min(1, max(0, lag) / 0.05) : 0
++        let lead = predict && studyPart != "lead" && studyPart != "all" ? min(1, max(0, lag) / 0.05) : 0
+         let horizon = predict ? max(0, lag) : 0
+         let model = self.model.resolved(horizon: horizon)
+         // Keep the causal window warm when camera age fluctuates across a boundary.
+@@ -532,7 +532,7 @@
+         let direct = tips.filter { !zones[$0].cameraOnly }
+         let winner = evidence.max { $0.score < $1.score }
+         var focus = tips.isEmpty ? (winner.map { [$0.zone] } ?? []) : direct
+-        let repeated = repetition.project(direct, at: frame.time, lag: horizon)
++        let repeated = repetition.project(direct, at: frame.time, lag: studyPart == "repeat" || studyPart == "all" ? 0 : horizon)
+         if model != .regional {
+             if let repeated, direct.count <= 1 {
+                 focus = [repeated]
+@@ -575,19 +575,20 @@
+         if model == .automatic {
+             let descending = descendingPad(frame, previous: prev, lag: horizon)
+             motionMap.advance(frame, previous: prev, exposure: exposure, descending: descending)
+-            let approach = sparse.project(frame, resting: background, dt: dt, lag: horizon, zones: zones)
++            let tipHorizon = studyPart == "tip" || studyPart == "all" ? 0 : horizon
++            let approach = sparse.project(frame, resting: background, dt: dt, lag: tipHorizon, zones: zones)
+             if !tips.isEmpty && direct.isEmpty {
+                 focus = []
+             } else if sparse.isolated {
+                 // A visible descending tip takes precedence over a rhythmic guess.
+-                if let approach, horizon >= 0.02,
++                if let approach, tipHorizon >= 0.02,
+                     approach.count > 1 || direct.isEmpty
+                         || (direct.count == 1 && (sparse.fresh || repeated == nil))
+                 {
+                     focus = approach
+                 }
+                 directContact =
+-                    (horizon < 0.025 && !direct.isEmpty && focus == direct)
++                    (tipHorizon < 0.025 && !direct.isEmpty && focus == direct)
+                     || (sparse.fresh && focus == approach)
+                     || (repeated != nil && focus.first == repeated)
+             } else if direct.count < 2, direct.allSatisfy({ zones[$0].visual?.isScene == true }) {
