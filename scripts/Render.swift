@@ -857,6 +857,11 @@ struct Render {
 
     @MainActor static func verifySetupCoach(learned visual: VisualProfile) {
         let studio = Studio(previewSetup: .couch)
+        precondition(!studio.staysAwake)
+        studio.live = true
+        precondition(studio.staysAwake)
+        studio.stopLive()
+        precondition(!studio.staysAwake)
         studio.live = true
         studio.videoReady = true
         studio.firstRun = true
@@ -878,7 +883,11 @@ struct Render {
         precondition(!studio.calibrating && studio.coachStep == .speaker)
         // No click heard: the card says so, keeps the old values and lets the player go on.
         let quiet = studio.setup
+        precondition(studio.previewListening)
+        studio.testEcho()
+        precondition(studio.testingEcho && !studio.previewListening)
         studio.previewEcho(nil)
+        precondition(studio.previewListening)
         precondition(studio.noEcho && studio.coachStep == .speaker && studio.message == nil && studio.setup == quiet)
         studio.advanceSetup()
         precondition(studio.coachStep == .learn && !studio.noEcho)

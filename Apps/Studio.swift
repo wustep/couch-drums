@@ -402,10 +402,12 @@ final class Studio: ObservableObject {
             audio.configure(previewSetup)
             return
         }
-        let saved = (try? Data(contentsOf: Self.store)).flatMap {
-            try? JSONDecoder().decode([Setup].self, from: $0)
+        let file = try? Data(contentsOf: Self.store)
+        let saved = file.map(SetupLibrary.read)
+        if let file, saved?.complete == false {
+            try? file.write(to: Self.store.deletingLastPathComponent().appending(path: "library-unread.json"), options: .atomic)
         }
-        let valid = saved?.filter { (try? $0.validate()) != nil } ?? []
+        let valid = saved?.setups ?? []
         let setups = valid.isEmpty ? [Setup.couch, Setup.starter, Setup.desk] : valid
         let preferred = UserDefaults.standard.string(forKey: "selectedSetup")
         let current = setups.first { $0.id.uuidString == preferred } ?? setups[0]
@@ -432,6 +434,8 @@ final class Studio: ObservableObject {
         return false
     }
     var padsOnly: Bool { !live && !editing && !sensor }
+    /// Nobody touches the device while these run, so the screen could lock and stop them.
+    var staysAwake: Bool { live || sensor || looping || metronome }
     var lockMix: Bool { busy || recordingPads || looping }
     var lockSettings: Bool { guiding || checking || fastChecking || recordingPads || looping }
     var canRecordLiveMIDI: Bool {
@@ -631,7 +635,8 @@ final class Studio: ObservableObject {
         var active = setup
         // During a sensitivity trial the saved detector stays warm.
         // Only the input callback selects which crossings become notes.
-        if cameraFallback { active.trigger = .camera }
+        // The speaker check listens for its own clicks. Drum sounds would cover them.
+        if cameraFallback || testingEcho { active.trigger = .camera }
         guard audio.configure(active, muted: muted, calibrating: isCalibrating) else {
             checkEpoch = nil
             resetPairTiming()
@@ -1453,6 +1458,7 @@ final class Studio: ObservableObject {
         precondition(preview)
         upcomingPad = pad
     }
+    var previewListening: Bool { audio.listening }
     func previewEcho(_ echo: (delay: Double, gain: Float)?) {
         precondition(preview)
         testingEcho = true

@@ -360,13 +360,16 @@ public final class DrumAudio {
         let origin = cd_beatOrigin(dsp, Int32(bpm))
         return origin.isFinite ? origin : nil
     }
+    /// Mic sounds can play notes.
+    public private(set) var listening = false
     @discardableResult
     public func configure(_ setup: Setup, muted: Bool = false, calibrating: Bool = false) -> Bool {
         guardTime = setup.guardSeconds
         cd_controls(dsp, master, guardTime, Int32(tempo), clickLevel)
+        listening = setup.trigger == .fused
         cd_settings(
             dsp, setup.threshold, setup.bleedDelay, setup.bleedRejection ? setup.bleedGain : 0, setup.lookAhead,
-            setup.trigger == .fused)
+            listening)
         cd_strikeFloor(dsp, calibrating ? 0 : setup.strikeFloor)
         cd_mute(dsp, muted)
         let sound = setup.sound

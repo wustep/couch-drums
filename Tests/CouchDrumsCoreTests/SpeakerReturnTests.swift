@@ -64,6 +64,46 @@ final class SpeakerReturnTests: XCTestCase {
         }
         return check
     }
+    /// With a pad in focus, as in the app, the mic can answer a sound with a drum.
+    private func checkWithPad(_ room: Room, listening: Bool) -> (check: ClickReturn, notes: Int) {
+        let kit = cd_create()
+        defer { cd_destroy(kit) }
+        cd_settings(kit, 0.018, 0.004, 0.18, 0, listening)
+        let snare = Int32(Instrument.snare.index)
+        let route = CDRoute(zone: 0, sample: snare, level: 0.85, pan: 0, tuning: 0, soft: 0.001, hard: 0.1, curve: 0.5, damping: 0)
+        var none = route
+        none.zone = -1
+        XCTAssertTrue(cd_focus(kit, route, none))
+        var room = room, clock = 1.0, mic = [Float](repeating: 0, count: 64), notes = 0
+        let heard = listen(kit) { seconds in
+            for _ in 0..<Int(seconds * 750) {
+                var left = mic, right = mic
+                cd_input(kit, &mic, 64, clock)
+                cd_output(kit, &left, &right, 64, clock)
+                mic = room.hear(zip(left, right).map { ($0 + $1) / 2 })
+                clock += 64.0 / 48000
+                var event = CDEvent()
+                while cd_poll(kit, &event) { if event.mic { notes += 1 } }
+            }
+        }
+        return (heard, notes)
+    }
+
+    /// Taps between clicks would play drums over the next one. The check turns the trigger off.
+    func testTapsDoNotPlayDrumsDuringTheCheck() throws {
+        for gain in [Float(0.1), 0.3, 0.8] {
+            var room = Room(delay: 0.047, gain: gain, seed: 3)
+            room.knocks = (0.23, 0.3)
+            let quiet = checkWithPad(room, listening: false)
+            XCTAssertEqual(quiet.notes, 0)
+            XCTAssertEqual(quiet.check.clicks, 3)
+            XCTAssertEqual(try XCTUnwrap(quiet.check.result).delay, 0.047 + 64.0 / 48000, accuracy: 0.001)
+            let playing = checkWithPad(room, listening: true)
+            XCTAssertGreaterThan(playing.notes, 0)
+            XCTAssertGreaterThan(playing.check.clicks, 3)
+        }
+    }
+
     private func check(_ room: Room) -> ClickReturn {
         let kit = cd_create()
         defer { cd_destroy(kit) }

@@ -29,6 +29,24 @@ struct PressStyle: ButtonStyle {
 }
 
 #if !RENDER_SNAPSHOTS
+/// Keep the screen on while `on` is true, and hand control back afterwards.
+@MainActor private enum Awake {
+    #if os(macOS)
+    private static var activity: NSObjectProtocol?
+    static func set(_ on: Bool) {
+        if on, activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Playing drums")
+        } else if !on, let held = activity {
+            ProcessInfo.processInfo.endActivity(held)
+            activity = nil
+        }
+    }
+    #else
+    static func set(_ on: Bool) { UIApplication.shared.isIdleTimerDisabled = on }
+    #endif
+}
+
 @main struct CouchDrumsApp: App {
     @StateObject private var studio = Studio()
     @Environment(\.scenePhase) private var phase
@@ -37,6 +55,7 @@ struct PressStyle: ButtonStyle {
         Window("Couch Drums", id: "kit") {
             Console(studio: studio)
                 .frame(minWidth: 810, minHeight: 610)
+                .onChange(of: studio.staysAwake, initial: true) { _, on in Awake.set(on) }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) {
                     _ in
                     studio.shutdown()
@@ -49,6 +68,7 @@ struct PressStyle: ButtonStyle {
         WindowGroup {
             Console(studio: studio)
                 .onChange(of: phase) { _, value in if value == .background { studio.shutdown() } }
+                .onChange(of: studio.staysAwake, initial: true) { _, on in Awake.set(on) }
         }
         #endif
     }
