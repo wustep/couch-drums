@@ -114,6 +114,9 @@ final class Studio: ObservableObject {
     }
     @Published var reviewZone: Int?
     @Published var guideWarning: GuideWarning?
+    /// Offered when the learning taps on both pads point to earlier motion.
+    @Published private(set) var guideTimingOffer: PairTimingTrial?
+    private var guideTiming: GuideTiming?
     @Published var guideTaps = 0
     @Published private(set) var guideMotionTaps = 0
     @Published private(set) var keptPreviousGuide = false
@@ -340,6 +343,7 @@ final class Studio: ObservableObject {
     lazy var camera = DrumCamera(onRotation: { [weak self] in
         DispatchQueue.main.async { [weak self] in
             self?.resetPairTiming()
+            self?.guideTiming = nil
             self?.resetDelivery()
         }
     }) { [weak self] frame, arrival in
@@ -758,6 +762,7 @@ final class Studio: ObservableObject {
         resetDelivery()
         cameraLabel = ""
         resetPairTiming()
+        guideTiming = nil
         frameSize = nil
         let token = epoch
         watchdog.start(at: hostTime())
@@ -777,6 +782,7 @@ final class Studio: ObservableObject {
     }
     func stopLive() {
         resetPairTiming()
+        guideTiming = nil
         if recordingPads {
             if padTake.isLive { padTake.requestFinish(at: hostTime()) }
             else { finishPads() }
@@ -854,6 +860,7 @@ final class Studio: ObservableObject {
         watchdog.received(at: arrival)
         if let frameSize, frameSize != (frame.width, frame.height) {
             resetPairTiming()
+            guideTiming = nil
             resetDelivery()
         }
         delivery.record(capture: frame.hasCaptureTime ? frame.time : nil, ready: hostTime())
@@ -871,6 +878,9 @@ final class Studio: ObservableObject {
             aspect = Double(frame.width) / Double(frame.height)
         }
         if !editing && anchored != zones { anchored = zones }
+        if learningZone != nil {
+            guideTiming?.append(capture: frame.time, delivery: arrival, side: motion.pairSide)
+        }
         if !editing && !isCalibrating && !testingLatency && !testingEcho {
             audio.observe(motion, at: arrival)
             let choice = pairFocus(motion, capture: frame.time, delivery: arrival)
@@ -1210,6 +1220,7 @@ final class Studio: ObservableObject {
         if checkedPair { checkEpoch = nil }
         if earlierFrames != nil { earlierFrames = nil }
         if timingOffer != nil { timingOffer = nil }
+        if guideTimingOffer != nil { guideTimingOffer = nil }
         if timingTrial != nil { timingTrial = nil }
         if timingComparison != nil { timingComparison = nil }
         pairHistory = PairMotionHistory()
@@ -1305,6 +1316,11 @@ final class Studio: ObservableObject {
         return played
     }
 
+    func previewTimingOffer(_ offer: PairTimingTrial?) {
+        precondition(preview)
+        guideTimingOffer = offer
+    }
+
     func previewGuideTap(at time: Double, signature: SurfaceSignature) {
         precondition(preview && learningZone != nil)
         learn(time, signature)
@@ -1317,7 +1333,8 @@ final class Studio: ObservableObject {
     }
     func previewGuideFrame(_ frame: GrayFrame, tap: SurfaceSignature? = nil) {
         precondition(preview && learningZone != nil)
-        _ = analyzer.analyze(frame, arrival: frame.time)
+        let (_, motion, _) = analyzer.analyze(frame, arrival: frame.time)
+        guideTiming?.append(capture: frame.time, delivery: frame.time, side: motion.pairSide)
         if let tap { learn(frame.time, tap) }
     }
     #endif
@@ -1392,9 +1409,13 @@ final class Studio: ObservableObject {
                                               elapsed: elapsed, start: checkStart, history: pairHistory)
             }
         } else if let timingTrial {
-            lastCheck = pattern
-            checkReview = timingTrial.baseline
-            timingOffer = timingTrial
+            // Stopping before the first tap returns to the failed check behind
+            // this offer. An offer from the learning guide has none.
+            if let baseline = timingTrial.baseline {
+                lastCheck = pattern
+                checkReview = baseline
+                timingOffer = timingTrial
+            }
             self.timingTrial = nil
         } else if let surfaceTrial {
             lastCheck = pattern
@@ -1439,6 +1460,15 @@ final class Studio: ObservableObject {
         cancelCalibration()
         beginPair(pair.target, pair.partner)
     }
+    func tryGuideTiming() {
+        guard let pair = guidePair, let offer = guideTimingOffer,
+            let first = setup.zones.first(where: { $0.id == pair.target }),
+            let second = setup.zones.first(where: { $0.id == pair.partner }),
+            let pattern = GuidedPattern(pair: first, and: second)
+        else { return }
+        cancelCalibration()
+        beginCheck(pattern, timing: offer)
+    }
     func continueGuide(retry: Bool = false) {
         guard let current = learningZone ?? reviewZone else { return }
         if let afterLearning {
@@ -1466,6 +1496,8 @@ final class Studio: ObservableObject {
         endLearning()
         tutorial = nil
         learningZone = selected
+        if guideTiming?.describes(setup) != true { guideTiming = GuideTiming(setup: setup) }
+        guideTiming?.begin(selected)
         analyzer.collect(selected)
         prompt = ""
         configure()
@@ -1475,6 +1507,7 @@ final class Studio: ObservableObject {
         learningZone = nil
         reviewZone = nil
         guideWarning = nil
+        guideTimingOffer = nil
         guideTaps = 0
         guideMotionTaps = 0
         keptPreviousGuide = false
@@ -1483,7 +1516,9 @@ final class Studio: ObservableObject {
     }
     private func learn(_ time: Double, _ signature: SurfaceSignature) {
         guard let i = learningZone, setup.zones.indices.contains(i) else { return }
+        let accepted = surfaceGuide.count
         surfaceGuide.observe(time: time, signature: signature, camera: analyzer, deadline: time + setup.lookAhead)
+        if surfaceGuide.count > accepted { guideTiming?.tap(at: time) }
         let usable = surfaceGuide.motionCount
         if !surfaceGuide.complete {
             guideTaps = surfaceGuide.count
@@ -1493,6 +1528,7 @@ final class Studio: ObservableObject {
         var learned = setup.zones[i]
         let updated = surfaceGuide.relearn(&learned)
         let review = updated ? surfaceGuide.review(in: setup, index: i) : nil
+        if updated { guideTiming?.finish(surfaceGuide) }
         endLearning()
         prompt = ""
         reviewZone = i
@@ -1504,6 +1540,7 @@ final class Studio: ObservableObject {
         // new profile is saved its predecessor's score no longer applies.
         clearCheck()
         setup.zones[i] = learned
+        guideTimingOffer = guideTiming.flatMap { PairTimingTrial(setup: setup, guide: $0) }
         guard let review else { return }
         if let rival = review.conflict, let votes = review.wrong[rival] {
             guideWarning = GuideWarning(target: review.target, rival: rival, finding: .conflict(votes), reviewed: review.total)

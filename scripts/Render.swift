@@ -663,6 +663,77 @@ struct Render {
         return learned
     }
 
+    /// Learn both pads while the last picture often shows the wrong hand and an
+    /// earlier one is always right. The guide should offer the comparison.
+    @MainActor static func guideTimingStudio() -> Studio {
+        let studio = Studio(previewSetup: .tablePair)
+        studio.live = true
+        studio.videoReady = true
+        studio.startSurfaceGuide()
+        for pad in 0..<2 {
+            precondition(studio.learningZone == pad && studio.guideTimingOffer == nil)
+            var pixels = [UInt8](repeating: 30, count: 160 * 96)
+            func move(_ side: Int, _ rows: Range<Int>, by amount: UInt8) {
+                for y in rows { for x in (10 + 77 * side)..<(73 + 77 * side) { pixels[160 * y + x] ^= amount } }
+            }
+            for n in 0..<6 {
+                let tap = 1 + Double(pad * 6 + n) * 0.5
+                for back in (0...5).reversed() {
+                    if back == 3 { move(pad, 70..<72, by: 32) }
+                    if back == 0 { move(n < 3 ? 1 - pad : pad, 30..<54, by: 96) }
+                    studio.previewGuideFrame(GrayFrame(width: 160, height: 96, pixels: pixels,
+                                                       time: tap - 0.002 - Double(back) * 0.04))
+                }
+                let wave = ModalImpacts.render(surface: pad * 2, seed: UInt32(n))
+                studio.previewGuideTap(at: tap, signature: SurfaceSignature(samples: wave, rate: 48_000)!)
+            }
+            precondition(studio.reviewZone == pad)
+            if pad == 0 { studio.continueGuide() }
+        }
+        return studio
+    }
+
+    @MainActor static func verifyGuideTiming() {
+        let studio = guideTimingStudio()
+        precondition(studio.guideTimingOffer?.framesBack == 3 && studio.guidePair != nil)
+        let learned = studio.setup
+        // Stopping before the first cue must leave nothing behind.
+        studio.tryGuideTiming()
+        precondition(studio.checking && studio.activeFrameOffset == 3 && studio.earlierFrames == nil)
+        precondition(studio.reviewZone == nil && studio.guideTimingOffer == nil && studio.promptZone == 1)
+        studio.finishCheck(responses: [], elapsed: 0)
+        precondition(!studio.checking && studio.activeFrameOffset == nil && studio.timingTrial == nil)
+        precondition(studio.checkReview == nil && studio.setup == learned)
+
+        let pads = learned.zones
+        let pattern = GuidedPattern(pair: pads[1], and: pads[0])!
+        let wrong = pattern.prompts.map { Hit($0.time, $0.zone == pads[0].id ? pads[1].id : pads[0].id, 70) }
+        for helps in [false, true] {
+            let again = guideTimingStudio()
+            again.tryGuideTiming()
+            again.finishCheck(responses: pattern.prompts, elapsed: pattern.duration,
+                              ordinary: helps ? wrong : pattern.prompts)
+            precondition(again.panel == .checkResults && again.canUseEarlierMotion == helps)
+            again.useEarlierMotion()
+            precondition((again.earlierFrames == 3) == helps)
+        }
+        // A camera restart, rotation or setup change withdraws the offer.
+        let restarted = guideTimingStudio()
+        restarted.resetPairTiming()
+        precondition(restarted.guideTimingOffer == nil && restarted.reviewZone == 1)
+        restarted.tryGuideTiming()
+        precondition(!restarted.checking)
+        let moved = guideTimingStudio()
+        moved.setup.zones[0].points[0].x += 0.01
+        precondition(moved.guideTimingOffer == nil)
+        // So does leaving the guide.
+        let edited = guideTimingStudio()
+        edited.cancelCalibration()
+        edited.tryGuideTiming()
+        precondition(!edited.checking)
+        print("Guide timing · offer, cancel, same-tap rejection and explicit use verified")
+    }
+
     @MainActor static func verifyPairRecording() throws -> (PlaytestMetadata, PlaytestMetadata) {
         let temp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temp) }
@@ -725,6 +796,8 @@ struct Render {
         try verifyDamping()
         try verifyPairCheck()
         let learnedPair = try verifyLearnedPair()
+        verifyGuideTiming()
+        let timingOffer = guideTimingStudio().guideTimingOffer
         let labels = URL(fileURLWithPath: "eval/labels/couch-drums-labels.json")
         let hits = try JSONDecoder().decode([Hit].self, from: Data(contentsOf: labels))
         guard
@@ -770,17 +843,21 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "small-mic-shift", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "mic-shift", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "small-mic-shift", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "small-conflict-guide-review", "small-fix-guide-review", "conflict-guide-review", "fix-guide-review", "wide-conflict-guide-review", "wide-fix-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "mic-shift", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "conflict-guide-review", "fix-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
             {
+                if let only = ProcessInfo.processInfo.environment["RENDER_ONLY"],
+                    !only.split(separator: ",").contains(where: { $0 == view }) { continue }
                 let weak = view.hasSuffix("weak-guide-review")
+                let fix = view.hasSuffix("fix-guide-review")
+                let mixed = fix || view.hasSuffix("conflict-guide-review")
                 let kept = view.hasSuffix("retake-guide-review")
                 let gap = view.hasSuffix("guide-gap")
                 let neutral = view.hasSuffix("pair-guide-review") || kept
                 let previousZones = studio.setup.zones
-                if weak || neutral {
+                if weak || neutral || mixed {
                     let pair = setup.zones.filter { $0.id == "snare" || $0.id == "hiHat" }
-                    if neutral {
+                    if neutral || mixed {
                         studio.setup.zones = learnedPair.map { learned in
                             var pad = pair.first { $0.id == learned.id }!
                             pad.visual = learned.visual
@@ -790,7 +867,7 @@ struct Render {
                         studio.setup.zones = pair
                     }
                 }
-                defer { if weak || neutral { studio.setup.zones = previousZones } }
+                defer { if weak || neutral || mixed { studio.setup.zones = previousZones } }
                 studio.learningZone = view == "guide" || gap ? setup.zones.firstIndex { $0.id == "snare" } : nil
                 let reviewing = view.hasSuffix("guide-review")
                 studio.reviewZone = reviewing ? studio.setup.zones.firstIndex { $0.id == "snare" } : nil
@@ -798,6 +875,7 @@ struct Render {
                     target: "snare", rival: "hiHat",
                     finding: weak ? .weak(2) : .conflict(5), reviewed: 6) : nil
                 studio.guideTaps = reviewing ? 6 : gap ? 4 : view == "guide" ? 3 : 0
+                studio.previewTimingOffer(fix ? timingOffer : nil)
                 studio.previewGuideCoverage(kept ? 2 : gap ? 1 : studio.guideTaps, kept: kept)
                 let connect = view == "connect" || view == "paired"
                 studio.previewPairOptions = view.hasSuffix("pair-options")

@@ -74,6 +74,16 @@ public struct PairMotionReview: Sendable {
         }
     }
 
+    /// Combine two guides, each of which only tapped its own pad.
+    func merging(_ other: PairMotionReview) -> PairMotionReview {
+        func sum(_ a: [Int], _ b: [Int]) -> [Int] { zip(a, b).map(+) }
+        var all = self
+        all.accepted = sum(accepted, other.accepted)
+        all.reversed = sum(reversed, other.reversed)
+        all.votes = zip(votes, other.votes).map(sum)
+        return all
+    }
+
     /// Maximize agreement on the weaker pad. Prefer fresher pictures in a tie.
     public var framesBack: Int? {
         guard complete, reversed.allSatisfy({ $0 >= 3 }) else { return nil }
@@ -93,7 +103,9 @@ public struct PairMotionReview: Sendable {
 /// Offer an experiment only when both pads show the same strong reversal.
 /// The player must repeat the entire check before using this session's result.
 public struct PairTimingTrial: Sendable, Equatable {
-    public let baseline: CheckReview
+    /// The failed check behind this offer. A trial offered by the learning
+    /// guide has none and relies on the comparison of the same taps.
+    public let baseline: CheckReview?
     public let framesBack: Int
     public let earlierCorrect: Int
 
@@ -125,12 +137,23 @@ public struct PairTimingTrial: Sendable, Equatable {
         earlierCorrect = review.votes[best].reduce(0, +)
     }
 
+    public init?(setup: Setup, guide: GuideTiming) {
+        guard let evidence = guide.evidence(in: setup) else { return nil }
+        baseline = nil
+        framesBack = evidence.framesBack
+        earlierCorrect = evidence.earlierCorrect
+    }
+
     public func improved(_ result: CheckReview) -> Bool {
         guard result.finished, result.score.hits == 8, result.score.extras == 0, result.restHits == 0,
-            result.restDuration == baseline.restDuration, result.rows.count == 2
+            result.rows.count == 2, result.rows.allSatisfy({ $0.prompts == 4 && $0.correct >= 3 })
         else { return false }
+        // Without an earlier check, `canKeep` still requires a gain on both
+        // pads over the usual timing on these same taps.
+        guard let baseline else { return true }
+        guard result.restDuration == baseline.restDuration else { return false }
         return zip(result.rows, baseline.rows).allSatisfy {
-            $0.id == $1.id && $0.prompts == 4 && $0.correct >= 3 && $0.correct > $1.correct
+            $0.id == $1.id && $0.correct > $1.correct
         }
     }
 

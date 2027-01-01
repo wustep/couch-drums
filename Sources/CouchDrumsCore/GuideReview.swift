@@ -23,11 +23,15 @@ public struct GuideReview: Equatable, Sendable {
         wrong.first { $0.value > total / 2 }?.key
     }
 
+    /// The camera got at most half of these taps right, whether it chose the
+    /// other pad or none.
+    var missedMost: Bool { total >= 4 && correct * 2 <= total }
+
     /// With only two pads the player can check both without accusing
     /// either one of stealing taps. Keep the majority test for naming a
     /// rival, including in layouts with more than two pads.
     public func weakPair(in setup: Setup) -> String? {
-        guard conflict == nil, total >= 4, correct * 2 <= total else { return nil }
+        guard conflict == nil, missedMost else { return nil }
         return setup.learnedPartner(for: target)
     }
 }

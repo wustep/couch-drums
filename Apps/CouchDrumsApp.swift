@@ -431,19 +431,23 @@ struct Console: View {
                 } else if reviewing {
                     let warning = studio.guideWarning.flatMap { $0.target == studio.setup.zones[i].id ? $0 : nil }
                     let canCheck = studio.guidePair != nil
-                    let message = warning.map { $0.message(other: studio.checkName($0.rival)) }
+                    let fix = canCheck && studio.guideTimingOffer != nil
+                    let message = fix ? "The camera mixes up these pads. Eight taps can test a fix."
+                        : warning.map { $0.message(other: studio.checkName($0.rival)) }
                         ?? tip ?? (canCheck ? "Both pads learned. Try switches and repeats."
                             : "Six taps saved. Repeat if you move the camera.")
                     HStack(spacing: 8) {
                         Text(message).font(.subheadline)
-                            .foregroundStyle(warning != nil || tip != nil ? Color.ember : .white)
+                            .foregroundStyle(fix || warning != nil || tip != nil ? Color.ember : .white)
                             .fixedSize(horizontal: false, vertical: true)
                         if canCheck {
                             Spacer(minLength: 0)
-                            Button { studio.checkGuidePair() } label: {
-                                Text("Check pair").frame(minHeight: compact ? 34 : 22)
+                            Button { if fix { studio.tryGuideTiming() } else { studio.checkGuidePair() } } label: {
+                                Text(fix ? "Test fix" : "Check pair").frame(minHeight: compact ? 34 : 22)
                             }.buttonStyle(.bordered).fixedSize()
-                                .accessibilityHint("End the guide and try eight taps, including two in a row on each pad.")
+                                .accessibilityHint(fix
+                                    ? "Compare earlier camera motion with the usual timing on the same eight taps."
+                                    : "End the guide and try eight taps, including two in a row on each pad.")
                         }
                     }.padding(.vertical, canCheck ? 2 : 4)
                 } else {
