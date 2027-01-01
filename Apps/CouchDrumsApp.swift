@@ -398,23 +398,27 @@ struct Console: View {
                         Capsule().fill(n < studio.guideTaps ? Color.ember : .white.opacity(0.16)).frame(height: 5)
                     }
                 }.accessibilityElement(children: .ignore).accessibilityLabel("\(studio.guideTaps) of 6 taps")
-                if reviewing, let warning = studio.guideWarning, warning.target == studio.setup.zones[i].id {
+                if reviewing {
+                    let warning = studio.guideWarning.flatMap { $0.target == studio.setup.zones[i].id ? $0 : nil }
+                    let canCheck = studio.guidePair != nil
+                    let message = warning.map { $0.message(other: studio.checkName($0.rival)) }
+                        ?? tip ?? (canCheck ? "Both pads learned. Try eight alternating taps."
+                            : "Six taps saved. Repeat if you move the camera.")
                     HStack(spacing: 8) {
-                        Text(warning.message(other: studio.checkName(warning.rival)))
-                            .font(.subheadline).foregroundStyle(Color.ember)
+                        Text(message).font(.subheadline)
+                            .foregroundStyle(warning != nil || tip != nil ? Color.ember : .white)
                             .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        if !studio.returningToCheck {
+                        if canCheck {
+                            Spacer(minLength: 0)
                             Button { studio.checkGuidePair() } label: {
                                 Text("Check pair").frame(minHeight: compact ? 34 : 22)
                             }.buttonStyle(.bordered).fixedSize()
                                 .accessibilityHint("End the guide and try eight alternating taps on these two zones.")
                         }
-                    }.padding(.vertical, 2)
+                    }.padding(.vertical, canCheck ? 2 : 4)
                 } else {
-                    Text(tip ?? (reviewing ? "Six taps saved. Repeat if you move the camera."
-                        : "Tap \(studio.guideTaps + 1) of 6 · Leave half a second between taps."))
-                        .font(.subheadline).foregroundStyle(tip == nil ? Color.white : .ember)
+                    Text("Tap \(studio.guideTaps + 1) of 6 · Leave half a second between taps.")
+                        .font(.subheadline).foregroundStyle(.white)
                         .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
                 }
             }.padding(.horizontal, 14).padding(.vertical, 6)

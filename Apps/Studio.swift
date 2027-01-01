@@ -986,6 +986,12 @@ final class Studio: ObservableObject {
         return choice
     }
     var previewCameraFocus: Focus? { lastFocus }
+
+    func previewGuideFrame(_ frame: GrayFrame, tap: SurfaceSignature? = nil) {
+        precondition(preview && learningZone != nil)
+        _ = analyzer.analyze(frame, arrival: frame.time)
+        if let tap { learn(frame.time, tap) }
+    }
     #endif
     func relearn(_ id: String) {
         guard canLearn, let lastCheck,
@@ -1049,14 +1055,25 @@ final class Studio: ObservableObject {
         selected = guideZones.first { setup.zones[$0].visual?.isScene != true } ?? first
         learnSurface()
     }
+    var guidePair: (target: String, partner: String)? {
+        guard let i = reviewZone, !returningToCheck, guideZones.contains(i),
+            live, videoReady, audio.hasInput || preview, !sensor, !editing, !cameraFallback,
+            setup.trigger == .fused, !guiding, !checking
+        else { return nil }
+        let target = setup.zones[i].id
+        if let warning = guideWarning {
+            guard warning.target == target,
+                guideZones.contains(where: { $0 != i && setup.zones[$0].id == warning.rival })
+            else { return nil }
+            return (target, warning.rival)
+        }
+        guard let partner = setup.learnedPartner(for: target) else { return nil }
+        return (target, partner)
+    }
     func checkGuidePair() {
-        guard let i = reviewZone, let warning = guideWarning, !returningToCheck,
-            live, videoReady, audio.hasInput || preview, !sensor, !editing,
-            guideZones.contains(i), setup.zones[i].id == warning.target,
-            guideZones.contains(where: { $0 != i && setup.zones[$0].id == warning.rival })
-        else { return }
+        guard let pair = guidePair else { return }
         cancelCalibration()
-        beginPair(warning.target, warning.rival)
+        beginPair(pair.target, pair.partner)
     }
     func continueGuide(retry: Bool = false) {
         guard let current = learningZone ?? reviewZone else { return }
@@ -1112,6 +1129,9 @@ final class Studio: ObservableObject {
         prompt = ""
         reviewZone = i
         guideTaps = 6
+        // A skipped or cancelled guide keeps the previous result. Once a
+        // new profile is saved its predecessor's score no longer applies.
+        clearCheck()
         setup.zones[i] = learned
         guard let review else { return }
         if let rival = review.conflict, let votes = review.wrong[rival] {
@@ -1123,6 +1143,7 @@ final class Studio: ObservableObject {
     func forgetSurface() {
         var edited = setup
         edited.zones[selected].forgetGuide()
+        clearCheck()
         if edited.learnedSurfaces < 2 { edited.useSurfaceAudio = nil }
         setup = edited
     }

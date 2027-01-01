@@ -289,6 +289,28 @@ final class OpposingStrokeTests: XCTestCase {
         XCTAssertEqual(repeated.review(in: pads, index: 1)?.correct, 6)
     }
 
+    func testNeutralPairCheckRequiresTwoLearnedMicrophonePads() throws {
+        var pads = try setup(frames())
+        let review = GuideReview(target: "1", results: Array(repeating: "1", count: 6))
+        XCTAssertNil(review.weakPair(in: pads))
+        XCTAssertEqual(pads.learnedPartner(for: review.target), "0")
+        XCTAssertEqual(pads.learnedPartner(for: "0"), "1")
+        XCTAssertNil(pads.learnedPartner(for: "missing"))
+        pads.zones.reverse()
+        XCTAssertEqual(pads.learnedPartner(for: review.target), "0")
+        pads.zones.append(Setup.couch.zones[0])
+        XCTAssertNil(pads.learnedPartner(for: review.target))
+        pads.zones.removeLast()
+        pads.trigger = .camera
+        XCTAssertNil(pads.learnedPartner(for: review.target))
+        pads.trigger = .fused
+        pads.zones[0].cameraOnly = true
+        XCTAssertNil(pads.learnedPartner(for: review.target))
+        pads.zones[0].cameraOnly = false
+        pads.zones[1].visual = nil
+        XCTAssertNil(pads.learnedPartner(for: review.target))
+    }
+
     func testWeakPairKeepsACheckAvailableWithoutNamingAMajorityRival() throws {
         var pads = try setup(frames())
         let weak = GuideReview(target: "1", results: ["1", "1", "0", "0", "0", nil])

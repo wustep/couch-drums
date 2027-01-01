@@ -226,12 +226,77 @@ struct Render {
         print("Pad loop · arming, control locks and clearing verified")
     }
 
+    /// Drive six simulated contact windows through the real guide and review.
+    @MainActor static func verifyLearnedPair() throws -> [Zone] {
+        let setup = Setup.tablePair
+        let studio = Studio(previewSetup: setup)
+        studio.live = true
+        studio.videoReady = true
+        let pattern = GuidedPattern(alternating: setup.zones[0], and: setup.zones[1])!
+        studio.reviewCheck(pattern, responses: pattern.prompts, elapsed: pattern.duration)
+        precondition(studio.checkResult?.correct == 8)
+        studio.startSurfaceGuide()
+        studio.cancelCalibration()
+        precondition(studio.checkResult?.correct == 8)
+
+        func complete(_ pad: Int, start: Double) {
+            precondition(studio.learningZone == pad)
+            for j in 0..<6 {
+                let t = start + Double(j) * 0.45
+                let blank = [UInt8](repeating: 24, count: 160 * 96)
+                var pixels = blank
+                for y in 34..<58 {
+                    for x in 24..<56 { pixels[160 * y + 80 * pad + x] = 210 }
+                }
+                let wave = ModalImpacts.render(surface: pad * 2, seed: UInt32(j))
+                let tap = SurfaceSignature(samples: wave, rate: 48_000)!
+                studio.previewGuideFrame(GrayFrame(width: 160, height: 96, pixels: blank, time: t - 0.04))
+                studio.previewGuideFrame(GrayFrame(width: 160, height: 96, pixels: pixels, time: t), tap: tap)
+            }
+            precondition(studio.reviewZone == pad && studio.setup.zones[pad].visual?.isScene == true)
+        }
+
+        studio.startSurfaceGuide()
+        complete(0, start: 1)
+        precondition(studio.checkResult == nil && studio.guidePair == nil)
+        studio.continueGuide()
+        complete(1, start: 4)
+        let learned = studio.setup.zones
+        precondition(studio.guideWarning == nil && studio.guidePair?.target == learned[1].id)
+        studio.cameraFallback = true
+        studio.checkGuidePair()
+        precondition(!studio.checking && studio.reviewZone == 1)
+        studio.cameraFallback = false
+        studio.continueGuide()
+        precondition(!studio.busy && studio.checkResult == nil)
+        studio.selected = 1
+        studio.learnSurface()
+        complete(1, start: 7)
+        studio.checkGuidePair()
+        precondition(studio.checking && studio.checkedPair && studio.promptZone == 1 && !studio.isCalibrating)
+        let reverse = GuidedPattern(alternating: learned[1], and: learned[0])!
+        studio.finishCheck(responses: reverse.prompts, elapsed: reverse.duration)
+        precondition(studio.checkResult?.correct == 8)
+        studio.relearn(learned[0].id)
+        complete(0, start: 10)
+        precondition(studio.guidePair == nil && studio.returningToCheck)
+        studio.continueGuide()
+        precondition(studio.checking && studio.checkedPair && studio.promptZone == 1)
+        studio.finishCheck(responses: reverse.prompts, elapsed: reverse.duration)
+        precondition(studio.checkResult?.correct == 8)
+        studio.forgetSurface()
+        precondition(studio.checkResult == nil && studio.setup.learnedPartner(for: learned[1].id) == nil)
+        print("Guide controller · cancel, save, Done, Check pair, Check again and forget verified")
+        return learned
+    }
+
     @MainActor static func main() throws {
         verifyLoopControls()
         try verifyTiming()
         verifySensitivity()
         try verifyPadTake()
         try verifyPairCheck()
+        let learnedPair = try verifyLearnedPair()
         let labels = URL(fileURLWithPath: "eval/labels/couch-drums-labels.json")
         let hits = try JSONDecoder().decode([Hit].self, from: Data(contentsOf: labels))
         guard
@@ -277,17 +342,29 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "timing-offer", "timing-comparison", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "timing-offer", "timing-comparison", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
             {
                 let weak = view.hasSuffix("weak-guide-review")
+                let neutral = view.hasSuffix("pair-guide-review")
                 let previousZones = studio.setup.zones
-                if weak { studio.setup.zones = setup.zones.filter { $0.id == "snare" || $0.id == "hiHat" } }
-                defer { if weak { studio.setup.zones = previousZones } }
+                if weak || neutral {
+                    let pair = setup.zones.filter { $0.id == "snare" || $0.id == "hiHat" }
+                    if neutral {
+                        studio.setup.zones = learnedPair.map { learned in
+                            var pad = pair.first { $0.id == learned.id }!
+                            pad.visual = learned.visual
+                            return pad
+                        }
+                    } else {
+                        studio.setup.zones = pair
+                    }
+                }
+                defer { if weak || neutral { studio.setup.zones = previousZones } }
                 studio.learningZone = view == "guide" ? setup.zones.firstIndex { $0.id == "snare" } : nil
                 let reviewing = view.hasSuffix("guide-review")
                 studio.reviewZone = reviewing ? studio.setup.zones.firstIndex { $0.id == "snare" } : nil
-                studio.guideWarning = reviewing ? .init(
+                studio.guideWarning = reviewing && !neutral ? .init(
                     target: "snare", rival: "hiHat",
                     finding: weak ? .weak(2) : .conflict(5), reviewed: 6) : nil
                 studio.guideTaps = reviewing ? 6 : view == "guide" ? 3 : 0

@@ -27,11 +27,19 @@ public struct GuideReview: Equatable, Sendable {
     /// either one of stealing taps. Keep the majority test for naming a
     /// rival, including in layouts with more than two pads.
     public func weakPair(in setup: Setup) -> String? {
-        guard conflict == nil, total >= 4, correct * 2 <= total, setup.trigger == .fused,
-            setup.zones.count == 2,
-            setup.zones.allSatisfy({ !$0.cameraOnly && $0.visual?.isScene == true }),
-            setup.zones.contains(where: { $0.id == target })
+        guard conflict == nil, total >= 4, correct * 2 <= total else { return nil }
+        return setup.learnedPartner(for: target)
+    }
+}
+
+extension Setup {
+    /// With exactly two learned microphone pads there is one meaningful
+    /// pair to try, even when the isolated guide taps looked clear.
+    public func learnedPartner(for target: String) -> String? {
+        guard trigger == .fused, zones.count == 2,
+            zones.allSatisfy({ !$0.cameraOnly && $0.visual?.isScene == true }),
+            zones.contains(where: { $0.id == target })
         else { return nil }
-        return setup.zones.first { $0.id != target }?.id
+        return zones.first { $0.id != target }?.id
     }
 }
