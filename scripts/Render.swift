@@ -734,6 +734,50 @@ struct Render {
         print("Guide timing · offer, cancel, same-tap rejection and explicit use verified")
     }
 
+    @MainActor static func verifyFastCheck() {
+        let studio = Studio(previewSetup: .tablePair)
+        let pads = studio.setup.zones.map(\.id)
+        studio.beginFastCheck(pads[0], pads[1])
+        precondition(studio.fastCheck == nil, "Needs a live mic")
+        studio.live = true
+        studio.videoReady = true
+
+        // A good slow check offers it. A poor one does not.
+        let pattern = GuidedPattern(pair: studio.setup.zones[0], and: studio.setup.zones[1])!
+        for wrong in [0, 1, 2] {
+            studio.beginPair(pads[0], pads[1])
+            let replies = pattern.prompts.enumerated().map { i, cue in
+                Hit(cue.time, i < wrong ? pads.first { $0 != cue.zone }! : cue.zone, 70)
+            }
+            studio.finishCheck(responses: replies, elapsed: pattern.duration)
+            precondition((studio.fastPair != nil) == (wrong < 2))
+        }
+        studio.beginPair(pads[0], pads[1])
+        studio.finishCheck(responses: pattern.prompts, elapsed: pattern.duration)
+        let pair = studio.fastPair!
+        studio.beginFastCheck(pair.0, pair.1)
+        precondition(studio.fastChecking && studio.busy && studio.lockSettings && !studio.canRecord)
+        precondition(studio.panel == nil && studio.checkReview == nil)
+        studio.previewFastNotes([0, 1, 0, 1, 0, 1, 0], gap: 0.1, from: 1)
+        precondition(studio.fastCheck?.current == 0 && studio.fastCheck?.phrases[0].miscount == 7)
+        studio.previewFastNotes([0, 1, 0, 1, 1, 1, 0, 1], gap: 0.1, from: 5)
+        studio.previewFastNotes([0, 0, 1, 1, 0, 0, 1, 1], gap: 0.1, from: 10)
+        precondition(!studio.fastChecking && !studio.busy && studio.fastCheck?.right == 15)
+        studio.repeatFastCheck()
+        precondition(studio.fastChecking && studio.fastCheck?.pads == pads)
+        studio.stopLive()
+        precondition(studio.fastCheck == nil)
+        studio.live = true
+        studio.videoReady = true
+        studio.beginFastCheck(pads[0], pads[1])
+        studio.endFastCheck()
+        precondition(studio.fastCheck == nil && studio.canRecord)
+        studio.beginFastCheck(pads[0], pads[1])
+        studio.setup.zones[0].points[0].x += 0.01
+        precondition(studio.fastCheck == nil, "A moved outline is a different setup")
+        print("Fast check · offer, lock, retry, score, repeat, cancel and stale setup verified")
+    }
+
     @MainActor static func verifySetupCoach() {
         let studio = Studio(previewSetup: .couch)
         studio.live = true
@@ -848,6 +892,7 @@ struct Render {
         let learnedPair = try verifyLearnedPair()
         verifyGuideTiming()
         verifySetupCoach()
+        verifyFastCheck()
         let timingOffer = guideTimingStudio().guideTimingOffer
         let labels = URL(fileURLWithPath: "eval/labels/couch-drums-labels.json")
         let hits = try JSONDecoder().decode([Hit].self, from: Data(contentsOf: labels))
@@ -894,8 +939,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "welcome", "small-welcome", "first-welcome", "small-first-welcome", "wide-first-welcome", "coach-place", "small-coach-place", "wide-coach-place", "coach-clap", "small-coach-clap", "wide-coach-clap", "coach-speaker", "coach-learn", "small-coach-learn", "coach-ready", "small-coach-ready", "wide-coach-ready", "coach-partial", "small-coach-partial", "small-mic-shift", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "small-conflict-guide-review", "small-fix-guide-review", "conflict-guide-review", "fix-guide-review", "wide-conflict-guide-review", "wide-fix-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "welcome", "first-welcome", "coach-partial", "coach-place", "coach-clap", "coach-speaker", "coach-learn", "coach-ready", "mic-shift", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "conflict-guide-review", "fix-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "fast-start", "fast-retry", "fast-result", "small-fast-start", "small-fast-result", "wide-fast-result", "fast-offer", "welcome", "small-welcome", "first-welcome", "small-first-welcome", "wide-first-welcome", "coach-place", "small-coach-place", "wide-coach-place", "coach-clap", "small-coach-clap", "wide-coach-clap", "coach-speaker", "coach-learn", "small-coach-learn", "coach-ready", "small-coach-ready", "wide-coach-ready", "coach-partial", "small-coach-partial", "small-mic-shift", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "small-conflict-guide-review", "small-fix-guide-review", "conflict-guide-review", "fix-guide-review", "wide-conflict-guide-review", "wide-fix-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "fast-start", "fast-retry", "fast-result", "fast-missed", "fast-offer", "welcome", "first-welcome", "coach-partial", "coach-place", "coach-clap", "coach-speaker", "coach-learn", "coach-ready", "mic-shift", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "conflict-guide-review", "fix-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
             {
                 if let only = ProcessInfo.processInfo.environment["RENDER_ONLY"],
                     !only.split(separator: ",").contains(where: { $0 == view }) { continue }
@@ -1035,7 +1080,28 @@ struct Render {
                 }
                 let timingReview = view.contains("timing-")
                 let surfaceReview = view.contains("surface-")
-                let sheet = micReview || scrapeReview || timingReview || surfaceReview || view == "pair-review"
+                let fast = view.contains("fast-")
+                let fastOffer = view.hasSuffix("fast-offer")
+                if fast && !fastOffer {
+                    studio.beginFastCheck("hiHat", "snare")
+                    if view.hasSuffix("start") {
+                        studio.previewFastNotes([0, 1, 0], gap: 0.1, from: 1, ending: false)
+                    } else if view.hasSuffix("missed") {
+                        for t in [1.0, 5, 10, 15] { studio.previewFastNotes([0, 1, 0, 1, 0, 1], gap: 0.1, from: t) }
+                    } else {
+                        studio.previewFastNotes([0, 1, 0, 1, 0, 1, 0], gap: 0.1, from: 1)
+                        if view.hasSuffix("result") {
+                            studio.previewFastNotes([0, 1, 1, 1, 0, 1, 0, 1], gap: 0.13, from: 5)
+                            studio.previewFastNotes([0, 0, 1, 1, 0, 1, 1, 0], gap: 0.13, from: 10)
+                        }
+                    }
+                } else if fastOffer {
+                    let first = setup.zones.first { $0.id == "snare" }!, second = setup.zones.first { $0.id == "hiHat" }!
+                    let pair = GuidedPattern(pair: first, and: second)!
+                    studio.beginPair(first.id, second.id)
+                    studio.finishCheck(responses: pair.prompts, elapsed: pair.duration)
+                }
+                let sheet = fastOffer || micReview || scrapeReview || timingReview || surfaceReview || view == "pair-review"
                 let reviewStudio = surfaceReview ? try surfaceStudio() : timingReview ? Studio(previewSetup: .tablePair) : studio
                 if view.hasSuffix("-recheck") || view.hasSuffix("surface-missing") {
                     reviewStudio.live = true
@@ -1088,6 +1154,7 @@ struct Render {
                         "build/screenshots/r10-\(phone ? "ios" : "mac")-\(view).png")
                 try png.write(to: url)
                 if pairCue || pairTake || scrapeCue { studio.finishTake() }
+                studio.endFastCheck()
                 if pairTake { studio.message = nil }
                 print(url.path)
             }

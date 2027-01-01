@@ -123,8 +123,8 @@ struct Console: View {
             if video && !studio.editing { cameraBar }
             ZStack {
                 if video {
-                    // Setup is about the camera view. The pads return once it's done.
-                    let settingUp = studio.coachStep.map { $0 != .ready } ?? false
+                    // Setup and the fast check need the camera view more than the pads.
+                    let settingUp = studio.fastChecking || (studio.coachStep.map { $0 != .ready } ?? false)
                     if compact && !studio.editing && !settingUp && studio.aspect > 1.28 {
                         GeometryReader { g in
                             VStack(spacing: 12) {
@@ -161,6 +161,8 @@ struct Console: View {
             midiRecording(narrow: narrow)
         } else if let i = studio.learningZone ?? studio.reviewZone {
             guide(i)
+        } else if let check = studio.fastCheck {
+            FastCheckCard(studio: studio, check: check, compact: compact)
         } else if let score = studio.progress ?? studio.checkResult {
             accuracy(score, narrow: narrow)
         } else if studio.guiding || studio.savedLabels != nil {
@@ -336,7 +338,7 @@ struct Console: View {
                     prompt
                 }
                 if studio.editing || studio.isCalibrating || studio.tutorial != nil || studio.guiding
-                    || studio.checking || studio.checkResult != nil || studio.savedLabels != nil
+                    || studio.checking || studio.fastCheck != nil || studio.checkResult != nil || studio.savedLabels != nil
                     || studio.showMIDI || (studio.padsOnly && (studio.looping || studio.showingBeatGuide)) {
                     footer(narrow: true)
                 }

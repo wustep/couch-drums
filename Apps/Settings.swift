@@ -859,6 +859,10 @@ struct StudioSettings: View {
                     studio.beginPair(first.id, second.id)
                 }.disabled(!studio.canRecord)
                 rule
+                action("Start fast check", "hare") {
+                    studio.beginFastCheck(first.id, second.id)
+                }.disabled(!studio.canRecord)
+                rule
                 if studio.supportsScrapeCheck {
                     action("Check for scrapes", "hand.draw") {
                         studio.beginScrapeCheck(first.id, second.id)

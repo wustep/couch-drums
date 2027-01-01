@@ -38,6 +38,7 @@ final class Studio: ObservableObject {
                 || oldValue.ensemble != setup.ensemble || oldValue.chordResponse != setup.chordResponse
                 || oldValue.id != setup.id || oldValue.lookAhead != setup.lookAhead
             {
+                fastCheck = nil
                 anchored = setup.zones
                 generation = analyzer.reset(setup)
             }
@@ -177,6 +178,8 @@ final class Studio: ObservableObject {
     @Published var lastTake: URL?
     @Published var guiding = false
     @Published var checking = false
+    @Published private(set) var fastCheck: FastCheck?
+    var fastChecking: Bool { fastCheck.map { !$0.finished } ?? false }
     @Published var promptZone: Int?
     @Published var progress: PromptScore?
     @Published private(set) var checkReview: CheckReview?
@@ -391,7 +394,7 @@ final class Studio: ObservableObject {
     var zone: Zone { setup.zones[max(0, min(selected, setup.zones.count - 1))] }
     var quanta: String { "\(audio.backend) · \(audio.frames) frames · \(Int(audio.outputRate)) Hz" }
     var isCalibrating: Bool { calibrating || padIndex != nil || learningZone != nil || reviewZone != nil }
-    var busy: Bool { checking || guiding || isCalibrating || testingEcho || testingLatency }
+    var busy: Bool { checking || fastChecking || guiding || isCalibrating || testingEcho || testingLatency }
     var recordingPads: Bool { padStatus.isRecording }
     var retryMIDI: Bool {
         if case .retry = padStatus { return true }
@@ -399,7 +402,7 @@ final class Studio: ObservableObject {
     }
     var padsOnly: Bool { !live && !editing && !sensor }
     var lockMix: Bool { busy || recordingPads || looping }
-    var lockSettings: Bool { guiding || checking || recordingPads || looping }
+    var lockSettings: Bool { guiding || checking || fastChecking || recordingPads || looping }
     var canRecordLiveMIDI: Bool {
         live && videoReady && !lockMix && !sensor && !editing && !retryMIDI
     }
@@ -568,7 +571,7 @@ final class Studio: ObservableObject {
         } catch { message = error.localizedDescription }
     }
     private func updateClick() {
-        let enabled = (metronome || countingIn) && !checking && !recordingPair && !isCalibrating
+        let enabled = (metronome || countingIn) && !checking && !fastChecking && !recordingPair && !isCalibrating
             && !testingLatency && !testingEcho
         if !showingBeatGuide && !beatGuide.offsets.isEmpty { beatGuide = BeatGuide() }
         audio.controls(preferences, metronome: enabled)
@@ -837,6 +840,7 @@ final class Studio: ObservableObject {
         if tutorial == .outlines && editing { stopEditing() }
         tutorial = nil
         coached = false
+        fastCheck = nil
         #if os(macOS)
         deviceMonitor = nil
         #else
@@ -916,6 +920,7 @@ final class Studio: ObservableObject {
                 // before appending the first differently oriented buffer.
                 checkEpoch = nil
                 if guiding || checking { finishTake() }
+                if fastChecking { endFastCheck() }
                 if isCalibrating { cancelCalibration() }
                 lastFocus = nil
             }
@@ -1054,6 +1059,7 @@ final class Studio: ObservableObject {
             if showingBeatGuide, panel == nil, let origin = audio.beatOrigin(bpm: preferences.bpm) {
                 beatGuide.observe(time: event.input, origin: origin, bpm: preferences.bpm, grid: preferences.beatGrid)
             }
+            if fastChecking, event.mic { fastCheck?.observe(zone.id, at: event.input) }
             if checking, acceptsCheckInput(event.input) {
                 if !event.mic { micResponsesOnly = false }
                 let reply = Hit(event.input - checkStart, zone.id, event.velocity)
@@ -1070,6 +1076,10 @@ final class Studio: ObservableObject {
             #if os(iOS)
             if sensor && linkStatus == "Paired" { network.transmit(zone: zone, velocity: event.velocity) }
             #endif
+        }
+        if fastChecking {
+            fastCheck?.advance(to: hostTime())
+            if !fastChecking { configure() }
         }
         if midiDrained { finishPads() }
         else if liveTake && padStatus != padTake.status { padStatus = padTake.status }
@@ -1162,6 +1172,7 @@ final class Studio: ObservableObject {
         dismissPadResult()
     }
     private func clearCheck() {
+        if fastCheck != nil { fastCheck = nil }
         if timingTrial != nil { restoreCameraFocus() }
         checkReview = nil
         checkedAdjustment = nil
@@ -1199,6 +1210,31 @@ final class Studio: ObservableObject {
             let pattern = GuidedPattern(pair: first, and: second)
         else { return }
         beginCheck(pattern)
+    }
+    func beginFastCheck(_ a: String, _ b: String) {
+        guard canRecord, setup.zones.contains(where: { $0.id == a }), setup.zones.contains(where: { $0.id == b }),
+            let check = FastCheck(a, b)
+        else { return }
+        dismissResult()
+        panel = nil
+        tutorial = nil
+        fastCheck = check
+        configure()
+    }
+    func repeatFastCheck() {
+        if let pads = fastCheck?.pads { beginFastCheck(pads[0], pads[1]) }
+    }
+    func endFastCheck() {
+        guard fastCheck != nil else { return }
+        fastCheck = nil
+        configure()
+    }
+    /// The pair to play faster once a slow check has gone well.
+    var fastPair: (String, String)? {
+        guard checkedPair, !checkingScrapes, canRecord, let report = checkReview, report.finished, report.score.correct >= 7,
+            report.score.extras == 0, report.rows.count == 2, timingTrial == nil, timingOffer == nil, sensitivityCard == nil, surfaceCard == nil
+        else { return nil }
+        return (report.rows[0].id, report.rows[1].id)
     }
     func beginScrapeCheck(_ a: String, _ b: String) {
         guard let first = setup.zones.first(where: { $0.id == a }),
@@ -1361,6 +1397,15 @@ final class Studio: ObservableObject {
         let times = played.map(\.time)
         micComparison = MicComparison(pattern: checkPattern!, usual: times, trial: times)
         return played
+    }
+
+    /// Play pad indices from the check's pair, or -1 for another pad.
+    func previewFastNotes(_ notes: [Int], gap: Double, from start: Double, ending: Bool = true) {
+        precondition(preview && fastChecking)
+        for (i, pad) in notes.enumerated() {
+            fastCheck?.observe(pad < 0 ? "other" : fastCheck!.pads[pad], at: start + Double(i) * gap)
+        }
+        if ending { fastCheck?.advance(to: start + Double(notes.count) * gap + FastCheck.quiet) }
     }
 
     func previewTimingOffer(_ offer: PairTimingTrial?) {

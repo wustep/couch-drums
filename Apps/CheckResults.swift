@@ -111,6 +111,14 @@ struct CheckResults: View {
             } else if let route = studio.adjustmentReview {
                 activeRoute(route)
             }
+            if let pair = studio.fastPair {
+                HStack {
+                    Text("Slow taps work. Now try playing fast.").font(.callout)
+                    Spacer(minLength: 8)
+                    Button("Fast check") { studio.beginFastCheck(pair.0, pair.1) }.buttonStyle(.bordered).fixedSize()
+                }.padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+            }
             ForEach(report.rows) { row in
                 padRow(row)
             }
