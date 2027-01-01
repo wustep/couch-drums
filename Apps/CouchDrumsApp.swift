@@ -407,7 +407,11 @@ struct Console: View {
                         Capsule().fill(n < studio.guideTaps ? Color.ember : .white.opacity(0.16)).frame(height: 5)
                     }
                 }.accessibilityElement(children: .ignore).accessibilityLabel("\(studio.guideTaps) of 6 taps")
-                if reviewing {
+                if reviewing && studio.keptPreviousGuide {
+                    Text("Kept your previous guide. Camera motion on \(studio.guideMotionTaps) of 6 taps. Keep your hand in view and retry.")
+                        .font(.subheadline).foregroundStyle(Color.ember)
+                        .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+                } else if reviewing {
                     let warning = studio.guideWarning.flatMap { $0.target == studio.setup.zones[i].id ? $0 : nil }
                     let canCheck = studio.guidePair != nil
                     let message = warning.map { $0.message(other: studio.checkName($0.rival)) }
@@ -426,9 +430,15 @@ struct Console: View {
                         }
                     }.padding(.vertical, canCheck ? 2 : 4)
                 } else {
-                    Text("Tap \(studio.guideTaps + 1) of 6 · Leave half a second between taps.")
-                        .font(.subheadline).foregroundStyle(.white)
-                        .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Tap \(studio.guideTaps + 1) of 6 · Leave half a second between taps.")
+                            .foregroundStyle(.white)
+                        if studio.guideMotionTaps < studio.guideTaps {
+                            Text("Camera motion on \(studio.guideMotionTaps) of \(studio.guideTaps). Keep your hand in view.")
+                                .foregroundStyle(Color.ember)
+                        }
+                    }
+                    .font(.subheadline).fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
                 }
             }.padding(.horizontal, 14).padding(.vertical, 6)
                 .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))

@@ -430,6 +430,8 @@ public struct SurfaceGuide {
     public init() {}
     public private(set) var count = 0
     public var complete: Bool { count == 6 }
+    /// Accepted microphone taps that also supplied a usable scene vector.
+    public var motionCount: Int { motion.count }
     public mutating func observe(time: Double, signature: SurfaceSignature?, vector: [Float]?) {
         guard !complete, time - last > 0.20 else { return }
         last = time
@@ -484,6 +486,18 @@ public struct SurfaceGuide {
         }
         return GuideReview(target: zones[index].id, results: results)
     }
+    /// A complete mic count does not guarantee a usable camera profile.
+    /// Reject the whole retake to avoid mixing a new sound with old motion.
+    @discardableResult
+    public func relearn(_ target: inout Zone) -> Bool {
+        guard complete else { return false }
+        var candidate = target
+        apply(to: &candidate)
+        guard target.visual?.isScene != true || candidate.visual?.isScene == true else { return false }
+        target = candidate
+        return true
+    }
+
     public func apply(to target: inout Zone) {
         guard complete else { return }
         // Give a single clipped tap or a quiet brush no leverage over the floor.

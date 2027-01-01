@@ -1,0 +1,3 @@
+family,q,takes,eligible_takes,ineligible_sides,ordinary_expected,ordinary_emitted,ordinary_matched,ordinary_correct,ordinary_extras,ordinary_rest,retakes,better,worse,any_fixed,any_spoiled,fixed,lost,recovered,spoiled,interrupted_expected,interrupted_emitted,interrupted_matched,interrupted_correct,interrupted_extras,interrupted_rest,protected_expected,protected_emitted,protected_matched,protected_correct,protected_extras,protected_rest
+generated,64,10,10,0,80,80,80,63,0,0,20,6,8,10,10,12,0,0,14,160,160,160,128,0,0,160,160,160,126,0,0
+generated,32,10,10,0,80,80,80,63,0,0,20,6,8,10,10,12,0,0,14,160,160,160,128,0,0,160,160,160,126,0,0

@@ -487,7 +487,7 @@ struct Render {
         studio.cancelCalibration()
         precondition(studio.checkResult?.correct == 8)
 
-        func complete(_ pad: Int, start: Double) {
+        func complete(_ pad: Int, start: Double, visible: Int = 6) {
             precondition(studio.learningZone == pad)
             for j in 0..<6 {
                 let t = start + Double(j) * 0.45
@@ -498,10 +498,17 @@ struct Render {
                 }
                 let wave = ModalImpacts.render(surface: pad * 2, seed: UInt32(j))
                 let tap = SurfaceSignature(samples: wave, rate: 48_000)!
-                studio.previewGuideFrame(GrayFrame(width: 160, height: 96, pixels: blank, time: t - 0.04))
-                studio.previewGuideFrame(GrayFrame(width: 160, height: 96, pixels: pixels, time: t), tap: tap)
+                if j < visible {
+                    studio.previewGuideFrame(GrayFrame(width: 160, height: 96, pixels: blank, time: t - 0.04))
+                    studio.previewGuideFrame(GrayFrame(width: 160, height: 96, pixels: pixels, time: t), tap: tap)
+                } else {
+                    let other = ModalImpacts.render(surface: 3, seed: UInt32(j))
+                    studio.previewGuideTap(at: t, signature: SurfaceSignature(samples: other, rate: 48_000)!)
+                }
+                precondition(studio.guideMotionTaps == min(visible, j + 1))
             }
-            precondition(studio.reviewZone == pad && studio.setup.zones[pad].visual?.isScene == true)
+            precondition(studio.guideTaps == 6 && studio.reviewZone == pad && studio.setup.zones[pad].visual?.isScene == true)
+            precondition(studio.keptPreviousGuide == (visible < 3))
         }
 
         studio.startSurfaceGuide()
@@ -525,8 +532,23 @@ struct Render {
         let reverse = GuidedPattern(pair: learned[1], and: learned[0])!
         studio.finishCheck(responses: reverse.prompts, elapsed: reverse.duration)
         precondition(studio.checkResult?.correct == 8)
+        let saved = studio.setup
+        studio.selected = 0
+        studio.learnSurface()
+        complete(0, start: 10, visible: 2)
+        precondition(studio.checkResult?.correct == 8 && studio.guideWarning == nil && studio.guidePair == nil)
+        studio.checkGuidePair()
+        precondition(!studio.checking && studio.setup == saved)
+        studio.continueGuide(retry: true)
+        precondition(!studio.keptPreviousGuide && studio.guideTaps == 0 && studio.guideMotionTaps == 0)
+        studio.cancelCalibration()
+        precondition(studio.checkResult?.correct == 8 && studio.setup == saved)
         studio.relearn(learned[0].id)
-        complete(0, start: 10)
+        complete(0, start: 13, visible: 0)
+        precondition(studio.returningToCheck && studio.setup == saved)
+        studio.continueGuide(retry: true)
+        precondition(studio.returningToCheck && !studio.keptPreviousGuide && studio.guideMotionTaps == 0)
+        complete(0, start: 16)
         precondition(studio.guidePair == nil && studio.returningToCheck)
         studio.continueGuide()
         precondition(studio.checking && studio.checkedPair && studio.promptZone == 1)
@@ -534,7 +556,7 @@ struct Render {
         precondition(studio.checkResult?.correct == 8)
         studio.forgetSurface()
         precondition(studio.checkResult == nil && studio.setup.learnedPartner(for: learned[1].id) == nil)
-        print("Guide controller · cancel, save, Done, Check pair, Check again and forget verified")
+        print("Guide controller · preserved guide on camera loss, retry, Check pair, Check again and forget verified")
         return learned
     }
 
@@ -643,11 +665,13 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
             {
                 let weak = view.hasSuffix("weak-guide-review")
-                let neutral = view.hasSuffix("pair-guide-review")
+                let kept = view.hasSuffix("retake-guide-review")
+                let gap = view.hasSuffix("guide-gap")
+                let neutral = view.hasSuffix("pair-guide-review") || kept
                 let previousZones = studio.setup.zones
                 if weak || neutral {
                     let pair = setup.zones.filter { $0.id == "snare" || $0.id == "hiHat" }
@@ -662,13 +686,14 @@ struct Render {
                     }
                 }
                 defer { if weak || neutral { studio.setup.zones = previousZones } }
-                studio.learningZone = view == "guide" ? setup.zones.firstIndex { $0.id == "snare" } : nil
+                studio.learningZone = view == "guide" || gap ? setup.zones.firstIndex { $0.id == "snare" } : nil
                 let reviewing = view.hasSuffix("guide-review")
                 studio.reviewZone = reviewing ? studio.setup.zones.firstIndex { $0.id == "snare" } : nil
                 studio.guideWarning = reviewing && !neutral ? .init(
                     target: "snare", rival: "hiHat",
                     finding: weak ? .weak(2) : .conflict(5), reviewed: 6) : nil
-                studio.guideTaps = reviewing ? 6 : view == "guide" ? 3 : 0
+                studio.guideTaps = reviewing ? 6 : gap ? 4 : view == "guide" ? 3 : 0
+                studio.previewGuideCoverage(kept ? 2 : gap ? 1 : studio.guideTaps, kept: kept)
                 let connect = view == "connect" || view == "paired"
                 studio.previewPairOptions = view.hasSuffix("pair-options")
                 let settings = ["settings", "practice", "ensemble"].contains(view) || connect

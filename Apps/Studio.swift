@@ -111,6 +111,8 @@ final class Studio: ObservableObject {
     @Published var reviewZone: Int?
     @Published var guideWarning: GuideWarning?
     @Published var guideTaps = 0
+    @Published private(set) var guideMotionTaps = 0
+    @Published private(set) var keptPreviousGuide = false
     var guideZones: [Int] { setup.zones.indices.filter { !setup.zones[$0].cameraOnly } }
     var canLearn: Bool { canRecord && setup.trigger == .fused && !cameraFallback && !guideZones.isEmpty }
     private var surfaceGuide = SurfaceGuide()
@@ -1246,6 +1248,16 @@ final class Studio: ObservableObject {
         return played
     }
 
+    func previewGuideTap(at time: Double, signature: SurfaceSignature) {
+        precondition(preview && learningZone != nil)
+        learn(time, signature)
+    }
+
+    func previewGuideCoverage(_ count: Int, kept: Bool = false) {
+        precondition(preview && (0...guideTaps).contains(count))
+        guideMotionTaps = count
+        keptPreviousGuide = kept
+    }
     func previewGuideFrame(_ frame: GrayFrame, tap: SurfaceSignature? = nil) {
         precondition(preview && learningZone != nil)
         _ = analyzer.analyze(frame, arrival: frame.time)
@@ -1350,7 +1362,7 @@ final class Studio: ObservableObject {
         learnSurface()
     }
     var guidePair: (target: String, partner: String)? {
-        guard let i = reviewZone, !returningToCheck, guideZones.contains(i),
+        guard let i = reviewZone, !returningToCheck, !keptPreviousGuide, guideZones.contains(i),
             live, videoReady, audio.hasInput || preview, !sensor, !editing, !cameraFallback,
             setup.trigger == .fused, !guiding, !checking
         else { return nil }
@@ -1406,23 +1418,30 @@ final class Studio: ObservableObject {
         reviewZone = nil
         guideWarning = nil
         guideTaps = 0
+        guideMotionTaps = 0
+        keptPreviousGuide = false
         analyzer.collect(nil)
         surfaceGuide = SurfaceGuide()
     }
     private func learn(_ time: Double, _ signature: SurfaceSignature) {
         guard let i = learningZone, setup.zones.indices.contains(i) else { return }
         surfaceGuide.observe(time: time, signature: signature, camera: analyzer, deadline: time + setup.lookAhead)
+        let usable = surfaceGuide.motionCount
         if !surfaceGuide.complete {
             guideTaps = surfaceGuide.count
+            guideMotionTaps = usable
             return
         }
         var learned = setup.zones[i]
-        surfaceGuide.apply(to: &learned)
-        let review = surfaceGuide.review(in: setup, index: i)
+        let updated = surfaceGuide.relearn(&learned)
+        let review = updated ? surfaceGuide.review(in: setup, index: i) : nil
         endLearning()
         prompt = ""
         reviewZone = i
         guideTaps = 6
+        guideMotionTaps = usable
+        keptPreviousGuide = !updated
+        guard updated else { return }
         // A skipped or cancelled guide keeps the previous result. Once a
         // new profile is saved its predecessor's score no longer applies.
         clearCheck()
