@@ -604,10 +604,30 @@ final class Studio: ObservableObject {
             padLoop = .armed
         } catch { message = error.localizedDescription }
     }
-    private func finishPads() {
+    var canSaveLoop: Bool {
+        guard case .playing = padLoop, padsOnly, !busy, panel == nil else { return false }
+        switch padStatus {
+        case .idle, .retry: return true
+        case .saved, .recording: return false
+        }
+    }
+    func saveLoop() {
+        guard canSaveLoop else { return }
+        if case .retry = padStatus {
+            finishPads()
+            return
+        }
+        guard let clip = audio.loopClip() else {
+            message = "The bar isn’t ready. Wait for the loop to repeat and try again."
+            return
+        }
+        finishPads(loop: clip)
+    }
+    private func finishPads(loop: MIDIClip? = nil) {
         defer { padStatus = padTake.status }
         do {
-            try padTake.finish(in: padDirectory)
+            if let loop { try padTake.saveLoop(loop, in: padDirectory) }
+            else { try padTake.finish(in: padDirectory) }
         } catch {
             message = "MIDI couldn’t be saved. The take is still in memory. Retry before quitting. "
                 + error.localizedDescription

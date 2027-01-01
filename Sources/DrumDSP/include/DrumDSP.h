@@ -72,10 +72,18 @@ bool cd_readMicComparison(CDKit *s, CDMicComparisonEvent *event);
 bool cd_micRoutesDrained(const CDKit *s);
 // One bar of manual pad commands. Arm and clear are ordered with strikes.
 enum { CDLoopIdle, CDLoopArmed, CDLoopRecording, CDLoopPlaying };
-typedef struct { int phase, count; bool full; double progress; } CDLoopStatus;
+// Phase describes the last render. Current is false until that render
+// has consumed the most recent successful arm or clear request.
+typedef struct { int phase, count; bool full, current; double progress; } CDLoopStatus;
 bool cd_armLoop(CDKit *s, int bpm);
 bool cd_clearLoop(CDKit *s);
 CDLoopStatus cd_loopStatus(const CDKit *s);
+enum { CDLoopCapacity = 128 };
+typedef struct { uint64_t offset; int zone, velocity; } CDLoopNote;
+typedef struct { int count, bpm; double rate; } CDLoopInfo;
+// Only the serial command producer may copy a completed bar. Offsets
+// count output frames from the first pad. Zero count means unavailable.
+CDLoopInfo cd_copyLoop(const CDKit *s, CDLoopNote *notes, int capacity);
 // Opt-in, live-only early mic window. Captured after native onset/bleed gating.
 typedef struct {
     double time, block, previous;

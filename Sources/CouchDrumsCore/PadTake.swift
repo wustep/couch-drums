@@ -46,6 +46,14 @@ public struct PadTake: Sendable {
         return count >= Self.maxHits || time - firstHit >= Self.maxSpan
     }
 
+    /// Keep the frozen bar available for Retry even if the player clears
+    /// the loop or changes the kit after a failed write.
+    public mutating func saveLoop(_ loop: MIDIClip, in directory: URL) throws {
+        guard loop.isLoop, status == .idle, clip == nil else { return }
+        clip = loop
+        try finish(in: directory)
+    }
+
     /// A failed save freezes the performance. Retry writes the same notes,
     /// even if the player taps more pads before the next attempt.
     public mutating func finish(in directory: URL) throws {
@@ -56,7 +64,8 @@ public struct PadTake: Sendable {
             return
         }
         let stamp = Date().ISO8601Format().replacingOccurrences(of: ":", with: "-")
-        let url = directory.appending(path: "Pads-\(stamp)-\(UUID().uuidString.prefix(8)).mid")
+        let kind = clip.isLoop ? "Loop" : "Pads"
+        let url = directory.appending(path: "\(kind)-\(stamp)-\(UUID().uuidString.prefix(8)).mid")
         do {
             let data = try clip.data()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

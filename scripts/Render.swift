@@ -314,14 +314,26 @@ struct Render {
         studio.togglePadRecording()
         studio.select(0)
         precondition(!studio.recordingPads && studio.panel == nil && !studio.metronome)
+        precondition(!studio.canSaveLoop)
+        studio.saveLoop()
         studio.tap(0)
+        studio.padLoop = .recording(1, full: false)
+        precondition(!studio.canSaveLoop)
+        studio.padLoop = .playing(1, full: false)
+        precondition(studio.canSaveLoop)
+        // No output callback ran in the preview. A stale playing status
+        // must not let an earlier bar reach the file system.
+        studio.saveLoop()
+        precondition(studio.looping && studio.padStatus == .idle && studio.message != nil)
+        studio.padStatus = .saved(1, URL(fileURLWithPath: "/preview.mid"))
+        precondition(!studio.canSaveLoop)
         studio.toggleLoop()
         precondition(!studio.looping && !studio.lockMix)
         studio.togglePadRecording()
         studio.toggleLoop()
         precondition(studio.recordingPads && !studio.looping)
         studio.togglePadRecording()
-        print("Pad loop · arming, control locks and clearing verified")
+        print("Pad loop · arming, control locks, export eligibility, stale playback and clearing verified")
     }
 
     /// Drive six simulated contact windows through the real guide and review.
@@ -441,8 +453,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
             {
                 let weak = view.hasSuffix("weak-guide-review")
                 let neutral = view.hasSuffix("pair-guide-review")
@@ -511,9 +523,12 @@ struct Render {
                 studio.padLoop = view == "small-loop" ? .recording(7, full: false)
                     : loop ? .playing(12, full: false) : .idle
                 let midi = view.hasSuffix("midi")
-                studio.padStatus = view == "saved-midi" ? .saved(36, URL(fileURLWithPath: "/preview.mid"))
+                studio.padStatus = view.hasSuffix("saved-loop") ? .saved(12, URL(fileURLWithPath: "/preview.mid"))
+                    : view.hasSuffix("retry-loop") ? .retry(12)
+                    : view == "saved-midi" ? .saved(36, URL(fileURLWithPath: "/preview.mid"))
                     : midi ? .recording(36) : .idle
-                let beats = ["beats", "wide-beats", "small-beats", "small-midi", "wide-midi", "small-loop", "wide-loop"].contains(view)
+                let beats = ["beats", "wide-beats", "small-beats", "small-midi", "wide-midi", "small-loop", "wide-loop", "small-playing-loop",
+                             "small-saved-loop", "small-retry-loop", "wide-saved-loop"].contains(view)
                 studio.metronome = beats
                 studio.preferences.beatGrid = beats ? .eighth : .quarter
                 if beats {

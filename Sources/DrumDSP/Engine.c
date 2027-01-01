@@ -18,6 +18,7 @@ typedef struct {
     double time, block;
     float peak;
     int loop;
+    uint64_t loopRequest;
     CDRoute fallback;
     double reboundStart;
     int fallbackOriginal;
@@ -41,13 +42,12 @@ typedef struct {
     bool complete;
     CDMicComparisonEvent finish;
 } MicTrial; // input callback only
-enum { loopCapacity = 128 };
 typedef struct { CDRoute route; int velocity; uint64_t offset; } LoopHit;
 typedef struct {
-    LoopHit hits[loopCapacity];
+    LoopHit hits[CDLoopCapacity];
     int phase, bpm, count, next;
     bool full;
-    uint64_t cursor, cycle, boundary;
+    uint64_t cursor, cycle, boundary, request;
 } PadLoop;
 
 // Each ring has one producer and one consumer. All indices wrap modulo a
@@ -102,7 +102,8 @@ struct CDKit {
     unsigned nextVoice, rr[sounds][layers];
     Voice active[voices];
     PadLoop loop;
-    _Atomic uint64_t loopSnapshot;
+    _Atomic uint64_t loopSnapshot, renderedLoop, completedLoop;
+    uint64_t loopRequest; // serial command producer only
     int probeIndex;
     float probePeak;
     double probeStart, measuredAt;
@@ -302,6 +303,7 @@ void cd_prepare(CDKit *s, double inputRate, double outputRate) {
     s->commandsPos.tail=s->commandsPos.head;
     s->loop.phase=CDLoopIdle;
     s->loopSnapshot=0;
+    s->loopRequest=0; s->renderedLoop=0; s->completedLoop=0;
     s->focus=(Command){.chord={{.zone=-1},{.zone=-1},{.zone=-1}}};
     s->frames=0; s->inputFrames=0; s->record=false;
     s->lastL=s->lastR=0;
@@ -383,17 +385,39 @@ bool cd_poll(CDKit *s, CDEvent *event) {
     if (!p) return false;
     *event=*p; POP(events); return true;
 }
-bool cd_armLoop(CDKit *s, int bpm) {
-    return bpm>=30 && bpm<=300 && s->outputRate>=1 && isfinite(s->outputRate) &&
-           enqueue(s,(Command){.loop=bpm});
+static bool requestLoop(CDKit *s, int bpm) {
+    uint64_t next=s->loopRequest+1;
+    if (!next) next=1;
+    if (!enqueue(s,(Command){.loop=bpm,.loopRequest=next})) return false;
+    s->loopRequest=next;
+    return true;
 }
-bool cd_clearLoop(CDKit *s) { return enqueue(s,(Command){.loop=-1}); }
+bool cd_armLoop(CDKit *s, int bpm) {
+    return bpm>=30 && bpm<=300 && s->outputRate>=1 && isfinite(s->outputRate) && requestLoop(s,bpm);
+}
+bool cd_clearLoop(CDKit *s) { return requestLoop(s,-1); }
+
+// The render thread freezes count, tempo and hits at the first bar line.
+// Only this same control thread can enqueue their next mutation. A pending
+// clear or rearm changes the requested serial before another copy can run.
+CDLoopInfo cd_copyLoop(const CDKit *s, CDLoopNote *notes, int limit) {
+    if (!s->loopRequest || atomic_load_explicit(&s->completedLoop,memory_order_acquire)!=s->loopRequest)
+        return (CDLoopInfo){0};
+    const PadLoop *loop=&s->loop;
+    if (limit<loop->count) return (CDLoopInfo){0};
+    for (int i=0;i<loop->count;i++) {
+        const LoopHit *hit=&loop->hits[i];
+        notes[i]=(CDLoopNote){hit->offset,hit->route.zone,hit->velocity};
+    }
+    return (CDLoopInfo){loop->count,loop->bpm,s->outputRate};
+}
 
 // Only the output callback owns the loop. A single lock-free word publishes
 // a coherent view to both the control poll and the visual playhead.
 CDLoopStatus cd_loopStatus(const CDKit *s) {
+    bool current=atomic_load_explicit(&s->renderedLoop,memory_order_acquire)==s->loopRequest;
     uint64_t bits=atomic_load_explicit(&s->loopSnapshot,memory_order_relaxed);
-    return (CDLoopStatus){bits&3,(bits>>2)&255,(bits>>10)&1,(bits>>32)/4294967296.0};
+    return (CDLoopStatus){bits&3,(bits>>2)&255,(bits>>10)&1,current,(bits>>32)/4294967296.0};
 }
 unsigned cd_surfaceMode(CDKit *s, bool enabled) {
     // Each settings change invalidates pending windows on both queues.
@@ -697,8 +721,9 @@ static void mixVoices(CDKit *s, float *left, float *right, int start, int end) {
 static uint64_t loopBoundary(const CDKit *s) {
     return (uint64_t)ceil(s->loop.cycle*240.0*s->outputRate/s->loop.bpm);
 }
-static void loopCommand(CDKit *s, int bpm) {
+static void loopCommand(CDKit *s, int bpm, uint64_t request) {
     PadLoop *loop=&s->loop;
+    loop->request=request;
     loop->phase=bpm>0 ? CDLoopArmed : CDLoopIdle;
     loop->bpm=bpm;
     loop->count=loop->next=0;
@@ -706,6 +731,7 @@ static void loopCommand(CDKit *s, int bpm) {
     loop->cursor=0;
     loop->cycle=1;
     atomic_store_explicit(&s->loopSnapshot,loop->phase,memory_order_relaxed);
+    atomic_store_explicit(&s->renderedLoop,request,memory_order_release);
 }
 static void capturePad(CDKit *s, CDRoute route, int velocity) {
     PadLoop *loop=&s->loop;
@@ -719,7 +745,7 @@ static void capturePad(CDKit *s, CDRoute route, int velocity) {
         s->clickIndex=480;
     }
     if (loop->phase!=CDLoopRecording) return;
-    if (loop->count==loopCapacity) { loop->full=true; return; }
+    if (loop->count==CDLoopCapacity) { loop->full=true; return; }
     loop->hits[loop->count++]=(LoopHit){route,velocity,loop->cursor};
 }
 static int renderLoop(CDKit *s, float *left, float *right, int frames, double time) {
@@ -745,7 +771,10 @@ static int renderLoop(CDKit *s, float *left, float *right, int frames, double ti
     }
     loop->cursor=end;
     double position=end*loop->bpm/(240.0*s->outputRate);
-    if (position>=1) loop->phase=CDLoopPlaying;
+    if (loop->phase==CDLoopRecording && position>=1) {
+        loop->phase=CDLoopPlaying;
+        atomic_store_explicit(&s->completedLoop,loop->request,memory_order_release);
+    }
     uint64_t fraction=(uint64_t)((position-floor(position))*4294967296.0);
     uint64_t bits=loop->phase | (loop->count<<2) | (loop->full<<10) | (fraction<<32);
     atomic_store_explicit(&s->loopSnapshot,bits,memory_order_relaxed);
@@ -758,7 +787,7 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
         Command *p=PEEK(commands);
         if(!p) break;
         if (p->loop) {
-            loopCommand(s,p->loop);
+            loopCommand(s,p->loop,p->loopRequest);
         } else if (p->peak>0) {
             Attack a={{p->time,p->peak},p->block,mach_absolute_time()*s->scale,-INFINITY};
             fire(s,p->chord.a,0,p->peak,p->time,time,&a,false,-1);

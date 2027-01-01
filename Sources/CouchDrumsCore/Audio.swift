@@ -248,6 +248,7 @@ public final class DrumAudio {
     }
     public func stop() {
         cancelMicComparison()
+        loopNotes.removeAll()
         if capturingSurfaces { captureSurfaces(false) }
         engine?.stop()
         #if os(iOS)
@@ -309,14 +310,42 @@ public final class DrumAudio {
         cd_countIn(dsp, Int32(max(0, min(beats, 16))), continuous)
     }
     public var beatsRemaining: Int { Int(cd_remaining(dsp)) }
+    private var routeNotes = [UInt8]()
+    private var loopNotes = [UInt8]()
+
     public func armLoop(bpm: Int) -> Bool {
-        guard !hasInput, (30...300).contains(bpm) else { return false }
-        return cd_armLoop(dsp, Int32(bpm))
+        guard !hasInput, (30...300).contains(bpm), cd_armLoop(dsp, Int32(bpm)) else { return false }
+        loopNotes = routeNotes
+        return true
     }
-    public func clearLoop() -> Bool { cd_clearLoop(dsp) }
-    public var loopProgress: Double { cd_loopStatus(dsp).progress }
+    public func clearLoop() -> Bool {
+        guard cd_clearLoop(dsp) else { return false }
+        loopNotes.removeAll()
+        return true
+    }
+
+    /// Copy the completed first bar on the serial control thread. A slow
+    /// UI poll or a dropped flash cannot change the captured performance.
+    public func loopClip() -> MIDIClip? {
+        guard !loopNotes.isEmpty else { return nil }
+        var notes = [CDLoopNote](repeating: CDLoopNote(), count: Int(CDLoopCapacity))
+        let info = cd_copyLoop(dsp, &notes, Int32(CDLoopCapacity))
+        guard info.count > 0 else { return nil }
+        var hits = [(frame: UInt64, note: UInt8, velocity: Int)]()
+        for hit in notes.prefix(Int(info.count)) {
+            let zone = Int(hit.zone)
+            guard loopNotes.indices.contains(zone) else { return nil }
+            hits.append((hit.offset, loopNotes[zone], Int(hit.velocity)))
+        }
+        return MIDIClip(loopAt: Int(info.bpm), rate: info.rate, hits: hits)
+    }
+    public var loopProgress: Double {
+        let info = cd_loopStatus(dsp)
+        return info.current ? info.progress : 0
+    }
     public var padLoop: PadLoopState {
         let info = cd_loopStatus(dsp)
+        guard info.current else { return loopNotes.isEmpty ? .idle : .armed }
         switch Int(info.phase) {
         case CDLoopArmed: return .armed
         case CDLoopRecording: return .recording(Int(info.count), full: info.full)
@@ -343,8 +372,10 @@ public final class DrumAudio {
         let sound = setup.sound
         let bank = Kit.allCases.firstIndex(of: sound.kit)! * Instrument.allCases.count
         var needed: UInt64 = 0
+        var notes = [UInt8]()
         let next = setup.zones.enumerated().map { i, zone in
             let mix = sound.mix(for: zone)
+            notes.append(mix.instrument.note)
             let c = zone.calibration
             let sample: Int32
             if let custom = mix.sample.flatMap({ imported[$0] }) {
@@ -359,10 +390,12 @@ public final class DrumAudio {
         }
         guard cd_prepareSounds(dsp, needed) else {
             routes.removeAll()
+            routeNotes.removeAll()
             focus([])
             return false
         }
         routes = next
+        routeNotes = notes
         focus(setup.zones.indices.first { !setup.zones[$0].cameraOnly }.map { [$0] } ?? [])
         return true
     }

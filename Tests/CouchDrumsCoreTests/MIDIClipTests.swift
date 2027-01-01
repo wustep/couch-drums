@@ -6,7 +6,7 @@ import XCTest
 final class MIDIClipTests: XCTestCase {
     // Read the exported bytes without using any of the writer's types or helpers.
     // Rows are [absolute tick, note, velocity], where zero denotes a release.
-    private func parse(_ data: Data, tempo: Int = 500_000) throws -> [[Int]] {
+    private func parse(_ data: Data, tempo: Int = 500_000, end: Int? = nil) throws -> [[Int]] {
         var bytes = data.makeIterator()
         func byte() throws -> Int { Int(try XCTUnwrap(bytes.next())) }
         func number(_ width: Int) throws -> Int {
@@ -42,7 +42,8 @@ final class MIDIClipTests: XCTestCase {
             tick += gap
             let status = try byte()
             if status == 0xFF {
-                XCTAssertEqual(gap, 0)
+                if let end { XCTAssertEqual(tick, end) }
+                else { XCTAssertEqual(gap, 0) }
                 XCTAssertEqual(try number(2), 0x2F00)
                 XCTAssertNil(bytes.next())
                 XCTAssertTrue(active.isEmpty)
@@ -61,6 +62,103 @@ final class MIDIClipTests: XCTestCase {
             }
             rows.append([tick, note, velocity])
         }
+    }
+
+    func testLoopEndsOnBeatFourEvenWithASilentTail() throws {
+        let clip = try XCTUnwrap(MIDIClip(loopAt: 120, rate: 48000, hits: [(0, 38, 90)]))
+        let data = try clip.data()
+        XCTAssertEqual(try parse(data, end: 3840), [[0, 38, 90], [115, 38, 0]])
+        var sequence: MusicSequence?
+        XCTAssertEqual(NewMusicSequence(&sequence), noErr)
+        let song = try XCTUnwrap(sequence)
+        defer { DisposeMusicSequence(song) }
+        XCTAssertEqual(MusicSequenceFileLoadData(song, data as CFData, .midiType, []), noErr)
+        var output: MusicTrack?
+        XCTAssertEqual(MusicSequenceGetIndTrack(song, 0, &output), noErr)
+        let track = try XCTUnwrap(output)
+        var length: MusicTimeStamp = 0
+        var size = UInt32(MemoryLayout.size(ofValue: length))
+        XCTAssertEqual(MusicTrackGetProperty(track, kSequenceTrackProperty_TrackLength, &length, &size), noErr)
+        XCTAssertEqual(length, 4, accuracy: 0.0001)
+    }
+
+    func testFractionalBarKeepsTheLastSampleAndReleasesByTheBarLine() throws {
+        var clip = try XCTUnwrap(MIDIClip(loopAt: 137, rate: 44100,
+            hits: [(0, 42, 41), (0, 38, 127), (211, 38, 82), (77254, 42, 68), (77255, 42, 23)]))
+        XCTAssertFalse(clip.append(note: 36, velocity: 80, time: 1))
+        XCTAssertEqual(try parse(clip.data(), tempo: 437956, end: 3840), [
+            [0, 42, 41], [0, 38, 127], [9, 38, 0], [10, 38, 82],
+            [132, 42, 0], [142, 38, 0], [3839, 42, 68], [3839, 42, 0],
+            [3839, 42, 23], [3840, 42, 0],
+        ])
+        XCTAssertNil(MIDIClip(loopAt: 137, rate: 44100, hits: [(0, 42, 62), (77256, 42, 95)]))
+        XCTAssertNil(MIDIClip(loopAt: 120, rate: 48000, hits: [(0, 42, 62), (96000, 42, 95)]))
+        XCTAssertNil(MIDIClip(loopAt: 120, rate: .nan, hits: [(0, 42, 62)]))
+        XCTAssertNil(MIDIClip(loopAt: 120, rate: 48000, hits: [(1, 42, 62)]))
+    }
+
+    func testExportUsesCapturedFramesAndArmedMappingAcrossDifferentBuffers() throws {
+        for q in [32, 64] {
+            let audio = DrumAudio()
+            var kit = Setup.tablePair
+            kit.sounds[kit.activeSound].channels[kit.zones[0].id] = Mix(.floorTom)
+            XCTAssertTrue(audio.configure(kit))
+            XCTAssertTrue(audio.armLoop(bpm: 120))
+            XCTAssertNil(audio.loopClip())
+            let pcm = [Float](repeating: 0, count: q)
+            var left = pcm, right = pcm
+            pcm.withUnsafeBufferPointer { buffer in
+                for i in stride(from: 0, to: 100000, by: q) {
+                    if i == 0 {
+                        XCTAssertTrue(audio.play(0, velocity: 89, time: 0.003))
+                        XCTAssertTrue(audio.play(1, velocity: 111, time: 0.001))
+                    }
+                    if i == 24000 { XCTAssertTrue(audio.play(0, velocity: 47, time: 2.9)) }
+                    if i == 96000 { XCTAssertTrue(audio.play(1, velocity: 109, time: 1.9)) }
+                    audio.simulate(buffer, at: Double(i) / 48000, scene: nil, left: &left, right: &right)
+                    if i + q == 96000 - q { XCTAssertNil(audio.loopClip()) }
+                }
+            }
+            // An instrument edit after the bar cannot rewrite the armed map.
+            kit.sounds[kit.activeSound].channels[kit.zones[0].id] = Mix(.ride)
+            XCTAssertTrue(audio.configure(kit))
+            let captured = try XCTUnwrap(audio.loopClip())
+            XCTAssertEqual(captured.count, 3)
+            let tom = Int(Instrument.floorTom.note), snare = Int(Instrument.snare.note)
+            XCTAssertEqual(try parse(captured.data(), end: 3840), [
+                [0, tom, 89], [0, snare, 111], [115, tom, 0], [115, snare, 0],
+                [960, tom, 47], [1075, tom, 0],
+            ])
+            XCTAssertEqual(try captured.data(), try audio.loopClip()?.data())
+            XCTAssertTrue(audio.clearLoop())
+            XCTAssertEqual(audio.padLoop, .idle)
+            XCTAssertNil(audio.loopClip())
+            XCTAssertTrue(audio.armLoop(bpm: 90))
+            XCTAssertEqual(audio.padLoop, .armed)
+            XCTAssertEqual(audio.loopProgress, 0)
+            XCTAssertNil(audio.loopClip())
+        }
+    }
+
+    func testFailedLoopWriteKeepsTheExactBarForRetry() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let blocked = dir.appending(path: "blocked")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        try Data().write(to: blocked)
+        let bar = try XCTUnwrap(MIDIClip(loopAt: 90, rate: 48000, hits: [(0, 42, 77), (24000, 38, 85)]))
+        var take = PadTake()
+        XCTAssertThrowsError(try take.saveLoop(bar, in: blocked))
+        XCTAssertEqual(take.status, .retry(2))
+        take.begin(bpm: 240)
+        take.record(note: 36, velocity: 100, time: 3)
+        try take.finish(in: dir)
+        guard case .saved(2, let url) = take.status else { return XCTFail("Lost retry") }
+        XCTAssertTrue(url.lastPathComponent.hasPrefix("Loop-"))
+        XCTAssertEqual(try Data(contentsOf: url), try bar.data())
+        try take.saveLoop(bar, in: dir)
+        XCTAssertEqual(take.status, .saved(2, url))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).count, 2)
     }
 
     func testRejectsInvalidHitsAndUnencodableSpans() {

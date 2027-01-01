@@ -744,7 +744,9 @@ struct Console: View {
             studio.drawing = false
             studio.vertices = []
         }.disabled(studio.lockMix)
-        if studio.padsOnly {
+        if studio.looping {
+            loopExport
+        } else if studio.padsOnly {
             let active = studio.recordingPads
             let (text, hint) = switch studio.padStatus {
             case .retry: ("Retry MIDI", "Try saving the previous take again")
@@ -756,7 +758,7 @@ struct Console: View {
                 active ? "stop.circle.fill" : "record.circle", active, showText: true
             ) {
                 studio.togglePadRecording()
-            }.disabled(studio.busy || studio.looping).accessibilityHint(hint)
+            }.disabled(studio.busy).accessibilityHint(hint)
         } else {
             transportButton("Re-anchor", "scope", false) { studio.reanchor() }.disabled(
                 !studio.videoReady || studio.busy)
@@ -770,21 +772,52 @@ struct Console: View {
                 .accessibilityHint(studio.busy ? "End this activity" : "Save prompted taps and free play with camera and microphone")
         }
     }
+    @ViewBuilder private var loopExport: some View {
+        switch studio.padStatus {
+        case .saved(_, let url):
+            if compact {
+                ShareLink(item: url) {
+                    transportLabel("Share MIDI", "square.and.arrow.up", false, showText: true)
+                }.buttonStyle(PressStyle()).accessibilityLabel("Share loop MIDI file")
+            } else {
+                #if os(macOS)
+                transportButton("Show MIDI", "folder", false, showText: true) {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }.accessibilityHint("Show the saved loop in Finder")
+                #endif
+            }
+        case .retry:
+            transportButton("Retry MIDI", "arrow.clockwise", false, showText: true) {
+                studio.saveLoop()
+            }.disabled(!studio.canSaveLoop)
+        case .idle, .recording:
+            transportButton("Save MIDI", "square.and.arrow.down", false, showText: true) {
+                studio.saveLoop()
+            }
+            .disabled(!studio.canSaveLoop)
+            .accessibilityHint("Save the repeating bar after the first four beats. Playback will continue.")
+        }
+    }
+
+    private func transportLabel(_ text: String, _ icon: String, _ active: Bool, showText: Bool) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon).font(.system(size: 18, weight: .medium))
+            if !compact || showText {
+                Text(compact && studio.checking ? "End" : text)
+                    .font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
+            }
+        }.foregroundStyle(active ? Color.ember : Color.primary)
+            .padding(.horizontal, compact ? (showText ? 9 : 0) : 17)
+            .frame(minWidth: compact ? 44 : 48, minHeight: 48)
+            .background(Color.shell, in: Capsule())
+    }
+
     private func transportButton(
         _ text: String, _ icon: String, _ active: Bool, showText: Bool = false,
         _ action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: icon).font(.system(size: 18, weight: .medium))
-                if !compact || showText {
-                    Text(compact && studio.checking ? "End" : text)
-                        .font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
-                }
-            }.foregroundStyle(active ? Color.ember : Color.primary)
-                .padding(.horizontal, compact ? (showText ? 9 : 0) : 17)
-                .frame(minWidth: compact ? 44 : 48, minHeight: 48)
-                .background(Color.shell, in: Capsule())
+            transportLabel(text, icon, active, showText: showText)
         }.buttonStyle(PressStyle()).accessibilityLabel(text).help(text)
     }
 }
