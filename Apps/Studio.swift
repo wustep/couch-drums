@@ -82,6 +82,8 @@ final class Studio: ObservableObject {
     @Published var tutorial: WalkthroughStep?
     /// The learning guide was started by setup, so it returns there.
     private var coached = false
+    /// The pads this guide set out to learn. Nil when one pad was opened by itself.
+    private var guideQueue: [Int]?
     @Published var firstRun = false
     var clapCount: Int { claps.count }
     private var watchdog = FrameWatchdog()
@@ -128,6 +130,14 @@ final class Studio: ObservableObject {
     @Published private(set) var guideMotionTaps = 0
     @Published private(set) var keptPreviousGuide = false
     var guideZones: [Int] { setup.zones.indices.filter { !setup.zones[$0].cameraOnly } }
+    var unlearnedPads: [Int] { guideZones.filter { setup.zones[$0].visual?.isScene != true } }
+    /// The pads a new guide asks for. Once every pad is learned, it goes through them all again.
+    var padsToLearn: [Int] { unlearnedPads.isEmpty ? guideZones : unlearnedPads }
+    /// The pads in the guide on screen.
+    var guideRun: [Int] {
+        guard let guideQueue, let i = learningZone ?? reviewZone, guideQueue.contains(i) else { return guideZones }
+        return guideQueue
+    }
     var canLearn: Bool { canRecord && setup.trigger == .fused && !cameraFallback && !guideZones.isEmpty }
     private var surfaceGuide = SurfaceGuide()
     @Published var inputs: [SoundDevice] = []
@@ -845,6 +855,7 @@ final class Studio: ObservableObject {
         if tutorial == .outlines && editing { stopEditing() }
         tutorial = nil
         coached = false
+        guideQueue = nil
         #if os(macOS)
         deviceMonitor = nil
         #else
@@ -1572,10 +1583,13 @@ final class Studio: ObservableObject {
         generation = analyzer.reset(setup)
     }
     func startSurfaceGuide() {
-        guard canLearn, let first = guideZones.first else { return }
-        selected = guideZones.first { setup.zones[$0].visual?.isScene != true } ?? first
+        let queue = padsToLearn
+        guard canLearn, let first = queue.first else { return }
+        selected = first
         let coached = tutorial == .learn || tutorial == .ready
         learnSurface()
+        guard learningZone == first else { return }
+        guideQueue = queue
         self.coached = coached
     }
     var guidePair: (target: String, partner: String)? {
@@ -1621,8 +1635,8 @@ final class Studio: ObservableObject {
             }
             return
         }
-        let next = retry ? current : guideZones.first { $0 > current }
-        let coached = coached
+        let next = retry ? current : guideRun.first { $0 > current }
+        let coached = coached, queue = guideQueue
         cancelCalibration()
         guard let next else {
             if coached { tutorial = .ready }
@@ -1630,6 +1644,7 @@ final class Studio: ObservableObject {
         }
         selected = next
         learnSurface()
+        guideQueue = queue
         self.coached = coached
     }
     func learnSurface() {
@@ -1734,6 +1749,7 @@ final class Studio: ObservableObject {
     func cancelCalibration() {
         afterLearning = nil
         coached = false
+        guideQueue = nil
         endLearning()
         padIndex = nil
         calibrating = false

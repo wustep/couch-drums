@@ -395,14 +395,14 @@ struct Console: View {
         }
     }
     @ViewBuilder private func guide(_ i: Int) -> some View {
-        if studio.setup.zones.indices.contains(i), let position = studio.guideZones.firstIndex(of: i) {
+        if studio.setup.zones.indices.contains(i), let position = studio.guideRun.firstIndex(of: i) {
             let reviewing = studio.reviewZone != nil
-            let last = studio.guideZones.last == i
+            let last = studio.guideRun.last == i
             let tip = reviewing ? studio.setup.guidance(for: i).first : nil
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 10) {
                     Text(studio.setup.zones[i].name).font(.headline).lineLimit(1)
-                    Text(studio.returningToCheck ? "Relearn" : "Pad \(position + 1) of \(studio.guideZones.count)").font(.caption)
+                    Text(studio.returningToCheck ? "Relearn" : "Pad \(position + 1) of \(studio.guideRun.count)").font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     if reviewing {

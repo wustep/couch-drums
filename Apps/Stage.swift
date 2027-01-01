@@ -23,6 +23,8 @@ struct PadBank: View {
     }
     private func grid(gap: CGFloat, height: CGFloat) -> some View {
         let indices = layout
+        // While the guide is open, mark the pad it asks for and not the last one played.
+        let guided = studio.learningZone ?? studio.reviewZone
         return VStack(spacing: gap) {
             ForEach(0..<((indices.count + 2) / 3), id: \.self) { row in
                 HStack(spacing: gap) {
@@ -31,7 +33,7 @@ struct PadBank: View {
                         Pad(
                             zone: zone, instrument: studio.setup.sound.mix(for: zone).instrument,
                             last: studio.history.last { $0.zone == zone.id },
-                            latest: studio.history.last?.zone == zone.id,
+                            latest: guided.map { $0 == index } ?? (studio.history.last?.zone == zone.id),
                             dynamics: studio.preferences.padResponse, edit: { studio.select(index) },
                             key: compact
                                 ? nil

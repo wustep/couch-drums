@@ -42,7 +42,10 @@ struct SetupCoach: View {
     let step: WalkthroughStep
     let compact: Bool
 
-    private var unlearned: Int { studio.guideZones.filter { studio.setup.zones[$0].visual?.isScene != true }.count }
+    private var unlearned: Int { studio.unlearnedPads.count }
+    private var stillNeeded: String {
+        unlearned == 1 ? "One pad still needs six taps." : "\(unlearned) pads still need six taps."
+    }
     private var title: String {
         switch step {
         case .outlines: return "Place the outlines"
@@ -59,12 +62,13 @@ struct SetupCoach: View {
             return studio.calibrating ? "Heard \(studio.clapCount) of 3. Leave a second between claps."
                 : "Clap over any pad, in view of the camera."
         case .speaker:
-            return studio.testingEcho ? "Listening…" : "Play one click. Skip this with headphones."
+            return studio.testingEcho ? "Listening…" : "Avoids extra notes. Skip with headphones."
         case .learn:
-            return studio.guideZones.count == 1 ? "Tap it six times." : "Tap each of the \(studio.guideZones.count) pads six times."
+            let pads = studio.guideZones.count
+            if unlearned > 0 && unlearned < pads { return stillNeeded }
+            return pads == 1 ? "Tap it six times." : "Tap each of the \(pads) pads six times."
         case .ready:
-            return unlearned == 0 ? "Check it with two taps on each pad."
-                : unlearned == 1 ? "One pad still needs six taps." : "\(unlearned) pads still need six taps."
+            return unlearned == 0 ? "Check it with two taps on each pad." : stillNeeded
         }
     }
     @ViewBuilder private var action: some View {
