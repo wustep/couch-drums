@@ -43,7 +43,9 @@ public struct MicComparison: Equatable, Sendable {
         public let repetition: Int
         public let offset: Double
     }
+    /// The first moved tap, and how many moved.
     public let shiftedAttack: ShiftedAttack?
+    public let shiftedCount: Int
 
     public init?(pattern: GuidedPattern, usual: [Double], trial: [Double]) {
         guard pattern.freePlayStart == nil, !pattern.prompts.isEmpty,
@@ -55,14 +57,13 @@ public struct MicComparison: Equatable, Sendable {
         // A later rebound can otherwise replace a lost tap, or a quieter
         // sound can open the retrigger guard just before the actual tap.
         // Allow 5 ms for the threshold to move along the same attack.
-        var shift: ShiftedAttack?
-        for i in pattern.prompts.indices {
-            guard let first = a.first[i], let next = b.first[i], abs(next - first) > 0.005 + 1e-9 else { continue }
-            shift = ShiftedAttack(zone: pattern.prompts[i].zone, repetition: pattern.repetition(at: i),
-                                  offset: next - first)
-            break
+        let shifts = pattern.prompts.indices.compactMap { i -> ShiftedAttack? in
+            guard let first = a.first[i], let next = b.first[i], abs(next - first) > 0.005 + 1e-9 else { return nil }
+            return ShiftedAttack(zone: pattern.prompts[i].zone, repetition: pattern.repetition(at: i),
+                                 offset: next - first)
         }
-        shiftedAttack = shift
+        shiftedAttack = shifts.first
+        shiftedCount = shifts.count
     }
 
     /// A routed comparison needs exactly the played attacks. Equal counts

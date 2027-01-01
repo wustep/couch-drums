@@ -41,6 +41,10 @@ final class AttackRetentionTests: XCTestCase {
         XCTAssertEqual(changed.trial.hits, 8)
         XCTAssertNil(changed.issue(for: .more))
         XCTAssertEqual(changed.shiftedAttack?.repetition, 4)
+        XCTAssertEqual(changed.shiftedCount, 1)
+        var moved = played
+        moved[0] += 0.02
+        XCTAssertEqual(MicComparison(pattern: pattern, usual: usual, trial: moved)?.shiftedCount, 2)
         played[5] = cues[5]
         played[6] += 0.15
         let recovered = try XCTUnwrap(MicComparison(pattern: pattern, usual: usual, trial: played))

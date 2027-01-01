@@ -1250,6 +1250,10 @@ final class Studio: ObservableObject {
         guard let trial = sensitivityOffer, let lastCheck else { return }
         beginCheck(lastCheck, trial: trial)
     }
+    /// Play the same taps again with the trial setting still on trial.
+    func repeatSensitivity() {
+        if sensitivityTimingReview != nil, let micTrial, let lastCheck { beginCheck(lastCheck, trial: micTrial) }
+    }
     func saveSensitivity(confirming shift: MicComparison.ShiftedAttack? = nil) {
         guard let micTrial, shift == nil ? canSaveTrial : sensitivityTimingReview == shift else { return }
         // Both checks used this session's approved motion offset. Committing

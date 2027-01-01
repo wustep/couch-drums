@@ -6,7 +6,6 @@ struct CheckResults: View {
     @ObservedObject var studio: Studio
     let report: CheckReview
     let compact: Bool
-    @State private var reviewingTiming = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,30 +35,23 @@ struct CheckResults: View {
                     Text("Go live with the mic to check again.").font(.callout).foregroundStyle(.secondary)
                 } else {
                     let saving = studio.canSaveTrial
-                    let review = studio.sensitivityTimingReview
+                    let moved = studio.sensitivityTimingReview != nil
                     let earlier = studio.canUseEarlierMotion
                     let surface = studio.canUseSurfaceAudio
-                    let action = review != nil ? "Review timing" : earlier ? "Use earlier motion" : saving ? "Save sensitivity"
+                    let action = moved ? "Try again" : earlier ? "Use earlier motion" : saving ? "Save sensitivity"
                         : surface ? "Use surface audio" : "Check again"
                     Button {
-                        if review != nil { reviewingTiming = true }
+                        if moved { studio.repeatSensitivity() }
                         else if surface { studio.useSurfaceAudio() }
                         else if earlier { studio.useEarlierMotion() }
                         else if saving { studio.saveSensitivity() }
                         else { studio.repeatCheck() }
                     } label: {
-                        Label(action, systemImage: review != nil ? "clock" : saving || earlier || surface ? "checkmark" : "arrow.clockwise")
+                        Label(action, systemImage: saving || earlier || surface ? "checkmark" : "arrow.clockwise")
                             .font(.headline).foregroundStyle(.black)
                             .frame(maxWidth: .infinity, minHeight: 46)
                             .background(Color.ember, in: Capsule())
                     }.buttonStyle(PressStyle())
-                    .confirmationDialog("Did the notes follow your taps?", isPresented: $reviewingTiming,
-                                        titleVisibility: .visible, presenting: review) { shift in
-                        Button("Save sensitivity for all pads") { studio.saveSensitivity(confirming: shift) }
-                        Button("Keep current sensitivity", role: .cancel) {}
-                    } message: { _ in
-                        Text(shiftedAttackMessage + " If you’re unsure, keep your current setting.")
-                    }
                 }
             }.padding(.horizontal, 18).padding(.vertical, 14)
         }
@@ -281,9 +273,12 @@ struct CheckResults: View {
         guard let shift = studio.micComparison?.shiftedAttack else {
             return "The mic settings disagreed on the timing of a tap."
         }
+        if let count = studio.micComparison?.shiftedCount, count > 1 {
+            return "\(count) taps were heard at a different time with the trial setting."
+        }
         let when = shift.offset < 0 ? "earlier" : "later"
-        let name = studio.checkName(shift.zone)
-        return "\(name) tap \(shift.repetition) · The trial responded over 5 ms \(when). The settings may have picked up different sounds."
+        let ms = Int((abs(shift.offset) * 1000).rounded())
+        return "\(studio.checkName(shift.zone)) tap \(shift.repetition) was heard \(ms) ms \(when) with the trial setting."
     }
 
     private func sensitivity(_ trial: SensitivityTrial) -> some View {
@@ -310,8 +305,11 @@ struct CheckResults: View {
                 } else if !report.finished {
                     Text("Trial ended early. Your previous sensitivity is back.")
                 } else {
-                    Text("First check · \(original.correct) right · \(original.prompts - original.hits) missed · \(original.extras) extra")
-                        .monospacedDigit()
+                    // Leave room for the question when a tap moved.
+                    if studio.sensitivityTimingReview == nil {
+                        Text("First check · \(original.correct) right · \(original.prompts - original.hits) missed · \(original.extras) extra")
+                            .monospacedDigit()
+                    }
                     if let mic = studio.micComparison {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Mic responses on this repeat").fontWeight(.semibold)
@@ -322,10 +320,10 @@ struct CheckResults: View {
                             Text("Trial · \(mic.trial.hits)/\(mic.trial.prompts) prompts · \(mic.trial.extras) extra")
                         }.monospacedDigit()
                     }
-                    if studio.sensitivityTimingReview != nil {
+                    if let shift = studio.sensitivityTimingReview {
                         Text(shiftedAttackMessage)
-                        Text("Review timing before saving, or choose Done to keep your previous setting.")
-                            .foregroundStyle(.secondary)
+                        Text("Did the notes follow your taps?").fontWeight(.semibold)
+                        trialButton("Yes, save for all pads") { studio.saveSensitivity(confirming: shift) }
                     } else if let issue = studio.sensitivityIssue {
                         Text(sensitivityMessage(issue))
                         Text("Kept your previous sensitivity.").foregroundStyle(.secondary)

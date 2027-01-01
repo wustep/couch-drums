@@ -154,7 +154,7 @@ struct Render {
     }
 
     @MainActor static func sensitivityCheck(_ studio: Studio, lower: Bool, repeatTrial: Bool, tied: Bool = false,
-                                            shifted: Bool = false) {
+                                            shifted: Int = 0) {
         let a = studio.setup.zones[0], b = studio.setup.zones[1]
         let pair = GuidedPattern(pair: a, and: b)!
         let original = studio.setup.threshold
@@ -168,10 +168,10 @@ struct Render {
         precondition(studio.checking && studio.activeThreshold == (lower ? original * 2 : original / 2))
         precondition(studio.setup.threshold == original)
         var played = pair.prompts
-        if shifted { played[5].time += lower ? 0.08 : -0.012 }
+        for i in 5..<5 + shifted { played[i].time += lower ? 0.08 : -0.012 }
         studio.previewMicComparison(usual: (tied ? pair.prompts : notes).map(\.time), trial: played.map(\.time))
         studio.finishCheck(responses: played, elapsed: pair.duration)
-        precondition(studio.activeThreshold == original && studio.canSaveTrial == (!tied && !shifted))
+        precondition(studio.activeThreshold == original && studio.canSaveTrial == (!tied && shifted == 0))
         precondition(studio.panel == .checkResults)
     }
 
@@ -266,7 +266,8 @@ struct Render {
             precondition(studio.sensitivityIssue == .microphone(lower ? .sameExtras : .sameCoverage))
             studio.saveSensitivity()
             precondition(studio.setup.threshold == original && !studio.savedTrial)
-            sensitivityCheck(studio, lower: lower, repeatTrial: true, shifted: true)
+            sensitivityCheck(studio, lower: lower, repeatTrial: true, shifted: 1)
+            precondition(studio.micComparison?.shiftedCount == 1)
             precondition(studio.sensitivityIssue == .microphone(.differentAttack))
             precondition(studio.micComparison?.shiftedAttack?.zone == pattern.prompts[5].zone)
             precondition(studio.micComparison?.shiftedAttack?.repetition == 4)
@@ -280,7 +281,13 @@ struct Render {
             let confirm = Studio(previewSetup: .starter)
             confirm.live = true
             confirm.videoReady = true
-            sensitivityCheck(confirm, lower: lower, repeatTrial: true, shifted: true)
+            sensitivityCheck(confirm, lower: lower, repeatTrial: true, shifted: 1)
+            // Trying again keeps the same trial and saves nothing.
+            confirm.repeatSensitivity()
+            precondition(confirm.checking && confirm.activeThreshold == (lower ? original * 2 : original / 2))
+            precondition(confirm.setup.threshold == original && !confirm.savedTrial)
+            confirm.finishTake()
+            sensitivityCheck(confirm, lower: lower, repeatTrial: true, shifted: 1)
             confirm.saveSensitivity(confirming: confirm.sensitivityTimingReview!)
             precondition(confirm.savedTrial && confirm.setup.threshold == (lower ? original * 2 : original / 2))
             precondition(confirm.sensitivityTimingReview == nil)
@@ -939,7 +946,7 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "fast-start", "fast-retry", "fast-result", "small-fast-start", "small-fast-result", "wide-fast-result", "fast-offer", "welcome", "small-welcome", "first-welcome", "small-first-welcome", "wide-first-welcome", "coach-place", "small-coach-place", "wide-coach-place", "coach-clap", "small-coach-clap", "wide-coach-clap", "coach-speaker", "coach-learn", "small-coach-learn", "coach-ready", "small-coach-ready", "wide-coach-ready", "coach-partial", "small-coach-partial", "small-mic-shift", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "small-conflict-guide-review", "small-fix-guide-review", "conflict-guide-review", "fix-guide-review", "wide-conflict-guide-review", "wide-fix-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                ? ["live", "fast-start", "fast-retry", "fast-result", "small-fast-start", "small-fast-result", "wide-fast-result", "fast-offer", "welcome", "small-welcome", "first-welcome", "small-first-welcome", "wide-first-welcome", "coach-place", "small-coach-place", "wide-coach-place", "coach-clap", "small-coach-clap", "wide-coach-clap", "coach-speaker", "coach-learn", "small-coach-learn", "coach-ready", "small-coach-ready", "wide-coach-ready", "coach-partial", "small-coach-partial", "small-mic-shift", "small-mic-shifts", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "small-conflict-guide-review", "small-fix-guide-review", "conflict-guide-review", "fix-guide-review", "wide-conflict-guide-review", "wide-fix-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
                 : ["live", "fast-start", "fast-retry", "fast-result", "fast-missed", "fast-offer", "welcome", "first-welcome", "coach-partial", "coach-place", "coach-clap", "coach-speaker", "coach-learn", "coach-ready", "mic-shift", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "conflict-guide-review", "fix-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
             {
                 if let only = ProcessInfo.processInfo.environment["RENDER_ONLY"],
@@ -1076,7 +1083,7 @@ struct Render {
                 if micReview {
                     sensitivityCheck(studio, lower: view.hasPrefix("small-"),
                                      repeatTrial: !view.hasSuffix("offer"), tied: view.hasSuffix("tie"),
-                                     shifted: view.hasSuffix("shift"))
+                                     shifted: view.hasSuffix("shift") ? 1 : view.hasSuffix("shifts") ? 3 : 0)
                 }
                 let timingReview = view.contains("timing-")
                 let surfaceReview = view.contains("surface-")
