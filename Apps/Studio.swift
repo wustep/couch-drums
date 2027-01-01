@@ -291,6 +291,8 @@ final class Studio: ObservableObject {
     @Published var savedLabels: Int?
     @Published private(set) var savedPair: PlaytestMetadata?
     var recordingPair: Bool { recorder?.pattern.restStart != nil }
+    var recordingPhrases: Bool { recorder?.phrasePads != nil }
+    @Published private(set) var savedPhrases: PlaytestMetadata?
     @Published var exportingMovie = false
     @Published var freePlaying = false
     private var checkPattern: GuidedPattern?
@@ -571,7 +573,8 @@ final class Studio: ObservableObject {
         } catch { message = error.localizedDescription }
     }
     private func updateClick() {
-        let enabled = (metronome || countingIn) && !checking && !fastChecking && !recordingPair && !isCalibrating
+        let enabled = (metronome || countingIn) && !checking && !fastChecking && !recordingPair && !recordingPhrases
+            && !isCalibrating
             && !testingLatency && !testingEcho
         if !showingBeatGuide && !beatGuide.offsets.isEmpty { beatGuide = BeatGuide() }
         audio.controls(preferences, metronome: enabled)
@@ -840,13 +843,13 @@ final class Studio: ObservableObject {
         if tutorial == .outlines && editing { stopEditing() }
         tutorial = nil
         coached = false
-        fastCheck = nil
         #if os(macOS)
         deviceMonitor = nil
         #else
         activeSessionRoute = []
         #endif
         if guiding || checking { finishTake() }
+        fastCheck = nil
         if sensor {
             network.stop()
             sensor = false
@@ -1077,10 +1080,7 @@ final class Studio: ObservableObject {
             if sensor && linkStatus == "Paired" { network.transmit(zone: zone, velocity: event.velocity) }
             #endif
         }
-        if fastChecking {
-            fastCheck?.advance(to: hostTime())
-            if !fastChecking { configure() }
-        }
+        if fastChecking { advanceFastCheck(to: hostTime()) }
         if midiDrained { finishPads() }
         else if liveTake && padStatus != padTake.status { padStatus = padTake.status }
         if calibrating, let onset, hostTime() - onset > 0.33 {
@@ -1147,8 +1147,9 @@ final class Studio: ObservableObject {
             if !freePlaying {
                 freePlaying = true
                 promptZone = nil
+                if let pads = recorder?.phrasePads { fastCheck = FastCheck(pads[0], pads[1]) }
             }
-            text = "Free play · \(Int(ceil(pattern.duration - elapsed)))s left"
+            text = "\(recordingPhrases ? "Fast taps" : "Free play") · \(Int(ceil(pattern.duration - elapsed)))s left"
         } else if let i = pattern.index(at: elapsed) {
             let cue = pattern.prompts[i]
             let index = setup.zones.firstIndex { $0.id == cue.zone }
@@ -1160,7 +1161,8 @@ final class Studio: ObservableObject {
             text = "\(action) · \(name) · \(repetition)/\(pattern.repetitions)"
         } else {
             if promptZone != nil { promptZone = nil }
-            text = pattern.restStart != nil ? "Get ready to rest" : checking ? "Checking hits…" : "Free play next"
+            text = pattern.restStart != nil ? "Get ready to rest" : checking ? "Checking hits…"
+                : recordingPhrases ? "Fast taps next" : "Free play next"
         }
         if text != prompt { prompt = text }
     }
@@ -1169,6 +1171,7 @@ final class Studio: ObservableObject {
         clearCheck()
         savedLabels = nil
         savedPair = nil
+        savedPhrases = nil
         dismissPadResult()
     }
     private func clearCheck() {
@@ -1224,8 +1227,17 @@ final class Studio: ObservableObject {
     func repeatFastCheck() {
         if let pads = fastCheck?.pads { beginFastCheck(pads[0], pads[1]) }
     }
+    private func advanceFastCheck(to now: Double) {
+        fastCheck?.advance(to: now)
+        guard !fastChecking else { return }
+        if recordingPhrases { finishTake() } else { configure() }
+    }
     func endFastCheck() {
         guard fastCheck != nil else { return }
+        if recordingPhrases {
+            finishTake()
+            return
+        }
         fastCheck = nil
         configure()
     }
@@ -1401,6 +1413,22 @@ final class Studio: ObservableObject {
         let times = played.map(\.time)
         micComparison = MicComparison(pattern: checkPattern!, usual: times, trial: times)
         return played
+    }
+
+    func previewPhraseEnd(at time: Double) {
+        precondition(preview && fastChecking)
+        advanceFastCheck(to: time)
+    }
+    func previewRecording(at elapsed: Double) {
+        precondition(preview && recorder != nil)
+        lastPrompt = -1
+        updatePractice(recorder!.pattern, elapsed: elapsed)
+    }
+    func previewRecordedPhrases(_ play: PlaytestMetadata) {
+        precondition(preview && play.phrases != nil)
+        savedPhrases = play
+        savedLabels = play.score.prompts
+        lastTake = URL(fileURLWithPath: "/preview.drumsession")
     }
 
     /// Play pad indices from the check's pair, or -1 for another pad.
@@ -1767,6 +1795,13 @@ final class Studio: ObservableObject {
         beginRecording(pair: .pair(first: first, second: second))
     }
 
+    /// Six guide taps per pad, then the fast phrases with their pads labelled.
+    func recordPhrases(_ first: String, _ second: String) {
+        guard first != second, setup.zones.contains(where: { $0.id == first }),
+            setup.zones.contains(where: { $0.id == second }) else { return }
+        beginRecording(pair: .phrases(first: first, second: second))
+    }
+
     private func beginRecording(pair: SessionRecorder.Exercise?) {
         guard canRecord else { return }
         // Session recordings must reproduce with the saved setup.
@@ -1793,7 +1828,11 @@ final class Studio: ObservableObject {
         prompt = ""
         do {
             let stamp = Date().ISO8601Format().replacingOccurrences(of: ":", with: "-")
-            let prefix = pair == nil ? "Playtest" : "Pair"
+            let prefix = switch pair {
+            case .pair: "Pair"
+            case .phrases: "Fast"
+            default: "Playtest"
+            }
             let name = "\(prefix)-\(stamp)-\(UUID().uuidString.prefix(6)).drumsession"
             let url = padDirectory.appending(path: name, directoryHint: .isDirectory)
             recorder = try SessionRecorder(
@@ -1815,6 +1854,7 @@ final class Studio: ObservableObject {
         }
         audio.record(false)
         recorder = nil
+        fastCheck = nil
         guiding = false
         promptZone = nil
         freePlaying = false
@@ -1906,7 +1946,9 @@ final class Studio: ObservableObject {
         recorder = nil
         do {
             let missed = max(0, audio.dropped - dropsAtStart)
-            let session = try take.finish(missedQueueWrites: missed, routesDrained: routesDrained)
+            let session = try take.finish(missedQueueWrites: missed, routesDrained: routesDrained, fast: fastCheck)
+            fastCheck = nil
+            savedPhrases = session.playtest?.phrases == nil ? nil : session.playtest
             savedPair = session.playtest?.pair == nil ? nil : session.playtest
             lastTake = take.url
             savedLabels = session.labels.count

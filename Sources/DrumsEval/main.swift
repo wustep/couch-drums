@@ -23,6 +23,7 @@ let usage = """
     couch-drums-eval tapping WEBM LABELS.json
     couch-drums-eval guided-check NEW_DIRECTORY
     couch-drums-eval pair-check NEW_DIRECTORY [--quantum 32|64]
+    couch-drums-eval fast-check NEW_DIRECTORY   # generated guide and fast phrases, then the same replay as session
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
     couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control|home|indoor|continuous [DIRECTORY]
     couch-drums-eval multi-limb DIRECTORY [--ensemble] [--quantum 32|64]   # frozen guide and scored suffix, four delays
@@ -315,6 +316,16 @@ do {
         else { throw BenchError.invalid }
         print("Generated pair · \(play.score.correct)/8 prompts correct · \(play.score.extras) extra")
         try evaluate(replay)
+    case "fast-check" where args.count == 2:
+        let url = URL(fileURLWithPath: args[1])
+        let taps = try Synthetic.recordPhrases(at: url, quantum: 64, retry: true)
+        let replay = try Replay(url: url)
+        // The first attempt is one tap short, so only its repeat gets labels.
+        let labels = replay.session.playtest?.phrases?.flatMap(\.notes) ?? []
+        guard labels.count == 16, zip(taps.suffix(16), labels).allSatisfy({
+            $0.zone == $1.zone && abs($0.time - $1.time) <= 0.005
+        }) else { throw BenchError.invalid }
+        try reportFastTake(replay)
     #endif
     case "guided-check" where args.count == 2:
         let url = URL(fileURLWithPath: args[1])
@@ -343,7 +354,10 @@ do {
                 }
             }
             #endif
-            if play.freePlayStart != nil { print("Unlabelled free play excluded from scoring.") }
+            #if CURRENT_REPLAY
+            if play.phrases != nil { try reportFastTake(replay) }
+            #endif
+            if play.freePlayStart != nil && play.phrases == nil { print("Unlabelled free play excluded from scoring.") }
         }
         try evaluate(replay.promptedSection())
     case "synthetic":

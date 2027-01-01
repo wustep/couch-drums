@@ -882,8 +882,69 @@ struct Render {
         return (full, partial)
     }
 
+    /// Returns a full take and one where only the first phrase was heard.
+    @MainActor static func verifyPhraseRecording() throws -> (PlaytestMetadata, PlaytestMetadata) {
+        let temp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let studio = Studio(previewSetup: .tablePair, padDirectory: temp)
+        studio.recordPhrases("snare", "hiHat")
+        precondition(studio.previewRecording == nil, "Needs a live mic")
+        studio.live = true
+        studio.videoReady = true
+        studio.recordPhrases("snare", "snare")
+        studio.recordPhrases("snare", "missing")
+        precondition(studio.previewRecording == nil && !FileManager.default.fileExists(atPath: temp.path))
+
+        func start() throws -> SessionRecorder {
+            studio.recordPhrases("snare", "hiHat")
+            let take = studio.previewRecording!
+            precondition(studio.guiding && studio.recordingPhrases && !studio.recordingPair && studio.fastCheck == nil)
+            try take.append(GrayFrame(width: 4, height: 4, pixels: Array(0..<16), time: take.start + 0.1))
+            [Float](repeating: 0, count: 48000 * 25).withUnsafeBufferPointer { take.append(time: take.start, pcm: $0) }
+            studio.previewRecording(at: take.pattern.freePlayStart! + 0.01)
+            precondition(studio.freePlaying && studio.fastChecking && studio.fastCheck?.pads == ["snare", "hiHat"])
+            return take
+        }
+        // Ending the last phrase saves the take with no extra button.
+        var take = try start()
+        let free = take.start + take.pattern.freePlayStart!
+        studio.previewFastNotes([0, 1, 1, 1, 0, 1, 0, 1], gap: 0.12, from: free + 1)
+        precondition(studio.guiding && studio.fastCheck?.current == 1)
+        studio.previewFastNotes([0, 0, 1, 1, 0, 1, 1, 1], gap: 0.12, from: free + 4, ending: false)
+        studio.previewPhraseEnd(at: free + 6)
+        precondition(!studio.guiding && !studio.busy && studio.fastCheck == nil)
+        let full = studio.savedPhrases!
+        precondition(full.phrases?.map(\.right) == [7, 7] && full.score.prompts == 12)
+        let onDisk = try Session.read(studio.lastTake!)
+        precondition(onDisk.playtest?.phrases == full.phrases)
+        // Finish and a stopped session both keep the phrases that had ended.
+        var partial: PlaytestMetadata?
+        for stop in [false, true] {
+            take = try start()
+            studio.previewFastNotes([0, 1, 0, 1, 0, 1, 0, 1], gap: 0.12, from: take.start + take.pattern.freePlayStart! + 1)
+            studio.previewFastNotes([0, 0, 1], gap: 0.12, from: take.start + take.pattern.freePlayStart! + 4, ending: false)
+            if stop { studio.stopLive() } else { studio.endFastCheck() }
+            precondition(!studio.guiding && studio.fastCheck == nil)
+            let saved = try Session.read(studio.lastTake!)
+            precondition(saved.playtest?.phrases?.map(\.right) == [8])
+            partial = saved.playtest
+            studio.live = true
+            studio.videoReady = true
+        }
+        // The ordinary recording is unchanged.
+        studio.preferences.countIn = false
+        studio.beginTake()
+        precondition(!studio.recordingPhrases && studio.savedPhrases == nil)
+        studio.previewRecording(at: studio.previewRecording!.pattern.freePlayStart! + 0.01)
+        precondition(studio.freePlaying && studio.fastCheck == nil)
+        studio.finishTake()
+        print("Phrase recording · invalid pads, automatic save, partial save, stop and ordinary take verified")
+        return (full, partial!)
+    }
+
     @MainActor static func main() throws {
         let pairTakes = try verifyPairRecording()
+        let phraseTakes = try verifyPhraseRecording()
         let temp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temp) }
         verifyLoopControls()
@@ -946,8 +1007,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "fast-start", "fast-retry", "fast-result", "small-fast-start", "small-fast-result", "wide-fast-result", "fast-offer", "welcome", "small-welcome", "first-welcome", "small-first-welcome", "wide-first-welcome", "coach-place", "small-coach-place", "wide-coach-place", "coach-clap", "small-coach-clap", "wide-coach-clap", "coach-speaker", "coach-learn", "small-coach-learn", "coach-ready", "small-coach-ready", "wide-coach-ready", "coach-partial", "small-coach-partial", "small-mic-shift", "small-mic-shifts", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "small-conflict-guide-review", "small-fix-guide-review", "conflict-guide-review", "fix-guide-review", "wide-conflict-guide-review", "wide-fix-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "fast-start", "fast-retry", "fast-result", "fast-missed", "fast-offer", "welcome", "first-welcome", "coach-partial", "coach-place", "coach-clap", "coach-speaker", "coach-learn", "coach-ready", "mic-shift", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "conflict-guide-review", "fix-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "phrase-tap", "phrase-play", "phrase-saved", "small-phrase-play", "small-phrase-saved", "small-phrase-partial", "wide-phrase-play", "wide-phrase-saved", "fast-start", "fast-retry", "fast-result", "small-fast-start", "small-fast-result", "wide-fast-result", "fast-offer", "welcome", "small-welcome", "first-welcome", "small-first-welcome", "wide-first-welcome", "coach-place", "small-coach-place", "wide-coach-place", "coach-clap", "small-coach-clap", "wide-coach-clap", "coach-speaker", "coach-learn", "small-coach-learn", "coach-ready", "small-coach-ready", "wide-coach-ready", "coach-partial", "small-coach-partial", "small-mic-shift", "small-mic-shifts", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "small-conflict-guide-review", "small-fix-guide-review", "conflict-guide-review", "fix-guide-review", "wide-conflict-guide-review", "wide-fix-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "phrase-tap", "phrase-play", "phrase-saved", "phrase-partial", "fast-start", "fast-retry", "fast-result", "fast-missed", "fast-offer", "welcome", "first-welcome", "coach-partial", "coach-place", "coach-clap", "coach-speaker", "coach-learn", "coach-ready", "mic-shift", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "conflict-guide-review", "fix-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
             {
                 if let only = ProcessInfo.processInfo.environment["RENDER_ONLY"],
                     !only.split(separator: ",").contains(where: { $0 == view }) { continue }
@@ -1052,6 +1113,19 @@ struct Render {
                 }
                 studio.preferences.padResponse = !manual ? .fixed : view == "center" ? .center : .height
                 let wide = view == "landscape" || view.hasPrefix("wide-")
+                let phraseTake = view.hasSuffix("phrase-tap") || view.hasSuffix("phrase-play")
+                if phraseTake {
+                    studio.recordPhrases("hiHat", "snare")
+                    let pattern = studio.previewRecording!.pattern
+                    if view.hasSuffix("phrase-play") {
+                        studio.previewRecording(at: pattern.freePlayStart! + 0.01)
+                        studio.previewFastNotes([0, 1, 0], gap: 0.1, from: 1, ending: false)
+                    } else {
+                        studio.previewRecording(at: pattern.prompts[2].time)
+                    }
+                } else if view.hasSuffix("phrase-saved") || view.hasSuffix("phrase-partial") {
+                    studio.previewRecordedPhrases(view.hasSuffix("phrase-saved") ? phraseTakes.0 : phraseTakes.1)
+                }
                 let pairTake = view.hasSuffix("pair-take")
                 if pairTake {
                     studio.recordPair("snare", "hiHat")
@@ -1160,9 +1234,9 @@ struct Render {
                     fileURLWithPath:
                         "build/screenshots/r10-\(phone ? "ios" : "mac")-\(view).png")
                 try png.write(to: url)
-                if pairCue || pairTake || scrapeCue { studio.finishTake() }
+                if pairCue || pairTake || phraseTake || scrapeCue { studio.finishTake() }
                 studio.endFastCheck()
-                if pairTake { studio.message = nil }
+                if pairTake || phraseTake { studio.message = nil }
                 print(url.path)
             }
         }

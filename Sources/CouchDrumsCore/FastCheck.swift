@@ -73,6 +73,14 @@ public struct FastCheck: Equatable, Sendable {
         return phrases[phrase].order.indices.count { isRight($0, in: phrase) == true }
     }
 
+    /// Labels for the phrases that have ended with every tap heard.
+    public func recorded(from start: Double) -> [RecordedPhrase] {
+        phrases.prefix(current).filter(\.counted).map { phrase in
+            RecordedPhrase(notes: zip(phrase.order, phrase.notes).map { Hit($1.time - start, pads[$0], 0) },
+                           played: phrase.notes.map(\.zone))
+        }
+    }
+
     /// Totals cover counted phrases only.
     public var right: Int { phrases.indices.compactMap { right(in: $0) }.reduce(0, +) }
     public var total: Int { phrases.filter(\.counted).map(\.order.count).reduce(0, +) }

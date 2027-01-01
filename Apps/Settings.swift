@@ -872,10 +872,11 @@ struct StudioSettings: View {
                 action("Record pair…", "record.circle") { confirmPairRecording = true }
                     .disabled(!studio.canRecord)
                     .confirmationDialog("Record this pair?", isPresented: $confirmPairRecording, titleVisibility: .visible) {
-                        Button("Record camera and mic") { studio.recordPair(first.id, second.id) }
+                        Button("Record slow taps") { studio.recordPair(first.id, second.id) }
+                        Button("Record slow and fast taps") { studio.recordPhrases(first.id, second.id) }
                         Button("Cancel", role: .cancel) {}
                     } message: {
-                        Text("Save about 10 seconds of camera and microphone input, prompts and played notes to Couch Drums on this device. The click pauses and earlier motion turns off.")
+                        Text("Saves camera and microphone input, prompts and played notes to Couch Drums on this device. Slow taps take 10 seconds. Slow and fast taps stop when you finish playing, after 42 seconds at most. The click pauses and earlier motion turns off.")
                     }
             }
             Text("Go live with the mic. Alternate four taps, double each pad, then rest for two seconds. Only Record pair saves camera and mic input.")

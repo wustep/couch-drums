@@ -281,6 +281,7 @@ struct Console: View {
                 if studio.guiding {
                     Text("Recording camera and mic").font(.subheadline.bold())
                     Text(studio.recordingPair ? "Eight taps, then two seconds of rest"
+                        : studio.recordingPhrases ? "Six taps on each pad, then two fast phrases"
                         : studio.freePlaying ? "Play freely. Finish to save early." : "Six taps per zone, then 30s of free play")
                         .font(.caption).foregroundStyle(.secondary)
                 } else if let play = studio.savedPair, let pair = play.pair {
@@ -289,6 +290,14 @@ struct Console: View {
                     Text(studio.exportingMovie ? "Preparing Review.mov…"
                         : pair.complete ? "\(play.score.extras) extra · \(pair.restHits) during rest"
                         : "\(play.score.prompts)/8 prompts finished · Repeat for a full score")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if let play = studio.savedPhrases, let phrases = play.phrases {
+                    Text(phrases.isEmpty ? "Take saved without a fast phrase"
+                        : "Take saved · \(phrases.map(\.right).reduce(0, +))/\(phrases.map(\.notes.count).reduce(0, +)) fast taps right")
+                        .font(.subheadline.bold())
+                    Text(studio.exportingMovie ? "Preparing Review.mov…"
+                        : phrases.count == 2 ? "Both phrases heard in full"
+                        : "\(phrases.count) of 2 phrases heard · Record again for both")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("Saved · \(studio.savedLabels ?? 0) suggested labels").font(.subheadline.bold())

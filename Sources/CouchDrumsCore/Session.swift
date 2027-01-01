@@ -37,6 +37,13 @@ public struct Session: Codable {
                 info.freePlayStart.map({ $0 > 0 && $0 <= info.duration && $0 * session.rate < Double(Int.max) })
                     ?? true
             else { throw CocoaError(.fileReadCorruptFile) }
+            for phrase in info.phrases ?? [] {
+                let times = phrase.notes.map(\.time)
+                guard phrase.notes.count == phrase.played.count, times == times.sorted(),
+                    times.allSatisfy({ $0 >= 0 && $0 <= info.duration }),
+                    phrase.notes.allSatisfy({ note in session.setup.zones.contains { $0.id == note.zone } })
+                else { throw CocoaError(.fileReadCorruptFile) }
+            }
         }
         if let arrivals = session.frameArrivals {
             guard arrivals.count == session.frameTimes.count, arrivals == arrivals.sorted(),
@@ -71,6 +78,14 @@ public struct GuidedPattern {
     public init?(scrapeCheck first: Zone, and second: Zone) {
         self.init(pair: first, and: second)
         slideStart = duration
+    }
+
+    /// The six-tap guide on two pads, then free play for the fast phrases.
+    public init?(phrases first: Zone, and second: Zone, in setup: Setup) {
+        guard first.id != second.id else { return nil }
+        var pair = setup
+        pair.zones = [first, second]
+        self.init(playtest: pair, quick: false)
     }
 
     /// Preserve the original uniformly alternating exercise for comparison.
@@ -175,6 +190,8 @@ public final class SessionRecorder {
     private var mic: [Float] = [], speaker: [Float] = [], slopes: [Float] = []
     private let frames: FileHandle
     private let draft: PairDraft?
+    /// Set for a take that ends with the fast phrases, in playing order.
+    public private(set) var phrasePads: [String]?
     private var events = [RecordedStrike]()
 
     /// A pair can be stopped before the first frame. Keep unfinished media
@@ -199,6 +216,7 @@ public final class SessionRecorder {
         case guided(tempo: Int?)
         case playtest(tempo: Int?)
         case pair(first: String, second: String)
+        case phrases(first: String, second: String)
     }
 
     private struct InvalidPair: LocalizedError {
@@ -237,9 +255,18 @@ public final class SessionRecorder {
             }
             session.source = "pair"
             pattern = plan
+        case .phrases(let a, let b):
+            guard let first = setup.zones.first(where: { $0.id == a }),
+                  let second = setup.zones.first(where: { $0.id == b }),
+                  let plan = GuidedPattern(phrases: first, and: second, in: setup) else {
+                throw InvalidPair()
+            }
+            session.source = "phrases"
+            phrasePads = [a, b]
+            pattern = plan
         }
         session.prompts = pattern.prompts
-        draft = pattern.restStart == nil ? nil : try PairDraft(destination: url)
+        draft = pattern.restStart == nil && phrasePads == nil ? nil : try PairDraft(destination: url)
         let folder = draft?.folder ?? url
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("camera.gray")
@@ -314,7 +341,8 @@ public final class SessionRecorder {
                 microphone: event.mic, velocity: event.velocity, peak: event.peak))
     }
 
-    public func finish(missedQueueWrites: Int = 0, routesDrained: Bool = false) throws -> Session {
+    public func finish(missedQueueWrites: Int = 0, routesDrained: Bool = false,
+                       fast: FastCheck? = nil) throws -> Session {
         try frames.close()
         guard !session.frameTimes.isEmpty, !mic.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         session.labels = pattern.labels(mic: mic, rate: session.rate)
@@ -330,6 +358,10 @@ public final class SessionRecorder {
                 duration: duration, freePlayStart: pattern.freePlayStart.flatMap { duration > $0 ? $0 : nil },
                 missedQueueWrites: missedQueueWrites, events: events,
                 score: PromptScore(pattern: pattern, responses: responses, elapsed: duration))
+            if phrasePads != nil {
+                // A lost event would shift the order without changing the count heard here.
+                session.playtest?.phrases = missedQueueWrites == 0 ? fast?.recorded(from: start) ?? [] : []
+            }
             if let rest = pattern.restStart {
                 let review = CheckReview(pattern: pattern, responses: responses, elapsed: duration)
                 session.playtest?.pair = RecordedPair(

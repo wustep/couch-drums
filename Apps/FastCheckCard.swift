@@ -25,7 +25,10 @@ struct FastCheckCard: View {
                 Text("\(check.current + 1) of \(check.phrases.count)").font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                Button("Cancel") { studio.endFastCheck() }.buttonStyle(.bordered)
+                // A recording already has its own Finish button and indicator.
+                if !studio.recordingPhrases {
+                    Button("Cancel") { studio.endFastCheck() }.buttonStyle(.bordered)
+                }
             }.frame(minHeight: compact ? 40 : 32)
             grid(check.current)
             Text(phrase.miscount.map { "Heard \($0) of 8. Play all eight again." } ?? "Play these eight taps fast.")

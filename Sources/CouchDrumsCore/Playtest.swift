@@ -140,6 +140,15 @@ public struct RecordedPair: Codable, Sendable {
     public let complete: Bool
 }
 
+/// One fast phrase that was heard in full. The pads come from the known order
+/// and the times from the mic, so a mic miss can never appear here.
+public struct RecordedPhrase: Codable, Equatable, Sendable {
+    public let notes: [Hit]
+    /// The pad each note played during the recording.
+    public let played: [String]
+    public var right: Int { zip(notes, played).count { $0.zone == $1 } }
+}
+
 public struct PlaytestMetadata: Codable, Sendable {
     public var duration: Double
     public var freePlayStart: Double?
@@ -147,6 +156,8 @@ public struct PlaytestMetadata: Codable, Sendable {
     public var events: [RecordedStrike]
     public var score: PromptScore
     public var pair: RecordedPair?
+    /// Nil for other takes. Empty if neither phrase was heard in full.
+    public var phrases: [RecordedPhrase]?
 }
 
 extension Replay {
@@ -168,6 +179,7 @@ extension Replay {
         copy.session.playtest?.events.removeAll { $0.input >= end }
         copy.session.playtest?.duration = end
         copy.session.playtest?.freePlayStart = nil
+        copy.session.playtest?.phrases = nil
         return copy
     }
 }
