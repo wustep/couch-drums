@@ -241,6 +241,7 @@ struct SettingsSheet: View {
 struct StudioSettings: View {
     @ObservedObject var studio: Studio
     let compact: Bool
+    private let height: CGFloat
     @State private var page: Page
     @State private var taps = TapTempo()
     @State private var firstPad: String?
@@ -251,10 +252,16 @@ struct StudioSettings: View {
     @State private var resumeLive = false
     @State private var scannerFailed = false
     @State private var scannedKey: String?
-    init(studio: Studio, compact: Bool, initialPage: Page = .audio) {
+    /// Pages whose Advanced controls are showing.
+    @State private var advanced: Set<Page>
+    init(studio: Studio, compact: Bool, initialPage: Page = .audio, showAdvanced: Bool = false, height: CGFloat = 708) {
         self.studio = studio
+        self.height = height
         self.compact = compact
         _page = State(initialValue: initialPage)
+        // A lag that is set, or that this camera needs, should not be hidden.
+        let needsLag = !studio.cameraTimed || studio.setup.lag > 0
+        _advanced = State(initialValue: showAdvanced ? Set(Page.allCases) : needsLag ? [.camera] : [])
     }
     @State private var reset = false
     enum Page: String, CaseIterable {
@@ -273,7 +280,9 @@ struct StudioSettings: View {
             }
         }
     }
-    private var labelSize: CGFloat { compact ? 15 : 14 }
+    // iPhone labels follow the system text size, like the captions under them.
+    private var labelFont: Font { compact ? .subheadline : .system(size: 14) }
+    private var smallFont: Font { compact ? .footnote : .system(size: 13) }
     private var dim: Color { .white.opacity(0.62) }
     private var rule: some View { Rectangle().fill(.white.opacity(0.08)).frame(height: 1) }
     var body: some View {
@@ -315,7 +324,7 @@ struct StudioSettings: View {
                 }
             }
         }.background(Color.console.ignoresSafeArea())
-            .frame(width: compact ? nil : 770, height: compact ? nil : 708)
+            .frame(width: compact ? nil : 770, height: compact ? nil : height)
             .onAppear { studio.refreshDevices() }
             #if os(iOS)
         .sheet(
@@ -398,14 +407,14 @@ struct StudioSettings: View {
             case .connect: connect
             }
             if compact && page == .connect { footer }
-        }.font(.system(size: labelSize)).padding(.horizontal, compact ? 16 : 23).padding(
+        }.font(labelFont).padding(.horizontal, compact ? 16 : 23).padding(
             .vertical, compact ? 16 : 14
         )
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     private func group<V: View>(_ name: String, @ViewBuilder rows: () -> V) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(name.uppercased()).tracking(1.1).font(.system(size: 11, weight: .semibold)).foregroundStyle(dim)
+            Text(name.uppercased()).tracking(1.1).font((compact ? Font.caption2 : .system(size: 11)).weight(.semibold)).foregroundStyle(dim)
                 .padding(.leading, 4)
             VStack(spacing: 0) { rows() }.padding(.horizontal, 15).padding(.vertical, 4)
                 .background(
@@ -415,13 +424,51 @@ struct StudioSettings: View {
                     RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.06)))
         }
     }
+    /// Rows that need the mic start with a way to turn it on.
+    private var stopped: Bool { !studio.live && !studio.sensor }
+    /// Controls most players never need, closed until asked for.
+    @ViewBuilder private func advancedGroup<V: View>(@ViewBuilder rows: () -> V) -> some View {
+        let open = advanced.contains(page)
+        VStack(spacing: 0) {
+            Button {
+                if open { advanced.remove(page) } else { advanced.insert(page) }
+            } label: {
+                HStack {
+                    Text("Advanced").fontWeight(.medium)
+                    Spacer()
+                    Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 12, weight: .semibold))
+                }.foregroundStyle(dim).frame(minHeight: compact ? 46 : 41).contentShape(Rectangle())
+            }.buttonStyle(PressStyle()).accessibilityValue(open ? "Expanded" : "Collapsed")
+            if open {
+                rule
+                rows().disabled(studio.busy)
+            }
+        }.padding(.horizontal, 15).padding(.vertical, 4)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.1)))
+    }
+    private func note(_ text: String) -> some View {
+        Text(text).font(compact ? .caption : .system(size: 12)).foregroundStyle(dim)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+    /// A note inside a group, under the row it explains.
+    private func rowNote(_ text: String) -> some View {
+        note(text).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 9)
+    }
+    private func goLive(_ title: String = "Go live") -> some View {
+        action(title, "video.fill") {
+            studio.panel = nil
+            studio.toggleLive()
+        }.foregroundStyle(Color.ember)
+    }
     private func action(_ title: String, _ symbol: String, _ perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             HStack(spacing: 9) {
                 Image(systemName: symbol).frame(width: 20)
-                Text(title).lineLimit(1).minimumScaleFactor(0.8)
+                Text(title).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-            }.font(.system(size: compact ? 15 : 13, weight: .medium)).frame(minHeight: compact ? 46 : 40)
+            }.font((compact ? labelFont : .system(size: 13)).weight(.medium)).padding(.vertical, 6)
+                .frame(minHeight: compact ? 46 : 40)
                 .contentShape(Rectangle())
         }.buttonStyle(PressStyle())
     }
@@ -429,15 +476,16 @@ struct StudioSettings: View {
         Toggle(title, isOn: binding).toggleStyle(StudioSwitch()).frame(minHeight: compact ? 46 : 41)
     }
     private func slider(
-        _ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ reading: String
+        _ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ reading: String, short: String? = nil
     ) -> some View {
         HStack(spacing: 12) {
-            Text(title).lineLimit(1).minimumScaleFactor(0.8)
-            LevelControl(value: value, range: range).frame(minWidth: 55).frame(height: 42).accessibilityLabel(
+            Text(title).lineLimit(2).padding(.vertical, 5).layoutPriority(1)
+            LevelControl(value: value, range: range).frame(minWidth: 40).frame(height: 42).accessibilityLabel(
                 title
             ).accessibilityValue(reading)
-            Text(reading).monospacedDigit().foregroundStyle(dim).font(.system(size: 13, weight: .medium))
-                .lineLimit(1)
+            // The unit won't fit beside the tempo buttons on the smallest iPhone.
+            Text(compact ? short ?? reading : reading).monospacedDigit().foregroundStyle(dim)
+                .font(smallFont.weight(.medium)).lineLimit(1).accessibilityHidden(true).layoutPriority(1)
         }.frame(minHeight: compact ? 46 : 41)
     }
     private func float(_ binding: Binding<Float>) -> Binding<Double> {
@@ -476,7 +524,7 @@ struct StudioSettings: View {
                     binding.wrappedValue = option
                 } label: {
                     Text(label(option)).foregroundStyle(selected ? .white : dim)
-                        .font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        .font(smallFont.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
                         .frame(maxWidth: .infinity, minHeight: compact ? 44 : 33)
                         .background(
                             selected ? Color.white.opacity(0.16) : Color.clear,
@@ -497,7 +545,7 @@ struct StudioSettings: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Estimated round trip").font(.system(size: 13, weight: .medium)).foregroundStyle(dim)
+                    Text("Estimated delay").font(.system(size: 13, weight: .medium)).foregroundStyle(dim)
                     if let trip = studio.roundTrip {
                         Text("≈ " + ms(trip.total)).font(.system(size: 30, weight: .bold, design: .rounded))
                             .monospacedDigit()
@@ -506,8 +554,8 @@ struct StudioSettings: View {
                             studio.preview
                                 ? "Device required"
                                 : studio.live && !studio.cameraFallback && studio.setup.trigger == .fused
-                                    ? (studio.sessionInput == nil ? "I/O unavailable" : "Waiting for a hit")
-                                    : "Enable live mic"
+                                    ? (studio.sessionInput == nil ? "Not available" : "Play a hit")
+                                    : "Go live to measure"
                         ).font(.system(size: 20, weight: .bold, design: .rounded))
                     }
                 }
@@ -534,10 +582,12 @@ struct StudioSettings: View {
                     }
                 }.frame(height: 5)
             }
-            HStack(spacing: 6) {
-                stat("Input I/O", studio.sessionInput)
-                stat("DSP", studio.latency)
-                stat("Output I/O", studio.sessionOutput)
+            if studio.roundTrip != nil {
+                HStack(spacing: 6) {
+                    stat("Mic", studio.sessionInput)
+                    stat("App", studio.latency)
+                    stat("Speaker", studio.sessionOutput)
+                }
             }
         }.padding(compact ? 17 : 14)
             .background(
@@ -549,7 +599,7 @@ struct StudioSettings: View {
     }
     @ViewBuilder private var audio: some View {
         timing
-        group("Audio route") {
+        group("Sound") {
             #if os(macOS)
             if !compact {
                 menu("Input", studio.inputName, "mic") {
@@ -564,56 +614,63 @@ struct StudioSettings: View {
                 rule
             }
             #endif
-            HStack(spacing: 12) {
-                Text("I/O buffer").lineLimit(1)
-                Spacer(minLength: 0)
-                choice(StudioPreferences.buffers, $studio.preferences.buffer, label: { String($0) })
-                    .frame(maxWidth: compact ? 211 : 248).accessibilityLabel("Requested frames")
-            }.padding(.vertical, 7)
-            rule
-            slider("Master volume", float($studio.preferences.master), 0...1, percent(studio.preferences.master))
+            slider("Volume", float($studio.preferences.master), 0...1, percent(studio.preferences.master))
         }.disabled(studio.busy)
-        group("Speaker bleed") {
-            toggle("Reject speaker bleed", $studio.setup.bleedRejection)
+        group("Speaker") {
+            toggle("Ignore the app’s own sound", $studio.setup.bleedRejection)
             if studio.setup.bleedRejection {
                 rule
-                slider("Strength", float($studio.setup.bleedGain), 0...2, percent(studio.setup.bleedGain))
-                rule
-                HStack {
-                    action(studio.testingEcho ? "Listening…" : "Measure return", "speaker.wave.2") {
-                        studio.testEcho()
+                if stopped {
+                    goLive("Go live to check the speaker")
+                } else {
+                    HStack {
+                        action(studio.testingEcho ? "Listening…" : "Check the speaker", "speaker.wave.2") {
+                            studio.testEcho()
+                        }
+                        .foregroundStyle(Color.ember).disabled(!studio.canRecord)
+                        if studio.speakerChecked {
+                            Label("Checked", systemImage: "checkmark").foregroundStyle(Color.mint).fixedSize()
+                        }
                     }
-                    .foregroundStyle(Color.ember).disabled(!studio.canRecord)
-                    Text(studio.acousticPeak.map { ms($0) } ?? "Unmeasured").foregroundStyle(dim)
-                        .monospacedDigit()
                 }
+                rowNote("Plays a few clicks. Repeat if you move the speaker or change the volume.")
             }
         }.disabled(studio.busy)
-        if !studio.preview || compact {
-            Text("DSP runs from mic onset to the scheduled output buffer. The acoustic return is separate.").font(
-                .caption
-            ).foregroundStyle(dim).fixedSize(horizontal: false, vertical: true)
-        }
-        if studio.live && !studio.preview {
-            group("Active route") {
-                Text(studio.quanta).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                #if os(iOS)
-                LabeledContent("Input", value: studio.inputName)
-                LabeledContent("Output", value: studio.outputName)
-                #else
-                if let route = studio.hardware {
-                    LabeledContent("Safety included in DSP", value: ms(route.safety))
-                }
-                #endif
-                slider("Return delay", $studio.setup.bleedDelay, 0...0.25, ms(studio.setup.bleedDelay)).disabled(
-                    studio.busy)
-                if let t = studio.acousticPeak { LabeledContent("Measured acoustic return", value: ms(t)) }
+        advancedGroup {
+            HStack(spacing: 12) {
+                Text("Buffer").lineLimit(1)
+                Spacer(minLength: 0)
+                choice(StudioPreferences.buffers, $studio.preferences.buffer, label: { String($0) })
+                    .frame(maxWidth: compact ? 211 : 248).accessibilityLabel("Buffer size in frames")
+            }.padding(.vertical, 7)
+            rowNote("Smaller is faster. Go larger if the sound crackles.")
+            if studio.setup.bleedRejection {
+                rule
+                slider("Speaker level", float($studio.setup.bleedGain), 0...2, percent(studio.setup.bleedGain))
+                rule
+                slider("Speaker delay", $studio.setup.bleedDelay, 0...0.25, ms(studio.setup.bleedDelay))
+                rowNote("The speaker check sets both.")
+            }
+            if studio.live && !studio.preview {
+                rule
+                VStack(spacing: 8) {
+                    Text(studio.quanta).frame(maxWidth: .infinity, alignment: .leading)
+                    #if os(iOS)
+                    LabeledContent("Input", value: studio.inputName)
+                    LabeledContent("Output", value: studio.outputName)
+                    #else
+                    if let route = studio.hardware {
+                        LabeledContent("Safety margin, counted under App", value: ms(route.safety))
+                    }
+                    #endif
+                    if let t = studio.acousticPeak { LabeledContent("Measured speaker delay", value: ms(t)) }
+                }.padding(.vertical, 10)
             }
         }
     }
     private func cameraStat(_ name: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(name).font(.caption).foregroundStyle(dim)
+            Text(name).font(.caption).foregroundStyle(dim).lineLimit(1).minimumScaleFactor(0.7)
             Text(value).font(.system(size: 16, weight: .semibold, design: .rounded))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -621,40 +678,42 @@ struct StudioSettings: View {
     }
 
     private var cameraDelivery: some View {
-        let stats: (rate: String, age: String, gap: String, detail: String)
+        // A short state takes the label's place, so the card keeps its height.
+        var label = studio.cameraLabel.isEmpty ? "Connecting…" : studio.cameraLabel
+        var untimed = false
+        let stats: (rate: String, age: String, gap: String)
         switch studio.cameraReading {
         case .measuring:
-            stats = ("—", "—", "—", "Measuring the first frames…")
+            stats = ("—", "—", "—")
+            label = "Measuring the first frames…"
         case .waiting:
-            stats = ("—", "—", "—", "Waiting for a new frame…")
+            stats = ("—", "—", "—")
+            label = "Waiting for a new frame…"
         case .live(let fps, let age, let gap):
             stats = (
                 String(format: "%.1f fps", fps),
                 age.map { String(format: "%.0f ms", $0 * 1000) } ?? "—",
-                String(format: "%.0f ms", gap * 1000),
-                age == nil
-                    ? "Frame age is unavailable because the camera’s timestamps are unreliable."
-                    : "Age includes analysis and the wait between frames. Measured over up to 2 seconds."
+                String(format: "%.0f ms", gap * 1000)
             )
+            untimed = age == nil
         }
         return group("Live camera") {
             VStack(alignment: .leading, spacing: 10) {
-                Text(studio.cameraLabel.isEmpty ? "Connecting…" : studio.cameraLabel)
+                Text(label)
                     .font(.subheadline).foregroundStyle(dim)
                 HStack(spacing: 6) {
-                    cameraStat("Analyzed", stats.rate)
-                    cameraStat("Avg. age", stats.age)
-                    cameraStat("Max gap", stats.gap)
+                    cameraStat("Frame rate", stats.rate)
+                    cameraStat("Delay", stats.age)
+                    cameraStat("Longest gap", stats.gap)
                 }
-                Text(stats.detail).font(.caption).foregroundStyle(dim)
-                    .lineLimit(compact ? 3 : 2, reservesSpace: true).fixedSize(horizontal: false, vertical: true)
+                if untimed { note("This camera doesn’t say when a frame was taken, so its delay is unknown.") }
             }.padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     @ViewBuilder private var camera: some View {
         if studio.live { cameraDelivery }
-        group("Capture") {
+        group("View") {
             let id = studio.preferences.cameraID
             let model = studio.availableDevices.first { $0.uniqueID == id }?.localizedName
             menu("Camera", id.isEmpty ? "Automatic" : model ?? "Unavailable", "video") {
@@ -664,34 +723,25 @@ struct StudioSettings: View {
                 }
             }
             rule
-            toggle("Mirror preview", $studio.preferences.mirrored)
+            toggle("Mirror", $studio.preferences.mirrored)
             rule
             toggle("Show zones", $studio.preferences.overlays)
             rule
-            toggle("Follow surface shifts", $studio.setup.anchor)
+            toggle("Follow camera shifts", $studio.setup.anchor)
         }.disabled(studio.busy)
-        group("Alignment") {
+        if !studio.live { goLive() }
+        advancedGroup {
             slider(
                 "Camera lag", $studio.setup.lag, 0...0.5, studio.setup.lag == 0 ? "Auto" : ms(studio.setup.lag))
-            rule
             if !studio.cameraTimed {
-                action("Calibrate with three claps", "hands.clap") { studio.calibrate() }.disabled(!studio.canRecord)
-                rule
+                action("Set lag with three claps", "hands.clap") { studio.calibrate() }.disabled(!studio.canRecord)
+                rowNote("This camera doesn’t say when a frame was taken. Clap over a zone three times, one second apart.")
             } else if studio.setup.lag > 0 {
                 action("Use automatic lag", "arrow.uturn.backward") { studio.setup.lag = 0 }
-                rule
             }
+            rule
             action("Re-anchor zones", "scope") { studio.reanchor() }.disabled(!studio.videoReady)
-        }.disabled(studio.busy)
-        Text(
-            studio.cameraTimed ? "Auto uses each frame’s own delay."
-                : "This camera doesn’t say when a frame was taken. Clap over a zone three times, one second apart."
-        ).font(.caption).foregroundStyle(dim)
-        if !studio.live {
-            action("Go live", "video.fill") {
-                studio.panel = nil
-                studio.toggleLive()
-            }.foregroundStyle(Color.ember)
+            rowNote("Keeps the zones where they are now and follows shifts from here.")
         }
     }
     private var chordDetail: String {
@@ -709,19 +759,19 @@ struct StudioSettings: View {
             return "Ensemble needs Mic + camera."
         }
         guard studio.setup.ensemble == true else {
-            return "Check for up to three strokes at once. Ensemble uses extra camera processing."
+            return "Plays up to three pads hit together."
         }
         guard learned >= 2 else {
-            return "Go live and learn at least two zones with six taps each to use Ensemble."
+            return "Learn at least two zones to use Ensemble."
         }
-        return "Open can pick up lighter strokes or stray notes. Try Strict if one tap plays two sounds."
+        return "Try Strict if one tap plays two sounds, or Open if it misses light taps."
     }
     @ViewBuilder private var chords: some View {
         let enabled = studio.setup.ensemble == true
         let fused = studio.setup.trigger == .fused && !studio.cameraFallback
         let zones = studio.guideZones
         let learned = zones.filter { studio.setup.zones[$0].visual?.isScene == true }.count
-        group("Chord tracking") {
+        group("Chords") {
             toggle(
                 "Ensemble",
                 Binding(get: { studio.setup.ensemble == true }, set: { studio.setup.ensemble = $0 })
@@ -749,9 +799,10 @@ struct StudioSettings: View {
                 }
             }
         }.disabled(studio.busy)
-        Text(chordHelp(fused: fused, learned: learned)).font(.caption).foregroundStyle(dim)
+        note(chordHelp(fused: fused, learned: learned))
     }
     @ViewBuilder private var playing: some View {
+        let zone = studio.zone
         group("Trigger") {
             choice(
                 Trigger.allCases, Binding(get: { studio.setup.trigger }, set: studio.setTrigger),
@@ -759,62 +810,62 @@ struct StudioSettings: View {
             ).padding(.vertical, 9)
             rule
             slider("Sensitivity", $studio.setup.sensitivity, 0...1, percent(Float(studio.setup.sensitivity)))
-            rule
-            slider(
-                "Threshold", float($studio.setup.threshold), 0.001...0.2,
-                String(format: "%.3f", studio.setup.threshold))
-            rule
-            slider("Retrigger guard", $studio.setup.guardSeconds, 0.012...0.18, ms(studio.setup.guardSeconds))
-            rule
-            slider("Look-ahead", $studio.setup.lookAhead, 0...0.15, ms(studio.setup.lookAhead))
         }.disabled(studio.busy)
-        Text("More sensitivity lowers the threshold. Look-ahead waits for a newer camera frame and adds delay.")
-            .font(.caption).foregroundStyle(dim)
-        chords
-        group("Pad velocity") {
-            choice(PadDynamics.allCases, $studio.preferences.padResponse, label: { $0.rawValue })
-                .padding(.vertical, 9)
-            Text(studio.preferences.padResponse.hint)
-                .font(.caption).foregroundStyle(dim)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
-            #if os(macOS)
-            if !compact {
-                Text("Hold Option with a pad key for a soft hit or Shift for an accent.")
-                    .font(.caption).foregroundStyle(dim)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
-            }
-            #endif
-        }
-        group("Live velocity") {
-            menu("Zone", studio.zone.name, "skew") {
+        group("Each pad") {
+            menu("Pad", zone.name, "skew") {
                 ForEach(studio.setup.zones.indices, id: \.self) { i in
                     Button(studio.setup.zones[i].name) { studio.selected = i }
                 }
             }
             rule
-            slider(
-                "Curve", float($studio.setup.zones[studio.selected].calibration.curve), 0.1...4,
-                String(format: "%.2f", studio.zone.calibration.curve))
+            if stopped {
+                goLive("Go live to teach it")
+                rule
+            }
+            action("Learn with six taps", "hand.tap") { studio.learnSurface() }
+                .disabled(!studio.canLearn || zone.cameraOnly)
+            if zone.acoustic != nil || zone.visual != nil {
+                rowNote(zone.visual?.isScene == true
+                    ? "Learned for this camera view. Repeat if you move the mic or camera."
+                    : "Repeat with your hand in view to learn its motion.")
+                ForEach(studio.setup.guidance(for: studio.selected), id: \.self) { tip in
+                    Text(tip).font(.caption).foregroundStyle(Color.ember)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 7)
+                }
+                rule
+                action("Forget this surface", "trash") { studio.forgetSurface() }
+            }
             rule
-            action("Calibrate with four taps", "hand.tap") { studio.calibratePad() }.disabled(!studio.canRecord)
+            action("Set soft and hard with four taps", "dial.low") { studio.calibratePad() }
+                .disabled(!studio.canRecord)
             rule
             action("Level, pitch & samples", "slider.horizontal.3") { studio.panel = .sound }
         }.disabled(studio.busy)
-        group("Learn a surface") {
-            action("Six taps · " + studio.zone.name, "waveform.and.mic") { studio.learnSurface() }
-                .disabled(!studio.canLearn || studio.zone.cameraOnly)
-            if studio.zone.acoustic != nil || studio.zone.visual != nil {
-                Text(studio.zone.visual?.isScene == true
-                    ? "Motion learned for this camera view"
-                    : "Repeat six taps in view to learn motion")
-                    .font(.caption).foregroundStyle(dim).frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, 8)
-                rule
-                ForEach(studio.setup.guidance(for: studio.selected), id: \.self) { tip in
-                    Text(tip).font(.caption).foregroundStyle(Color.ember).padding(.bottom, 5)
-                }
-                action("Forget this surface", "trash") { studio.forgetSurface() }
-            }
+        chords
+        group("On-screen pads") {
+            choice(PadDynamics.allCases, $studio.preferences.padResponse, label: { $0.rawValue })
+                .padding(.vertical, 9)
+            rowNote(studio.preferences.padResponse.hint)
+            #if os(macOS)
+            if !compact { rowNote("Hold Option with a pad key for a soft hit or Shift for an accent.") }
+            #endif
+        }
+        advancedGroup {
+            slider(
+                "Mic threshold", float($studio.setup.threshold), 0.001...0.2,
+                String(format: "%.3f", studio.setup.threshold))
+            rowNote("Sensitivity as an exact number.")
+            rule
+            slider("Repeat guard", $studio.setup.guardSeconds, 0.012...0.18, ms(studio.setup.guardSeconds))
+            rowNote("Raise it if one tap plays twice.")
+            rule
+            slider("Wait for camera", $studio.setup.lookAhead, 0...0.15, ms(studio.setup.lookAhead))
+            rowNote("Gives the camera time to catch up. Delays every mic note by this much.")
+            rule
+            slider(
+                "\(zone.name) curve", float($studio.setup.zones[studio.selected].calibration.curve), 0.1...4,
+                String(format: "%.2f", zone.calibration.curve))
+            rowNote("Lower values make light taps louder.")
             rule
             toggle(
                 "Use surface audio",
@@ -823,10 +874,8 @@ struct StudioSettings: View {
                     set: { studio.setup.useSurfaceAudio = $0 })
             )
             .disabled(studio.setup.learnedSurfaces < 2)
-        }.disabled(studio.busy)
-        Text(
-            "Tap each zone six times, half a second apart. These taps set the mic floor and teach motion. Repeat after moving the mic or camera. Optional sound matching needs two zones and adds 5 ms plus processing."
-        ).font(.caption).foregroundStyle(dim)
+            rowNote("Also tells pads apart by sound. Needs two learned pads and adds at least 5 ms.")
+        }
     }
     @ViewBuilder private var pairCheck: some View {
         let zones = studio.setup.zones
@@ -836,7 +885,7 @@ struct StudioSettings: View {
                 ?? zones.first(where: { $0.instrument == .hiHat && $0.id != first.id })
                 ?? zones.first(where: { $0.id != first.id })
         {
-            group("Check a pair") {
+            group("Check two pads") {
                 if let count = studio.earlierFrames {
                     action("Turn off earlier motion (\(count) \(count == 1 ? "frame" : "frames"))", "arrow.uturn.backward") {
                         studio.resetPairTiming()
@@ -861,16 +910,16 @@ struct StudioSettings: View {
                     }
                 }
                 rule
-                action("Start pair check", "arrow.left.arrow.right") {
+                action("Pair check", "arrow.left.arrow.right") {
                     studio.beginPair(first.id, second.id)
                 }.disabled(!studio.canRecord)
                 rule
-                action("Start fast check", "hare") {
+                action("Fast check", "hare") {
                     studio.beginFastCheck(first.id, second.id)
                 }.disabled(!studio.canRecord)
                 rule
                 if studio.supportsScrapeCheck {
-                    action("Check for scrapes", "hand.draw") {
+                    action("Scrape check", "hand.draw") {
                         studio.beginScrapeCheck(first.id, second.id)
                     }.disabled(!studio.canRecord)
                     rule
@@ -885,22 +934,12 @@ struct StudioSettings: View {
                         Text("Saves camera and microphone input, prompts and played notes to Couch Drums on this device. Slow taps take 10 seconds. Slow and fast taps stop when you finish playing, after 42 seconds at most. The click pauses and earlier motion turns off.")
                     }
             }
-            Text("Go live with the mic. Alternate four taps, double each pad, then rest for two seconds. Only Record pair saves camera and mic input.")
-                .font(.caption).foregroundStyle(dim)
-            if studio.supportsScrapeCheck {
-                Text("For scrapes, play the first four taps softly. After the rest, gently slide a finger across the surface without tapping.")
-                    .font(.caption).foregroundStyle(dim)
-            }
             if let pattern = GuidedPattern(pair: first, and: second),
                 let route = PairAdjustment(setup: studio.setup, earlierFrames: studio.earlierFrames, pattern: pattern)
             {
-                Text(route == .surfaceAudio
-                    ? "The pair check compares surface audio with the camera on the same taps. Only surface audio plays."
-                    : "The pair check compares earlier motion with usual timing on the same taps. Only earlier motion plays.")
-                    .font(.caption).foregroundStyle(dim)
-            } else if PairTimingTrial.supports(studio.setup), studio.earlierFrames == nil {
-                Text("If both pads consistently trigger each other, you may get a second check using earlier motion.")
-                    .font(.caption).foregroundStyle(dim)
+                note(route == .surfaceAudio
+                    ? "Pair check compares surface audio with the camera on the same taps. You hear surface audio."
+                    : "Pair check compares earlier motion with usual timing on the same taps. You hear earlier motion.")
             }
         }
     }
@@ -914,7 +953,7 @@ struct StudioSettings: View {
                     Binding(
                         get: { Double(studio.preferences.bpm) },
                         set: { taps = TapTempo(); studio.preferences.bpm = Int($0.rounded()) }), 30...300,
-                    "\(studio.preferences.bpm) BPM")
+                    "\(studio.preferences.bpm) BPM", short: "\(studio.preferences.bpm)")
                 HStack(spacing: 0) {
                     ForEach([-1, 1], id: \.self) { step in
                         Button {
@@ -953,19 +992,19 @@ struct StudioSettings: View {
                 percent(studio.preferences.clickVolume))
             rule
             toggle("Four-beat count-in", $studio.preferences.countIn)
-        }.disabled(studio.busy)
-        group("Timing") {
+            rule
             toggle("Show beat guide", $studio.preferences.showBeatGuide)
             if studio.preferences.showBeatGuide {
-                rule
                 choice(BeatGrid.allCases, $studio.preferences.beatGrid, label: { $0.label })
-                    .padding(.vertical, 9)
+                    .padding(.vertical, 5)
+                rowNote("Shows how early or late your last 16 hits were.")
             }
-        }
-        Text("Start the metronome to see four beats and the timing of your last 16 strikes. The grid changes the target spacing. Set click volume to zero for a visual pulse.")
-            .font(.caption).foregroundStyle(dim)
-        pairCheck
-        group("Playtest") {
+        }.disabled(studio.busy)
+        group("Check every pad") {
+            if stopped {
+                goLive("Go live to check your pads")
+                rule
+            }
             action("Quick check", "checkmark.circle") { studio.beginCheck() }.disabled(!studio.canRecord)
             rule
             action("Record taps and free play", "record.circle") { studio.beginTake() }.disabled(!studio.canRecord)
@@ -979,9 +1018,9 @@ struct StudioSettings: View {
                 #endif
             }
         }
-        Text("Go live with the mic. Quick check scores two taps per zone without saving. Record saves six taps per zone and 30 seconds of free play with camera, mic and suggested labels. " +
-             (compact ? "Find takes in Files under On My iPhone, then Couch Drums." : "Find takes in Documents / Couch Drums."))
-            .font(.caption).foregroundStyle(dim)
+        pairCheck
+        note("Checks save nothing. Recordings save video and sound on this device, in "
+            + (compact ? "Files → On My iPhone → Couch Drums." : "Documents → Couch Drums."))
     }
     @ViewBuilder private var connect: some View {
         let paired = studio.sensor && studio.linkStatus == "Paired"
@@ -995,11 +1034,11 @@ struct StudioSettings: View {
                         if paired {
                             Text(
                                 compact
-                                    ? "Hits play through your Mac." : "Receiving authenticated hits from iPhone."
+                                    ? "Hits play through your Mac." : "Hits from your iPhone play here."
                             )
                             .font(.callout).foregroundStyle(dim)
                         } else if compact {
-                            Text("Sound stays on iPhone until the Mac responds.").font(.callout).foregroundStyle(
+                            Text("No reply? Allow Local Network access on both devices.").font(.callout).foregroundStyle(
                                 dim)
                         }
                     }
@@ -1090,18 +1129,18 @@ struct StudioSettings: View {
                 #endif
             }
         }.disabled(studio.busy)
-        Text(
+        note(
             paired
-                ? "Only hit data and pairing messages travel over Wi-Fi. Your camera and microphone recordings stay on iPhone."
+                ? "Only hits and pairing messages travel over Wi-Fi. Video and sound stay on iPhone."
                 : compact
-                    ? "On your Mac, open Settings → Connect and choose Pair an iPhone. Use the same Wi-Fi network and allow Local Network access on both devices."
-                    : "Keep the QR code and key private. Use the same Wi-Fi network and setup on both devices. Stopping the receiver invalidates this key."
-        )
-        .font(.callout).foregroundStyle(dim).fixedSize(horizontal: false, vertical: true)
-        group("CoreMIDI") {
-            toggle("Virtual MIDI source", Binding(get: { studio.midiOn }, set: { _ in studio.toggleMIDI() }))
+                    ? "On your Mac, open Settings → Connect and choose Pair an iPhone. Use the same Wi-Fi on both."
+                    : studio.sensor
+                        ? "Use the same Wi-Fi and setup on both. Keep this code private. It stops working when you stop."
+                        : "Play with your iPhone’s camera and mic, and hear it from this Mac.")
+        group("MIDI") {
+            toggle("Send MIDI to other apps", Binding(get: { studio.midiOn }, set: { _ in studio.toggleMIDI() }))
             if studio.midiOn {
-                Text("Couch Drums · Source active").font(.caption).foregroundStyle(Color.mint).padding(.bottom, 8)
+                rowNote("In your music app, choose Couch Drums as the MIDI input.")
             }
         }
     }
@@ -1182,7 +1221,7 @@ private struct StudioSwitch: ToggleStyle {
             configuration.isOn.toggle()
         } label: {
             HStack {
-                configuration.label
+                configuration.label.multilineTextAlignment(.leading).padding(.vertical, 6)
                 Spacer()
                 Capsule().fill(configuration.isOn ? Color.ember : Color.white.opacity(0.2))
                     .frame(width: 46, height: 27)

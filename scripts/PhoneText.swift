@@ -24,6 +24,7 @@ extension Font {
     static var subheadline: Font { PhoneText.style(.subheadline, 15, 21) }
     static var footnote: Font { PhoneText.style(.footnote, 13, 19) }
     static var caption: Font { PhoneText.style(.caption, 12, 18) }
+    static var caption2: Font { PhoneText.style(.caption2, 11, 17) }
 }
 
 /// Close to the iPhone's bordered button: 12 by 7 points of padding around the label.

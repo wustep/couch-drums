@@ -27,9 +27,9 @@ I required at least 10 more correct notes at both block sizes, with gains in at 
 
 It is worth another look when there are new recordings of fast playing. [The script](hidden_taps.py) explains how to run it.
 
-## The larger finding
+## The softer mic rows are not a new finding
 
-Look at the rows again. **The softer mic setting, which the app already has, takes these recordings from 108 to 145 right, and from 103 to 140.** Extra notes go from 9 to 18 and from 10 to 23. Today the app offers it only when the guide hears nothing for six seconds. The next round looks at when it should be offered.
+The softer mic setting takes these recordings from 108 to 145 right. All of that is in the four recordings whose guide gets stuck at the usual setting, and [round 7](OPUS-7.md) already offers the softer setting exactly there. The other five stay the same and only gain extra notes. So there is no case for changing the default.
 
 ## Checks
 

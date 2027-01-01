@@ -334,6 +334,8 @@ final class Studio: ObservableObject {
     @Published var testingEcho = false
     /// The last speaker check finished without hearing its own clicks.
     @Published private(set) var noEcho = false
+    /// The speaker check heard its clicks on the current route. The latency test doesn't count.
+    @Published private(set) var speakerChecked = false
     @Published var testingLatency = false
     private var probeCalibration: ProbeCalibration?
     @Published var sensor = false
@@ -667,6 +669,7 @@ final class Studio: ObservableObject {
         latency = nil
         bufferInterval = nil
         acousticPeak = nil
+        speakerChecked = false
         #if os(macOS)
         hardware = audio.hardwareLatency
         sessionInput = hardware?.input.hardware
@@ -911,6 +914,7 @@ final class Studio: ObservableObject {
         noEcho = false
         probeCalibration = nil
         acousticPeak = nil
+        speakerChecked = false
         videoReady = false
         calibrating = false
         timer?.cancel()
@@ -1898,6 +1902,7 @@ final class Studio: ObservableObject {
         noEcho = false
         configure()
         acousticPeak = nil
+        speakerChecked = false
         playEchoClick(ClickReturn(inputRate: audio.rate, outputRate: audio.outputRate), token: token)
     }
     /// Click until enough returns agree. A quiet room needs three.
@@ -1924,6 +1929,7 @@ final class Studio: ObservableObject {
         configure()
         if let echo {
             acousticPeak = echo.delay
+            speakerChecked = true
             setup.bleedDelay = echo.delay
             setup.bleedGain = min(2, max(0.02, echo.gain * 1.55))
             if tutorial == .speaker { tutorial = .learn }

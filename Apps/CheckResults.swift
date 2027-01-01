@@ -76,7 +76,7 @@ struct CheckResults: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(report.restHits == 0 ? Color.mint : .ember)
                 if report.restHits > 0 {
-                    Text("Rest hits count as extras. Keep the surface still and check for speaker bleed.")
+                    Text("These count as extras. Keep the surface still, or check the speaker in Settings → Audio.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
