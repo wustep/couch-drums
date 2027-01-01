@@ -220,12 +220,14 @@ private func blocks(_ score: Score, pipeline: Evaluation, start: Double, end: Do
 // labelled prefix opportunities as prompts. The mic windows come from
 // detected crossings. Unfinished guides stay cold, including rare pads.
 func learnFromSingles(_ take: inout Replay, dev: [Hit], onsets: [Double], lag: Double,
+                      arrivals: [Double]? = nil,
                       didAccept: ((Int, Double) -> Void)? = nil) throws
     -> (counts: [Int], sounds: [SurfaceSignature?])
 {
     let groups = Dictionary(grouping: dev, by: \.time)
     let setup = take.session.setup
-    guard setup.learnedSurfaces == 0, setup.lookAhead == 0 || args.contains("--r9") else {
+    guard arrivals == nil || arrivals?.count == take.session.frameTimes.count,
+        setup.learnedSurfaces == 0, setup.lookAhead == 0 || args.contains("--r9") else {
         throw BenchError.invalid
     }
     let camera = LiveAnalyzer(setup)
@@ -240,7 +242,7 @@ func learnFromSingles(_ take: inout Replay, dev: [Hit], onsets: [Double], lag: D
         else { continue }
         camera.collect(i)
         while frame < take.session.frameTimes.count {
-            let arrived = take.session.frameTimes[frame] + lag
+            let arrived = arrivals?[frame] ?? (take.session.frameTimes[frame] + lag)
             if arrived > t + setup.lookAhead { break }
             _ = camera.analyze(take.frame(frame), arrival: arrived)
             frame += 1

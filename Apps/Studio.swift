@@ -151,6 +151,7 @@ final class Studio: ObservableObject {
     @Published private(set) var micTrial: SensitivityTrial?
     @Published private(set) var timingTrial: PairTimingTrial?
     @Published private(set) var timingOffer: PairTimingTrial?
+    @Published private(set) var timingComparison: PairTimingComparison?
     @Published private(set) var earlierFrames: Int?
     private var pairHistory = PairMotionHistory()
     private var micResponsesOnly = true
@@ -162,16 +163,17 @@ final class Studio: ObservableObject {
         canLearn && checkEpoch == epoch
     }
     var sensitivityOffer: SensitivityTrial? {
-        guard micTrial == nil, timingTrial == nil, currentCheck, let checkReview else { return nil }
+        guard micTrial == nil, timingTrial == nil, micResponsesOnly, currentCheck, let checkReview else { return nil }
         return SensitivityTrial(report: checkReview, setup: setup)
     }
     var canSaveTrial: Bool {
-        guard !savedTrial, currentCheck, let micTrial, let checkReview else { return false }
+        guard !savedTrial, currentCheck, micResponsesOnly, let micTrial, let checkReview else { return false }
         return micTrial.improved(checkReview)
     }
     var canUseEarlierMotion: Bool {
-        guard currentCheck, micResponsesOnly, let timingTrial, let checkReview else { return false }
-        return timingTrial.improved(checkReview)
+        guard currentCheck, micResponsesOnly, let timingTrial, let timingComparison,
+            timingComparison.earlier == checkReview else { return false }
+        return timingComparison.helpedBoth && timingTrial.improved(timingComparison.earlier)
     }
     var activeFrameOffset: Int? {
         guard live, !sensor, !cameraFallback, !editing, !guiding, PairTimingTrial.supports(setup) else { return nil }
@@ -193,6 +195,7 @@ final class Studio: ObservableObject {
     private var afterLearning: GuidedPattern?
     private var checkStart: Double = 0
     private var responses = [Hit]()
+    private var ordinaryResponses = [Hit]()
     private var dropsAtStart = 0
     @Published var calibrating = false
     @Published var testingEcho = false
@@ -798,7 +801,14 @@ final class Studio: ObservableObject {
             }
             if checking, event.input >= checkStart {
                 if !event.mic { micResponsesOnly = false }
-                responses.append(Hit(event.input - checkStart, zone.id, event.velocity))
+                let reply = Hit(event.input - checkStart, zone.id, event.velocity)
+                responses.append(reply)
+                if timingTrial != nil {
+                    let original = event.originalPairZone ?? event.zone
+                    if setup.zones.indices.contains(original) {
+                        ordinaryResponses.append(Hit(reply.time, setup.zones[original].id, reply.velocity))
+                    }
+                }
             }
             recorder?.append(event, zone: zone.id)
             midi?.send(note: setup.sound.mix(for: zone).instrument.note, velocity: event.velocity)
@@ -878,6 +888,7 @@ final class Studio: ObservableObject {
         micTrial = nil
         timingTrial = nil
         timingOffer = nil
+        timingComparison = nil
         if earlierFrames == nil { pairHistory = PairMotionHistory() }
         checkEpoch = nil
         savedTrial = false
@@ -933,6 +944,7 @@ final class Studio: ObservableObject {
         if earlierFrames != nil { earlierFrames = nil }
         if timingOffer != nil { timingOffer = nil }
         if timingTrial != nil { timingTrial = nil }
+        if timingComparison != nil { timingComparison = nil }
         pairHistory = PairMotionHistory()
         restoreCameraFocus()
     }
@@ -978,6 +990,8 @@ final class Studio: ObservableObject {
         panel = nil
         tutorial = nil
         responses.removeAll()
+        ordinaryResponses.removeAll()
+        dropsAtStart = audio.dropped
         micResponsesOnly = true
         checkEpoch = epoch
         micTrial = trial
@@ -1243,16 +1257,25 @@ final class Studio: ObservableObject {
         prompt = ""
         message = error.localizedDescription
     }
-    func finishCheck(responses: [Hit], elapsed: Double) {
+    func finishCheck(responses: [Hit], elapsed: Double, ordinary: [Hit] = []) {
         guard let pattern = checkPattern else { return }
         let wasTimingTrial = timingTrial != nil
+        if audio.dropped != dropsAtStart {
+            checkEpoch = nil
+            message = "Some audio events were lost. Repeat the check before changing your settings."
+        }
         reviewCheck(pattern, responses: responses, elapsed: elapsed)
+        if timingTrial != nil, micResponsesOnly, checkEpoch == epoch {
+            timingComparison = PairTimingComparison(
+                pattern: pattern, played: responses, uncorrected: ordinary, elapsed: elapsed)
+        }
         checking = false
         if wasTimingTrial { restoreCameraFocus() }
         if earlierFrames == nil { pairHistory = PairMotionHistory() }
         checkPattern = nil
         progress = nil
         self.responses.removeAll()
+        ordinaryResponses.removeAll()
         promptZone = nil
         prompt = ""
         configure()
@@ -1261,7 +1284,7 @@ final class Studio: ObservableObject {
     }
     func finishTake() {
         if checkPattern != nil {
-            finishCheck(responses: responses, elapsed: hostTime() - checkStart)
+            finishCheck(responses: responses, elapsed: hostTime() - checkStart, ordinary: ordinaryResponses)
             return
         }
         defer { configure() }

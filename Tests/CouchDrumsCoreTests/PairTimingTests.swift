@@ -160,4 +160,95 @@ final class PairTimingTests: XCTestCase {
         let other = try XCTUnwrap(GuidedPattern(alternating: setup.zones[0], and: setup.zones[1]))
         XCTAssertFalse(trial.improved(CheckReview(pattern: other, responses: other.prompts, elapsed: other.duration)))
     }
+
+    func testSameAttacksCanDisproveAnApparentlyBetterRepeat() throws {
+        let trial = try XCTUnwrap(offer(reversed))
+        func compare(_ played: [Hit], _ ordinary: [Hit]) throws -> PairTimingComparison {
+            try XCTUnwrap(PairTimingComparison(
+                pattern: pair, played: played, uncorrected: ordinary, elapsed: pair.duration))
+        }
+        let unchanged = try compare(pair.prompts, pair.prompts)
+        XCTAssertTrue(trial.improved(unchanged.earlier))
+        XCTAssertFalse(unchanged.helpedBoth)
+        XCTAssertEqual(unchanged.fixed, 0)
+        var ordinary = pair.prompts
+        for i in [0, 2, 4, 6] { ordinary[i].zone = reversed[i].zone }
+        XCTAssertFalse(try compare(pair.prompts, ordinary).helpedBoth)
+
+        var played = pair.prompts
+        played[1].zone = reversed[1].zone
+        ordinary[3].zone = reversed[3].zone
+        let tied = try compare(played, ordinary)
+        XCTAssertEqual(tied.fixed, 5)
+        XCTAssertEqual(tied.spoiled, 1)
+        XCTAssertFalse(tied.helpedBoth)
+        ordinary[5].zone = reversed[5].zone
+        let better = try compare(played, ordinary)
+        XCTAssertTrue(better.helpedBoth)
+        XCTAssertEqual(better.fixed, 6)
+        XCTAssertEqual(better.spoiled, 1)
+        XCTAssertEqual(better.earlier.score.correct, 7)
+        XCTAssertEqual(better.ordinary.score.correct, 2)
+    }
+
+    func testComparisonRejectsMissingExtraStaleOrUnpairedResponses() {
+        func rejects(_ played: [Hit], _ raw: [Hit], elapsed: Double? = nil) {
+            XCTAssertNil(PairTimingComparison(
+                pattern: pair, played: played, uncorrected: raw, elapsed: elapsed ?? pair.duration))
+        }
+        rejects(pair.prompts, reversed)
+        rejects(pair.prompts, pair.prompts, elapsed: pair.duration - 0.01)
+        rejects(pair.prompts, Array(pair.prompts.dropLast()))
+        let extra = pair.prompts + [Hit(pair.duration - 1, pair.prompts[0].zone, 75)]
+        rejects(extra, extra)
+        var notes = pair.prompts
+        notes[1].time = notes[0].time
+        rejects(notes, notes)
+        notes = pair.prompts
+        notes[0].zone = "stranger"
+        rejects(pair.prompts, notes)
+        rejects(notes, pair.prompts)
+    }
+
+    func testRenderedHitCarriesOnlyTheChoiceItReplaced() throws {
+        var history = PairMotionHistory()
+        for i in 0...2 {
+            let time = 0.9 + Double(i) * 0.04
+            history.append(capture: time - 0.01, delivery: time, side: 1, reviewing: false)
+        }
+        let changed = history.route(Focus([0]), at: 1, framesBack: 1)
+        let ordinary = Focus([1])
+        XCTAssertEqual(changed.zones, ordinary.zones)
+        XCTAssertNotEqual(changed, ordinary)
+        XCTAssertEqual(changed.filter { _ in true }, changed)
+        XCTAssertNil(changed.filter { _ in false }.originalPairZone)
+        for q in [32, 64] {
+            let engine = DrumAudio()
+            XCTAssertTrue(engine.configure(setup))
+            func events(_ scene: Focus, _ t: Double) -> [Played] {
+                var pcm = [Float](repeating: 0, count: q)
+                var left = pcm, right = pcm
+                pcm[4] = 0.6
+                pcm.withUnsafeBufferPointer {
+                    engine.simulate($0, at: t, scene: scene, left: &left, right: &right)
+                }
+                var result = [Played]()
+                while let event = engine.poll() { result.append(event) }
+                return result
+            }
+            let first = events(changed, 1)
+            XCTAssertEqual(first.map(\.zone), [1])
+            XCTAssertEqual(first.first?.originalPairZone, 0)
+            XCTAssertEqual(try XCTUnwrap(first.first).input, 1 + 4.0 / 48_000, accuracy: 1e-9)
+            let next = events(ordinary, 2)
+            XCTAssertEqual(next.map(\.zone), [1])
+            XCTAssertNil(next.first?.originalPairZone)
+            XCTAssertEqual(next.first?.velocity, first.first?.velocity)
+            let chord = events(Focus([1, 0]), 3)
+            XCTAssertEqual(chord.map(\.zone), [1, 0])
+            XCTAssertTrue(chord.allSatisfy { $0.originalPairZone == nil })
+            XCTAssertTrue(events(Focus([]), 4).isEmpty)
+            XCTAssertEqual(engine.dropped, 0)
+        }
+    }
 }

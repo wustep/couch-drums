@@ -7,7 +7,7 @@ public struct PairMotionHistory: Sendable {
         guard raw.zones.count == 1, (1...3).contains(framesBack),
             let index = side(at: deadline, framesBack: framesBack), raw.zones[0] != index
         else { return raw }
-        return Focus([index])
+        return Focus([index], originalPairZone: raw.zones[0])
     }
 
     private struct Frame: Sendable {
@@ -126,5 +126,35 @@ public struct PairTimingTrial: Sendable, Equatable {
         return zip(result.rows, baseline.rows).allSatisfy {
             $0.id == $1.id && $0.prompts == 4 && $0.correct >= 3 && $0.correct > $1.correct
         }
+    }
+}
+
+/// Compare both choices on the very same eight rendered mic attacks.
+/// This is independent of the first check, where the player may have
+/// used a different strength, hand position or tempo.
+public struct PairTimingComparison: Equatable, Sendable {
+    public let ordinary, earlier: CheckReview
+    public let fixed, spoiled: Int
+    public var helpedBoth: Bool {
+        zip(ordinary.rows, earlier.rows).allSatisfy { $0.correct < $1.correct }
+    }
+
+    public init?(pattern: GuidedPattern, played: [Hit], uncorrected: [Hit], elapsed: Double) {
+        let ids = Set(pattern.prompts.map(\.zone))
+        guard ids.count == 2, pattern.restStart != nil, pattern.prompts.count == 8,
+            played.count == 8, uncorrected.count == played.count,
+            zip(played, uncorrected).allSatisfy({
+                $0.time == $1.time && ids.contains($0.zone) && ids.contains($1.zone)
+            })
+        else { return nil }
+        earlier = CheckReview(pattern: pattern, responses: played, elapsed: elapsed)
+        guard earlier.finished, earlier.score.hits == 8, earlier.score.extras == 0 else { return nil }
+        ordinary = CheckReview(pattern: pattern, responses: uncorrected, elapsed: elapsed)
+        // With one response per prompt and two pads, every changed vote
+        // either fixes or spoils exactly one assignment.
+        let changes = zip(played, uncorrected).filter { $0.zone != $1.zone }.count
+        let gain = earlier.score.correct - ordinary.score.correct
+        fixed = (changes + gain) / 2
+        spoiled = changes - fixed
     }
 }

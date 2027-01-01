@@ -73,6 +73,9 @@ public struct Score {
 public struct Trial {
     public var onsets: [Double] = []
     public var proposals: [Focus] = []
+    /// Unranked polygon votes, in capture order. Preserve ties and the
+    /// initial empty frame so timing studies can replay the same stream.
+    public fileprivate(set) var pairSides: [Int?] = []
     public var hits: [Hit] = []
     public var videoCosts: [Double] = []
     public var audioCosts: [Double] = []
@@ -129,6 +132,7 @@ public struct Evaluation {
                 if !hints.isEmpty { trial.poseFrames += 1 }
             }
             let result = motion.process(frame, lag: max(0, age - setup.lookAhead), pose: hints)
+            if setup.zones.count == 2 { trial.pairSides.append(result.pairSide) }
             video.append((available, result))
             trial.videoCosts.append(tick() - start)
         }

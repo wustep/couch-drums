@@ -12,7 +12,7 @@ typedef struct { float *pcm; int count; double rate; } Sample;
 typedef struct { Sample sample; double position, step; float l, r; } Voice;
 // Normal mode uses a complete visual chord. Only explicit live acoustic
 // calibration diverts an onset to a separate control-thread queue.
-typedef struct { CDChord chord; int velocity; double time, block; float peak; int loop; } Command;
+typedef struct { CDChord chord; int velocity, originalPairZone; double time, block; float peak; int loop; } Command;
 typedef struct { CDOnset onset; double block, accepted; } Attack;
 typedef struct { _Atomic unsigned head, tail; } Cursor;
 enum { loopCapacity = 128 };
@@ -315,7 +315,12 @@ static bool ready(const CDKit *s, CDRoute r) {
 }
 bool cd_scene(CDKit *s, CDChord chord) {
     if (!ready(s,chord.a) || !ready(s,chord.b) || !ready(s,chord.c)) return false;
-    return enqueue(s,(Command){.chord=chord});
+    return enqueue(s,(Command){.chord=chord,.originalPairZone=-1});
+}
+bool cd_pairScene(CDKit *s, CDRoute played, int originalZone) {
+    if (played.zone<0 || played.zone>1 || originalZone!=1-played.zone || !ready(s,played)) return false;
+    CDChord chord={played,{.zone=-1},{.zone=-1}};
+    return enqueue(s,(Command){.chord=chord,.originalPairZone=originalZone});
 }
 bool cd_focus(CDKit *s, CDRoute a, CDRoute b) {
     CDChord chord = {a,b,{.zone=-1}};
@@ -488,7 +493,8 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
         if (p->count==goal) {PUSH(impacts,*p); p->count=0;}
     }
 }
-static void fire(CDKit *s, CDRoute r, int velocity, float peak, double time, double output, const Attack *attack, bool looped) {
+static void fire(CDKit *s, CDRoute r, int velocity, float peak, double time, double output, const Attack *attack,
+                 bool looped, int originalPairZone) {
     bool mic=attack!=NULL;
     if (r.zone<0 || r.sample<0 || r.sample>=sounds+s->customCount) return;
     if (mic) velocity=fmaxf(1,cd_velocity(peak,r.soft,r.hard,r.curve));
@@ -506,7 +512,7 @@ static void fire(CDKit *s, CDRoute r, int velocity, float peak, double time, dou
             gain*sqrtf(.5f*(1-r.pan)),gain*sqrtf(.5f*(1+r.pan))};
     }
     CDEvent event={.time=time,.output=output,.zone=r.zone,.velocity=velocity,
-                   .peak=peak,.mic=mic,.looped=looped};
+                   .peak=peak,.mic=mic,.looped=looped,.originalPairZone=originalPairZone};
     if(attack) {
         event.inputBlock=attack->block;
         event.accepted=attack->accepted;
@@ -569,7 +575,7 @@ static int renderLoop(CDKit *s, float *left, float *right, int frames, double ti
         if (frame>mixed) mixVoices(s,left,right,mixed,frame);
         mixed=frame;
         double at=time+frame/s->outputRate;
-        fire(s,hit->route,hit->velocity,0,at,at,NULL,true);
+        fire(s,hit->route,hit->velocity,0,at,at,NULL,true,-1);
         if (++loop->next==loop->count) {
             loop->next=0;
             loop->cycle++;
@@ -594,10 +600,10 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
             loopCommand(s,p->loop);
         } else if (p->peak>0) {
             Attack a={{p->time,p->peak},p->block,mach_absolute_time()*s->scale};
-            fire(s,p->chord.a,0,p->peak,p->time,time,&a,false);
+            fire(s,p->chord.a,0,p->peak,p->time,time,&a,false,-1);
         } else if(p->velocity) {
             if (s->loop.phase && p->chord.a.zone>=0) capturePad(s,p->chord.a,p->velocity);
-            fire(s,p->chord.a,p->velocity,0,p->time,time,NULL,false);
+            fire(s,p->chord.a,p->velocity,0,p->time,time,NULL,false,-1);
         } else s->focus=*p;
         POP(commands);
     }
@@ -606,9 +612,9 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
         if(!p || time<p->onset.time+s->lookAhead) break;
         CDChord *chord=&s->focus.chord;
         float peak=cd_splitPeak(p->onset.peak,1+(chord->b.zone>=0)+(chord->c.zone>=0));
-        fire(s,chord->a,0,peak,p->onset.time,time,p,false);
-        fire(s,chord->b,0,peak,p->onset.time,time,p,false);
-        fire(s,chord->c,0,peak,p->onset.time,time,p,false);
+        fire(s,chord->a,0,peak,p->onset.time,time,p,false,s->focus.originalPairZone);
+        fire(s,chord->b,0,peak,p->onset.time,time,p,false,-1);
+        fire(s,chord->c,0,peak,p->onset.time,time,p,false,-1);
         POP(attacks);
     }
     if(atomic_exchange(&s->probe,false)) { s->probeIndex=0; s->probeTime=time; }

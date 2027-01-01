@@ -156,9 +156,9 @@ struct Render {
         precondition(studio.activeFrameOffset == nil && studio.previewCameraFocus == beforeCancel)
         studio.tryEarlierMotion()
         let raw = frames(trial: true)
-        studio.finishCheck(responses: pattern.prompts, elapsed: pattern.duration)
+        studio.finishCheck(responses: pattern.prompts, elapsed: pattern.duration, ordinary: reversed)
         precondition(studio.activeFrameOffset == nil && studio.previewCameraFocus == raw)
-        precondition(studio.canUseEarlierMotion && studio.panel == .checkResults)
+        precondition(studio.canUseEarlierMotion && studio.panel == .checkResults && studio.timingComparison?.fixed == 8)
     }
 
     @MainActor static func verifyTiming() throws {
@@ -175,6 +175,14 @@ struct Render {
         let pattern = GuidedPattern(alternating: setup.zones[0], and: setup.zones[1])!
         studio.finishCheck(responses: Array(pattern.prompts.dropLast()), elapsed: pattern.duration)
         precondition(!studio.canUseEarlierMotion && studio.activeFrameOffset == nil)
+        // A perfect repeat without a single changed decision proves nothing
+        // about the timing correction, even after an entirely reversed check.
+        timingCheck(studio, repeatTrial: false)
+        studio.tryEarlierMotion()
+        studio.finishCheck(responses: pattern.prompts, elapsed: pattern.duration, ordinary: pattern.prompts)
+        precondition(studio.timingComparison?.fixed == 0 && !studio.canUseEarlierMotion)
+        studio.useEarlierMotion()
+        precondition(studio.earlierFrames == nil)
         timingCheck(studio, repeatTrial: true)
         studio.setup.lookAhead = 0.01
         studio.setup.lookAhead = 0

@@ -42,6 +42,7 @@ public struct Played {
     public let mic: Bool
     public let peak: Float
     public internal(set) var looped = false
+    public internal(set) var originalPairZone: Int? = nil
     public var latency: Double { output - input }
 }
 
@@ -389,7 +390,12 @@ public final class DrumAudio {
             }
             return CDChord(a: route(0), b: route(1), c: route(2))
         }
-        cd_scene(dsp, chord(scene.zones))
+        let visual = chord(scene.zones)
+        if let original = scene.originalPairZone, scene.zones.count == 1 {
+            cd_pairScene(dsp, visual.a, Int32(original))
+        } else {
+            cd_scene(dsp, visual)
+        }
     }
     /// Synchronous input/output callbacks for the recorder integration check.
     /// Keep the live route mapping and rings, without opening devices.
@@ -414,7 +420,7 @@ public final class DrumAudio {
         return Played(
             zone: Int(e.zone), velocity: Int(e.velocity), input: e.time, output: e.output,
             inputBlock: e.inputBlock, accepted: e.accepted, scheduled: e.scheduled, mic: e.mic,
-            peak: e.peak, looped: e.looped)
+            peak: e.peak, looped: e.looped, originalPairZone: e.originalPairZone >= 0 ? Int(e.originalPairZone) : nil)
     }
     private var surfaceGeneration: UInt32 = 0
     private var pendingSurfaces = [CDImpact]()

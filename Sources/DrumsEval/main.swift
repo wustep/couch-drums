@@ -25,6 +25,7 @@ let usage = """
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
     couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control|home|indoor|continuous [DIRECTORY]
     couch-drums-eval multi-limb DIRECTORY [--ensemble] [--quantum 32|64]   # frozen guide and scored suffix, four delays
+    couch-drums-eval pair-delivery DIRECTORY constant|jitter|skip|stall|step PHASE [--quantum 32|64]
     --quantum 32|64   # also available for scenes continuous, defaults to 64
     --higher-sensitivity | --lower-sensitivity   # change playback threshold only after learning the guide
     --ensemble   # also available for fixture, session and scenes continuous
@@ -257,6 +258,14 @@ do {
         let options = try replayArguments(args.dropFirst())
         guard let folder = options.directory else { throw BenchError.invalid }
         try multiLimbReplay(at: URL(fileURLWithPath: folder), quantum: options.quantum)
+    #if CURRENT_REPLAY
+    case "pair-delivery" where args.count >= 4:
+        let options = try replayArguments(args.dropFirst(4))
+        guard options.directory == nil, let pattern = DeliveryPattern(rawValue: args[2]),
+            let phase = Int(args[3]), [0, 5, 10].contains(phase), pattern != .constant || phase == 0
+        else { throw BenchError.invalid }
+        try pattern.replay(at: URL(fileURLWithPath: args[1]), phase: phase, quantum: options.quantum)
+    #endif
     case "greatest-hits" where args.count == 2: try greatestHits(URL(fileURLWithPath: args[1]))
     case "surfaces": try surfaceCheck()
     case "sensor-check": try sensorCheck()

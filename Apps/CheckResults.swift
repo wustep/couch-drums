@@ -102,14 +102,29 @@ struct CheckResults: View {
                 trialButton("Try earlier motion") { studio.tryEarlierMotion() }
             } else if !report.finished {
                 Text("The trial ended early. Your usual camera timing is back.")
-            } else {
-                Text("Correct taps   \(trial.baseline.score.correct)/8 → \(report.score.correct)/8")
-                    .font(.subheadline.monospacedDigit().weight(.semibold))
+            } else if let comparison = studio.timingComparison {
+                Text("Same 8 taps · correct pads").font(.subheadline.weight(.medium))
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 18) {
+                        Text("Usual  \(comparison.ordinary.score.correct)/8")
+                        Text("Earlier  \(comparison.earlier.score.correct)/8")
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Usual  \(comparison.ordinary.score.correct)/8")
+                        Text("Earlier  \(comparison.earlier.score.correct)/8")
+                    }
+                }.font(.headline.monospacedDigit()).accessibilityElement(children: .combine)
+                Text("\(comparison.fixed) fixed · \(comparison.spoiled) made worse")
+                    .foregroundStyle(.secondary).monospacedDigit()
                 if studio.canUseEarlierMotion {
-                    Text("Both pads improved. Use this timing until you stop, edit the setup or record. Choose Done to keep your usual timing.")
+                    Text("Both pads improved. Use earlier motion for this session or choose Done to keep your usual timing.")
+                } else if !comparison.helpedBoth {
+                    Text("Earlier motion didn’t improve both pads on these taps. Your usual timing is back.")
                 } else {
-                    Text("Your usual timing is back. Aim for three correct taps per pad with no missed or extra hits.")
+                    Text("Your usual timing is back. Aim for three correct taps per pad.")
                 }
+            } else {
+                Text("Your usual timing is back. A comparison needs one mic hit per prompt and no extra hits.")
             }
         }
         .font(.callout).fixedSize(horizontal: false, vertical: true)

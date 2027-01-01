@@ -4,18 +4,24 @@ import Foundation
 /// There is no audio-dependent disambiguation, even when the frame is late.
 public struct Focus: Equatable {
     public let zones: [Int]
+    /// The live two-pad trial must distinguish two frames that play the
+    /// same pad but would have played different pads at ordinary timing.
+    let originalPairZone: Int?
     /// A compact foreground contact is stronger than a conflicting timbre.
     let directContact: Bool
     /// Relative support for other guided locations, available to the
     /// opt-in attack classifier on the control queue.
     let evidence: [Int: Float]
-    init(_ visual: [Int], directContact: Bool = false, evidence: [Int: Float] = [:]) {
+    init(_ visual: [Int], directContact: Bool = false, evidence: [Int: Float] = [:], originalPairZone: Int? = nil) {
         zones = Array(visual.prefix(3))
+        self.originalPairZone = originalPairZone
         self.directContact = directContact
         self.evidence = evidence
     }
     public func filter(_ include: (Int) -> Bool) -> Focus {
-        Focus(zones.filter(include), directContact: directContact, evidence: evidence.filter { include($0.key) })
+        let retained = zones.filter(include)
+        return Focus(retained, directContact: directContact, evidence: evidence.filter { include($0.key) },
+                     originalPairZone: retained == zones ? originalPairZone : nil)
     }
 }
 

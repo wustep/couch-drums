@@ -38,6 +38,8 @@ typedef struct {
     bool mic;
     double inputBlock, accepted, scheduled;
     bool looped;
+    // A two-pad correction carries the unplayed camera choice. Otherwise -1.
+    int originalPairZone;
 } CDEvent;
 typedef struct { double time; int count; float samples[256], speaker[256], slope[256]; } CDAudio;
 void cd_approach(CDKit *s, double arrival);
@@ -45,6 +47,7 @@ void cd_strikeFloor(CDKit *s, float floor);
 void cd_settings(CDKit *s, float threshold, double delay, float bleed, double lookAhead, bool listen);
 typedef struct { CDRoute a, b, c; } CDChord;
 bool cd_scene(CDKit *s, CDChord chord);
+bool cd_pairScene(CDKit *s, CDRoute played, int originalZone);
 bool cd_focus(CDKit *s, CDRoute primary, CDRoute secondary);
 bool cd_play(CDKit *s, CDRoute route, int velocity, double time);
 bool cd_poll(CDKit *s, CDEvent *event);
