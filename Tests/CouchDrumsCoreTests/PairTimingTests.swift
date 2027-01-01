@@ -210,6 +210,36 @@ final class PairTimingTests: XCTestCase {
         rejects(notes, pair.prompts)
     }
 
+    func testEarlierFrameComparesAgainstTheChoiceForThisCrossing() throws {
+        let scene = Focus([1], rebound: .init(start: 1, fallback: 0, evidence: [:]))
+        for side in [0, 1] {
+            var frames = PairMotionHistory()
+            for t in [1.01, 1.05, 1.09] {
+                frames.append(capture: t - 0.01, delivery: t, side: side, reviewing: false)
+            }
+            let trial = frames.route(scene, at: 1.09, framesBack: 1)
+            for q in [32, 64] {
+                for previous in [0.999, 1] {
+                    let engine = DrumAudio()
+                    XCTAssertTrue(engine.configure(setup))
+                    var pcm = [Float](repeating: 0, count: q)
+                    var left = pcm, right = pcm
+                    pcm[0] = 0.6
+                    pcm.withUnsafeBufferPointer {
+                        engine.simulate($0, at: previous, scene: Focus([]), left: &left, right: &right)
+                        engine.simulate($0, at: 1.1, scene: trial, left: &left, right: &right)
+                    }
+                    let event = try XCTUnwrap(engine.poll())
+                    let regular = previous < 1 ? 1 : 0
+                    XCTAssertEqual(event.zone, side)
+                    XCTAssertEqual(event.originalPairZone, side == regular ? nil : regular)
+                    XCTAssertEqual(event.originalPairZone, trial.atOnset(previous: previous).originalPairZone)
+                    XCTAssertNil(engine.poll())
+                }
+            }
+        }
+    }
+
     func testRenderedHitCarriesOnlyTheChoiceItReplaced() throws {
         var history = PairMotionHistory()
         for i in 0...2 {

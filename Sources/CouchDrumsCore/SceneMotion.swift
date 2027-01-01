@@ -144,7 +144,7 @@ struct SceneMotion {
 
     func locate(
         _ zones: [Zone], fallback: [Int], sources: [LocalSource], lag: Double,
-        ensemble: ChordResponse? = nil
+        ensemble: ChordResponse? = nil, reboundStart: Double? = nil
     ) -> Focus {
         guard sources.count >= 2, vector.count == Self.width else { return Focus(fallback) }
         let locality = temporalResolution
@@ -175,7 +175,7 @@ struct SceneMotion {
         }
         var result = [first.index]
         let freshness = locality * max(0, 1 - age / 0.15)
-        let evidence = Dictionary(uniqueKeysWithValues: proposals.map { ($0.index, $0.rank) })
+        var evidence = Dictionary(uniqueKeysWithValues: proposals.map { ($0.index, $0.rank) })
         if let ensemble {
             let chord = separate(proposals, zones: zones, response: ensemble, freshness: freshness)
             return Focus(chord, evidence: evidence)
@@ -214,10 +214,15 @@ struct SceneMotion {
         if let descending, result.count == 1, zones.count == 2,
             sources[0].similarity[1] >= Zone.chordSimilarityLimit,
             zones[0].isSeparated(from: zones[1], allowSharedEdge: true),
-            let pad = zones.firstIndex(where: { $0.id == descending }),
+            let pad = zones.firstIndex(where: { $0.id == descending }), pad != result[0],
             zones[pad].visual?.descent == .confirmed, zones[1 - pad].visual?.descent != .contradicted
         {
-            result[0] = pad
+            let rebound = reboundStart.map { Focus.Rebound(start: $0, fallback: result[0], evidence: evidence) }
+            // The raw rank predates the rebound check. Remove its advantage
+            // for the rejected pad. A distinct acoustic attack can still
+            // decide a tie, including in favor of the original pad.
+            evidence[pad] = first.rank
+            return Focus([pad], evidence: evidence, rebound: rebound)
         }
         return Focus(result, evidence: evidence)
     }

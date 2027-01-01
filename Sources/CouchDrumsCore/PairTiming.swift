@@ -5,9 +5,15 @@ import Foundation
 public struct PairMotionHistory: Sendable {
     public func route(_ raw: Focus, at deadline: Double, framesBack: Int) -> Focus {
         guard raw.zones.count == 1, (1...3).contains(framesBack),
-            let index = side(at: deadline, framesBack: framesBack), raw.zones[0] != index
+            let index = side(at: deadline, framesBack: framesBack), raw.zones[0] != index || raw.rebound != nil
         else { return raw }
-        return Focus([index], originalPairZone: raw.zones[0])
+        // Apply the same trial frame to either ordinary choice. The mic
+        // callback will know which choice it actually replaced.
+        let alternate = raw.rebound.map {
+            Focus.Rebound(start: $0.start, fallback: index, evidence: [:],
+                          originalPairZone: index == $0.fallback ? nil : $0.fallback)
+        }
+        return Focus([index], originalPairZone: index == raw.zones[0] ? nil : raw.zones[0], rebound: alternate)
     }
 
     private struct Frame: Sendable {

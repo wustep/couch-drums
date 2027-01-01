@@ -4,6 +4,36 @@ import XCTest
 @testable import CouchDrumsCore
 
 final class AudioTests: XCTestCase {
+    func testQueuedAttacksCarrySeparatePredecessorsAcrossTheRenderBoundary() {
+        let kit = cd_createEmpty()
+        defer { cd_destroy(kit) }
+        let sample = cd_import(kit, [0.125, 0], 2, 48_000)
+        let a = CDRoute(zone: 0, sample: sample, level: 1, pan: 0, tuning: 0, soft: 0, hard: 1, curve: 1)
+        var b = a
+        b.zone = 1
+        for q: Int32 in [32, 64] {
+            cd_prepare(kit, 48_000, 48_000)
+            cd_settings(kit, 0.01, 0, 0, 0, true)
+            XCTAssertFalse(cd_reboundScene(kit, a, 0, b, -1, 0))
+            XCTAssertFalse(cd_reboundScene(kit, a, -1, b, -1, .nan))
+            XCTAssertTrue(cd_reboundScene(kit, a, -1, b, -1, 0))
+            var samples = [Float](repeating: 0, count: Int(q))
+            var left = samples, right = samples
+            samples[0] = 0.65
+            cd_input(kit, samples, q, 0)
+            cd_input(kit, samples, q, 0.085)
+            cd_output(kit, &left, &right, q, 0.1)
+            var event = CDEvent()
+            for (zone, time) in [(Int32(0), 0.0), (1, 0.085)] {
+                XCTAssertTrue(cd_poll(kit, &event))
+                XCTAssertEqual(event.time, time)
+                XCTAssertEqual(event.zone, zone)
+                XCTAssertEqual(event.originalPairZone, -1)
+            }
+            XCTAssertFalse(cd_poll(kit, &event))
+        }
+    }
+
     func testFirstCrossingUsesInputSampleClock() throws {
         var detector = OnsetDetector()
         var samples = [Float](repeating: 0, count: 64)

@@ -568,6 +568,7 @@ public final class MotionTracker {
         }
         var directContact = false
         var evidenceByZone: [Int: Float] = [:]
+        var rebound: Focus.Rebound?
         if model == .automatic {
             let descending = descendingPad(frame, previous: prev, lag: horizon)
             motionMap.advance(frame, previous: prev, exposure: exposure, descending: descending)
@@ -590,9 +591,18 @@ public final class MotionTracker {
                 // Keep two distinct tips, or a clear tip on an unlearned pad.
                 // Regional guesses can still compete with learned patches.
                 let localized = motionMap.locate(
-                    zones, fallback: focus, sources: sources, lag: horizon, ensemble: ensemble)
+                    zones, fallback: focus, sources: sources, lag: horizon, ensemble: ensemble, reboundStart: earlier?.time)
                 focus = localized.zones
                 evidenceByZone = localized.evidence
+                if let comparison = localized.rebound {
+                    // The longer motion can belong to the previous strike.
+                    // When the latest interval independently favors the
+                    // same hand, it needs no help from the older picture.
+                    let short = comparison.fallback
+                    let down = masks[1 - short].strokeDirection(frame, from: prev, exposure: exposure) ?? 0
+                    let other = masks[short].strokeDirection(frame, from: prev, exposure: exposure) ?? 0
+                    if down <= other { rebound = comparison }
+                }
             }
         }
         if [.round6, .forecast, .round5, .limbs, .guided].contains(model) {
@@ -615,7 +625,7 @@ public final class MotionTracker {
         let strikes = cameraStrikes(
             candidates, tips: tips, frame: frame, dt: dt,
             probabilities: model == .temporal ? confidence.map(\.strike) : [])
-        let scene = Focus(focus, directContact: directContact, evidence: evidenceByZone)
+        let scene = Focus(focus, directContact: directContact, evidence: evidenceByZone, rebound: rebound)
         return MotionResult(
             focus: focus, scene: scene, strikes: strikes, energy: energy,
             contact: focus.first.flatMap { tracks[$0].trajectory.predicted(after: lag) }, approach: approach,

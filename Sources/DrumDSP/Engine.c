@@ -12,8 +12,18 @@ typedef struct { float *pcm; int count; double rate; } Sample;
 typedef struct { Sample sample; double position, step; float l, r; } Voice;
 // Normal mode uses a complete visual chord. Only explicit live acoustic
 // calibration diverts an onset to a separate control-thread queue.
-typedef struct { CDChord chord; int velocity, originalPairZone; double time, block; float peak; int loop; } Command;
-typedef struct { CDOnset onset; double block, accepted; } Attack;
+typedef struct {
+    CDChord chord;
+    int velocity, originalPairZone;
+    double time, block;
+    float peak;
+    int loop;
+    CDRoute fallback;
+    double reboundStart;
+    int fallbackOriginal;
+    bool checkRebound;
+} Command;
+typedef struct { CDOnset onset; double block, accepted, previous; } Attack;
 typedef struct { _Atomic unsigned head, tail; } Cursor;
 enum { loopCapacity = 128 };
 typedef struct { CDRoute route; int velocity; uint64_t offset; } LoopHit;
@@ -202,7 +212,7 @@ CDKit *cd_createEmpty(void) {
     s->scale = 1e-9 * info.numer / info.denom;
     s->probeIndex = 480;
     s->master=1; s->refractory=.016; s->countCommand=-1; s->clickIndex=480;
-    s->focus.chord=(CDChord){{.zone=-1},{.zone=-1},{.zone=-1}};
+    s->focus=(Command){.chord={{.zone=-1},{.zone=-1},{.zone=-1}}};
     s->inputRate=s->outputRate=48000;
     cd_settings(s,.018,.004,.18,0,true);
     return s;
@@ -269,7 +279,7 @@ void cd_prepare(CDKit *s, double inputRate, double outputRate) {
     s->commandsPos.tail=s->commandsPos.head;
     s->loop.phase=CDLoopIdle;
     s->loopSnapshot=0;
-    s->focus.chord=(CDChord){{.zone=-1},{.zone=-1},{.zone=-1}};
+    s->focus=(Command){.chord={{.zone=-1},{.zone=-1},{.zone=-1}}};
     s->frames=0; s->inputFrames=0; s->record=false;
     s->lastL=s->lastR=0;
     memset(s->active,0,sizeof(s->active));
@@ -321,6 +331,16 @@ bool cd_pairScene(CDKit *s, CDRoute played, int originalZone) {
     if (played.zone<0 || played.zone>1 || originalZone!=1-played.zone || !ready(s,played)) return false;
     CDChord chord={played,{.zone=-1},{.zone=-1}};
     return enqueue(s,(Command){.chord=chord,.originalPairZone=originalZone});
+}
+bool cd_reboundScene(CDKit *s, CDRoute played, int originalZone, CDRoute fallback,
+                     int fallbackOriginal, double start) {
+    if (!isfinite(start) || played.zone<0 || played.zone>1 || fallback.zone<0 || fallback.zone>1 ||
+        (originalZone!=-1 && originalZone!=1-played.zone) ||
+        (fallbackOriginal!=-1 && fallbackOriginal!=1-fallback.zone) ||
+        !ready(s,played) || !ready(s,fallback)) return false;
+    CDChord chord={played,{.zone=-1},{.zone=-1}};
+    return enqueue(s,(Command){.chord=chord,.originalPairZone=originalZone,.fallback=fallback,
+                              .fallbackOriginal=fallbackOriginal,.reboundStart=start,.checkRebound=true});
 }
 bool cd_focus(CDKit *s, CDRoute a, CDRoute b) {
     CDChord chord = {a,b,{.zone=-1}};
@@ -435,6 +455,9 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
     for(int i=0;i<frames;i+=64) {
         int n=frames-i<64 ? frames-i : 64;
         double t=time+i/s->inputRate;
+        // Snapshot before detection. Output can be draining several attacks,
+        // and a prior crossing with no focus must still end a stroke.
+        double previous=s->detector.until>0 ? s->detector.lastHit : -INFINITY;
         double probe=s->probeTime;
         if (probe>0 && t-probe<.24 && t-probe>=-.002) {
             if(probe!=s->probeStart) {
@@ -450,7 +473,7 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
                 s->detector.strikeFloor=0;
                 CDOnset onset=cd_detect(&s->detector,x+i,n,t,s->inputRate,s->threshold,0,INFINITY);
                 if (onset.peak>0) {
-                    PUSH(attacks,((Attack){onset,time,mach_absolute_time()*s->scale}));
+                    PUSH(attacks,((Attack){onset,time,mach_absolute_time()*s->scale,previous}));
                     s->measure=false;
                 }
             }
@@ -468,7 +491,7 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
         CDOnset onset=cd_detect(&s->detector,x+i,n,t,s->inputRate,s->threshold,peak,slope);
         unsigned mode=s->surfaceMode;
         if (!(mode & 1u)) {
-            if (onset.peak>0) PUSH(attacks,((Attack){onset,time,mach_absolute_time()*s->scale}));
+            if (onset.peak>0) PUSH(attacks,((Attack){onset,time,mach_absolute_time()*s->scale,previous}));
             continue;
         }
         // A fixed five milliseconds, only while learning or opted in. The
@@ -476,7 +499,8 @@ void cd_input(CDKit *s, const float *x, int frames, double time) {
         CDImpact *p=&s->pending;
         int start=0;
         if (onset.peak>0) {
-            p->generation=mode; p->time=onset.time; p->block=time; p->peak=onset.peak; p->count=0; p->monitorBound=0;
+            p->generation=mode; p->time=onset.time; p->block=time; p->previous=previous;
+            p->peak=onset.peak; p->count=0; p->monitorBound=0;
             start=(int)llround((onset.time-t)*s->inputRate);
         } else if (p->generation!=mode || !p->count) continue;
         if (start<0 || start>=n || fabs(t+start/s->inputRate-p->time-p->count/s->inputRate)>.001) {
@@ -599,7 +623,7 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
         if (p->loop) {
             loopCommand(s,p->loop);
         } else if (p->peak>0) {
-            Attack a={{p->time,p->peak},p->block,mach_absolute_time()*s->scale};
+            Attack a={{p->time,p->peak},p->block,mach_absolute_time()*s->scale,-INFINITY};
             fire(s,p->chord.a,0,p->peak,p->time,time,&a,false,-1);
         } else if(p->velocity) {
             if (s->loop.phase && p->chord.a.zone>=0) capturePad(s,p->chord.a,p->velocity);
@@ -612,7 +636,9 @@ void cd_output(CDKit *s, float *left, float *right, int frames, double time) {
         if(!p || time<p->onset.time+s->lookAhead) break;
         CDChord *chord=&s->focus.chord;
         float peak=cd_splitPeak(p->onset.peak,1+(chord->b.zone>=0)+(chord->c.zone>=0));
-        fire(s,chord->a,0,peak,p->onset.time,time,p,false,s->focus.originalPairZone);
+        bool overlap=s->focus.checkRebound && p->previous>=s->focus.reboundStart;
+        fire(s,overlap ? s->focus.fallback : chord->a,0,peak,p->onset.time,time,p,false,
+             overlap ? s->focus.fallbackOriginal : s->focus.originalPairZone);
         fire(s,chord->b,0,peak,p->onset.time,time,p,false,-1);
         fire(s,chord->c,0,peak,p->onset.time,time,p,false,-1);
         POP(attacks);

@@ -92,6 +92,112 @@ final class OpposingStrokeTests: XCTestCase {
         XCTAssertEqual(observation.classify(pads.zones, ensemble: .open), [0])
     }
 
+    func testCorrectedPadDoesNotCarryTheRejectedVisualDisadvantageIntoSurfaceAudio() throws {
+        let images = frames()
+        var pads = try setup(images)
+        var rival = try XCTUnwrap(pads.zones[0].visual?.template)
+        rival[0] = 0.5
+        pads.zones[1].visual = try XCTUnwrap(VisualProfile(examples: [rival]))
+        func lastScene() throws -> Focus {
+            let tracker = MotionTracker(pads)
+            return try XCTUnwrap(images.map { tracker.process($0).scene }.last)
+        }
+        let ordinary = try lastScene()
+        XCTAssertEqual(ordinary.zones, [0])
+        let best = try XCTUnwrap(ordinary.evidence[0])
+        XCTAssertGreaterThan(best, try XCTUnwrap(ordinary.evidence[1]))
+        pads.zones[1].visual?.descent = .confirmed
+        let corrected = try lastScene()
+        XCTAssertEqual(corrected.zones, [1])
+        XCTAssertEqual(corrected.evidence, [0: best, 1: best])
+        XCTAssertFalse(corrected.directContact)
+        XCTAssertEqual(corrected.atOnset(previous: -.infinity), corrected)
+        XCTAssertEqual(corrected.atOnset(previous: 0), ordinary)
+        XCTAssertEqual(corrected.atOnset(previous: 0.04), ordinary)
+        XCTAssertEqual(corrected.filter { _ in true }, corrected)
+        XCTAssertNil(corrected.filter { $0 == 1 }.rebound)
+        XCTAssertNil(corrected.filter { $0 == 0 }.rebound)
+
+        func sample(_ i: Int, seed: Int) throws -> SurfaceSignature {
+            let pcm = ModalImpacts.render(surface: i * 2, seed: UInt32(seed))
+            return try XCTUnwrap(SurfaceSignature(samples: pcm, rate: 48000))
+        }
+        for i in pads.zones.indices {
+            let taps = try (0..<6).map { try sample(i, seed: $0) }
+            pads.zones[i].acoustic = try XCTUnwrap(SurfaceSignature.learn(taps))
+        }
+        XCTAssertEqual(pads.surfaceRoutes(focus: corrected, signature: try sample(0, seed: 101)), [1])
+        pads.useSurfaceAudio = true
+        XCTAssertEqual(pads.surfaceRoutes(focus: corrected, signature: nil), [1])
+        for i in pads.zones.indices {
+            let heard = try sample(i, seed: 101)
+            XCTAssertEqual(pads.surfaceRoutes(focus: corrected, signature: heard), [i])
+        }
+    }
+
+    func testPreviousCrossingWithoutAPlayedPadStillEndsAnApproach() throws {
+        let images = frames(times: [0.04, 0.08, 0.12])
+        let pads = try setup(images)
+        var session = Session(setup: pads, rate: 48_000)
+        session.width = images[0].width
+        session.height = images[0].height
+        session.frameTimes = images.map(\.time)
+        let pixels = Data(images.flatMap(\.pixels))
+        for q in [32, 64] {
+            var evaluation = Evaluation()
+            evaluation.quantum = q
+            for first in [1919, 1920, 2304] {
+                var mic = [Float](repeating: 0, count: 6400)
+                mic[first] = 0.6
+                mic[5952] = 0.6
+                let trial = try evaluation.run(Replay(session: session, frames: pixels, mic: mic))
+                XCTAssertEqual(trial.onsets.count, 2)
+                XCTAssertEqual(trial.proposals.first?.zones, [])
+                XCTAssertEqual(trial.hits.map(\.zone), [first < 1920 ? "1" : "0"])
+                XCTAssertEqual(trial.hits.first?.time, 0.124)
+            }
+        }
+    }
+
+    func testLiveFallbackAlsoAppliesToTheFiveMillisecondWindow() throws {
+        let images = frames(times: [1, 1.04, 1.08])
+        let pads = try setup(images)
+        let tracker = MotionTracker(pads)
+        let scene = try XCTUnwrap(images.map { tracker.process($0).scene }.last)
+        XCTAssertEqual(scene.rebound?.start, 1)
+        for q in [32, 64] {
+            for acoustic in [false, true] {
+                let engine = DrumAudio()
+                XCTAssertTrue(engine.configure(pads))
+                engine.captureSurfaces(acoustic)
+                func tap(at time: Double, scene: Focus) -> [Played] {
+                    engine.focus(scene)
+                    var output = [Played]()
+                    var pcm = [Float](repeating: 0, count: q)
+                    var left = pcm, right = pcm
+                    pcm[0] = 0.6
+                    for i in stride(from: 0, to: 512, by: q) {
+                        let t = time + Double(i) / 48_000
+                        pcm.withUnsafeBufferPointer {
+                            engine.simulate($0, at: t, scene: i == 0 ? scene : nil, left: &left, right: &right)
+                        }
+                        pcm[0] = 0
+                        engine.processSurfaces(pads, now: t, learning: false) { _, _ in XCTFail() }
+                        while let event = engine.poll() { output.append(event) }
+                    }
+                    return output
+                }
+                XCTAssertTrue(tap(at: 1, scene: Focus([])).isEmpty)
+                let fallback = tap(at: 1.084, scene: scene)
+                XCTAssertEqual(fallback.map(\.zone), [0])
+                XCTAssertNil(fallback.first?.originalPairZone)
+                XCTAssertEqual(fallback.first?.input, 1.084)
+                XCTAssertEqual(tap(at: 1.2, scene: Focus([1, 0])).map(\.zone), [1, 0])
+                XCTAssertEqual(engine.dropped, 0)
+            }
+        }
+    }
+
     func testHighRateLateFrameOrGapCannotSupplyAnOlderStroke() throws {
         for times in [[0.0, 0.016, 0.032], [0, 0.1, 0.14], [0, 0.04, 0.14], [0, 0.04, 0.08]] {
             let images = frames(times: times)

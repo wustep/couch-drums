@@ -1,7 +1,7 @@
 import Foundation
 
-/// The one chord chosen from the most recent available video frame.
-/// There is no audio-dependent disambiguation, even when the frame is late.
+/// A camera choice. A longer motion comparison may straddle two mic
+/// attacks, so keep the original short-motion choice until the crossing.
 public struct Focus: Equatable {
     public let zones: [Int]
     /// The live two-pad trial must distinguish two frames that play the
@@ -12,16 +12,30 @@ public struct Focus: Equatable {
     /// Relative support for other guided locations, available to the
     /// opt-in attack classifier on the control queue.
     let evidence: [Int: Float]
-    init(_ visual: [Int], directContact: Bool = false, evidence: [Int: Float] = [:], originalPairZone: Int? = nil) {
+    struct Rebound: Equatable {
+        let start: Double
+        let fallback: Int
+        let evidence: [Int: Float]
+        var originalPairZone: Int?
+    }
+    let rebound: Rebound?
+    init(_ visual: [Int], directContact: Bool = false, evidence: [Int: Float] = [:],
+         originalPairZone: Int? = nil, rebound: Rebound? = nil) {
         zones = Array(visual.prefix(3))
         self.originalPairZone = originalPairZone
         self.directContact = directContact
         self.evidence = evidence
+        self.rebound = rebound
+    }
+    func atOnset(previous: Double) -> Focus {
+        guard let rebound, previous >= rebound.start else { return self }
+        return Focus([rebound.fallback], evidence: rebound.evidence, originalPairZone: rebound.originalPairZone)
     }
     public func filter(_ include: (Int) -> Bool) -> Focus {
         let retained = zones.filter(include)
         return Focus(retained, directContact: directContact, evidence: evidence.filter { include($0.key) },
-                     originalPairZone: retained == zones ? originalPairZone : nil)
+                     originalPairZone: retained == zones ? originalPairZone : nil,
+                     rebound: rebound.flatMap { retained == zones && include($0.fallback) ? $0 : nil })
     }
 }
 

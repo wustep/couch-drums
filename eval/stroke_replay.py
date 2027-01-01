@@ -62,10 +62,12 @@ def paired(notes, changed, targets, count, matched, prior, current):
                 fixed=fixed, spoiled=spoiled, rerouted=swaps)
 
 
-def capture(exe, folder, q, schedule):
+def capture(exe, folder, q, schedule, *, surface=False):
     env = {k:v for k, v in os.environ.items() if not k.startswith("COUCH_")}
     if schedule:
         args = ["pair-delivery", folder, schedule[0], str(schedule[1])]
+        if surface:
+            env["COUCH_COMPARE_SURFACE"] = "1"
     else:
         args = ["multi-limb", folder]
         env.update(COUCH_COMPARE_SURFACE="1", COUCH_PAIR_REPLAY="1")
@@ -85,6 +87,7 @@ def capture(exe, folder, q, schedule):
                 r["notes"], r["earlier"] = load(f"delivery-{ms}.json")
             else:
                 r["notes"] = load(f"notes-{ms}.json")
+            if not schedule or surface:
                 r["surface"] = load(f"surface-{ms}.json")
                 r["assisted"] = load(f"surface-{ms}.notes.json")
     return trials

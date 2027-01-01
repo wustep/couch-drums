@@ -48,6 +48,10 @@ void cd_settings(CDKit *s, float threshold, double delay, float bleed, double lo
 typedef struct { CDRoute a, b, c; } CDChord;
 bool cd_scene(CDKit *s, CDChord chord);
 bool cd_pairScene(CDKit *s, CDRoute played, int originalZone);
+// A two-pad single. The shorter camera comparison wins if the longer
+// comparison includes another mic attack, even one that played no note.
+bool cd_reboundScene(CDKit *s, CDRoute played, int originalZone, CDRoute fallback,
+                     int fallbackOriginal, double start);
 bool cd_focus(CDKit *s, CDRoute primary, CDRoute secondary);
 bool cd_play(CDKit *s, CDRoute route, int velocity, double time);
 bool cd_poll(CDKit *s, CDEvent *event);
@@ -58,7 +62,13 @@ bool cd_armLoop(CDKit *s, int bpm);
 bool cd_clearLoop(CDKit *s);
 CDLoopStatus cd_loopStatus(const CDKit *s);
 // Opt-in, live-only early mic window. Captured after native onset/bleed gating.
-typedef struct { double time, block; float peak, monitorBound; int count; unsigned generation; float pcm[960]; } CDImpact;
+typedef struct {
+    double time, block, previous;
+    float peak, monitorBound;
+    int count;
+    unsigned generation;
+    float pcm[960];
+} CDImpact;
 unsigned cd_surfaceMode(CDKit *s, bool enabled);
 bool cd_readImpact(CDKit *s, CDImpact *impact);
 const float *cd_impactSamples(const CDImpact *impact);

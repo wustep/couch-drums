@@ -186,10 +186,13 @@ public struct Evaluation {
             }
         }
         trial.onsets = onsets.map(\.time)
+        var previous = -Double.infinity
         for onset in onsets {
             advance(until: onset.time + setup.lookAhead)
-            trial.proposals.append(focus)
-            let routes = focus.zones
+            let choice = focus.atOnset(previous: previous)
+            previous = onset.time
+            trial.proposals.append(choice)
+            let routes = choice.zones
             let peak = cd_splitPeak(onset.peak, Int32(routes.count))
             for i in routes {
                 let zone = setup.zones[i]

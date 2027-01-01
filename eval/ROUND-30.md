@@ -1,5 +1,7 @@
 # Round 30 · Which hand is coming down?
 
+**Follow-up.** [Round 31](ROUND-31.md) found losses on fast rolls in two new generated sets. The original controls below did not expose them. The next build checks for an intervening microphone attack before trusting older motion.
+
 **Relearning two pads helped on two real setups.** The original four tabletop excerpts went from 64 to 68 correct out of 160 at 64 frames and from 59 to 63 at 32. All four fixes were on the edge exercise. A separate wood exercise improved from 12 to 26 out of 40 at both sizes. These setups were used in development. We have no independent real-world evidence of a gain on an unfamiliar setup.
 
 ## What changed for players

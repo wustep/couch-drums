@@ -46,7 +46,7 @@ enum DeliveryPattern: String {
             var take = try schedule(input, ms: ms, phase: phase, guideEnd: guideEnd)
             var prompts = [(Int, Double)]()
             let arrivals = take.session.frameArrivals
-            let (accepted, _) = try learnFromSingles(
+            let (accepted, sounds) = try learnFromSingles(
                 &take, dev: scene.guide.map(\.hit), onsets: onsets, lag: 0, arrivals: arrivals
             ) { prompts.append(($0, $1)) }
             let trial = try pipeline.run(take)
@@ -59,6 +59,7 @@ enum DeliveryPattern: String {
             let targets = scene.labels.map(\.hit)
             let notes = trial.hits.filter { span.contains($0.time) }
             let before = Score(reference: targets, predicted: notes)
+            try compareSurfaces(trial, take: take, sounds: sounds, visual: before, span: span, ms: ms)
             let baseline = Score(reference: targets, predicted: fixed.test)
             var result = try fixed.report(against: before)
             for (key, value) in try age.report(against: baseline) where ["corrected", "fixed", "spoiled"].contains(key) {

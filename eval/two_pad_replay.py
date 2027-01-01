@@ -1,4 +1,4 @@
-"""Replay independent hands, a narrow pair, and parallel gestures in five generated rooms."""
+"""Compare two offline builds on the same fingerprinted two-pad exercises."""
 import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -164,11 +164,18 @@ if __name__ == "__main__":
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--jobs", type=int, default=3)
     parser.add_argument("--inputs", type=Path, help="Reuse a previously rendered, fingerprinted folder")
+    parser.add_argument("--family", choices=("standard", "rebound", "window"), default="standard")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    frozen = read(Path("eval/r30/two-frozen.csv"))
+    frozen = read(Path("eval/r30/two-frozen.csv" if args.family == "standard" else f"eval/r31/{args.family}-frozen.csv"))
     if args.inputs:
         camera_inputs = [args.inputs / r["scene"] for r in frozen]
+    elif args.family == "rebound":
+        import rebound_pairs
+        camera_inputs = [rebound_pairs.render(i, args.out/"two") for i in range(rebound_pairs.COUNT)]
+    elif args.family == "window":
+        import window_pairs
+        camera_inputs = [window_pairs.render(i, args.out/"two") for i in range(window_pairs.COUNT)]
     else:
         from challenging_pairs import render as challenge
         camera_inputs = [render(i, args.out/"two") for i in range(5)]
