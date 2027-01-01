@@ -58,17 +58,33 @@ public struct GuidedPattern {
     }
     let radius: Double
 
-    /// Alternate physical zones in selection order, then listen for stray notes.
+    /// First alternate the two pads, then repeat each one. Each half has
+    /// two cues per pad. The first selected pad always gets the first cue.
+    public init?(pair first: Zone, and second: Zone) {
+        self.init(first, second, order: [0, 1, 0, 1, 0, 0, 1, 1])
+    }
+
+    /// Preserve the original uniformly alternating exercise for comparison.
     public init?(alternating first: Zone, and second: Zone) {
+        self.init(first, second, order: [0, 1, 0, 1, 0, 1, 0, 1])
+    }
+
+    private init?(_ first: Zone, _ second: Zone, order: [Int]) {
         guard first.id != second.id else { return nil }
         repetitions = 4
         radius = 0.3
         freePlayStart = nil
         let spacing = 0.8
-        prompts = (0..<(2 * repetitions)).map { index in
-            Hit(1.5 + Double(index) * spacing, index.isMultiple(of: 2) ? first.id : second.id, 0)
+        prompts = order.enumerated().map { index, side in
+            Hit(1.5 + Double(index) * spacing, side == 0 ? first.id : second.id, 0)
         }
         restStart = prompts.last.map { $0.time + spacing }
+    }
+
+    /// One-based cue number for this physical pad, including consecutive taps.
+    public func repetition(at index: Int) -> Int {
+        let id = prompts[index].zone
+        return prompts[...index].count { $0.zone == id }
     }
 
     /// Every physical zone gets the same number of prompts, even when two

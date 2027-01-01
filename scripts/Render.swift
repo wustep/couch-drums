@@ -46,7 +46,7 @@ struct Render {
         studio.beginPair(a.id, b.id)
         precondition(studio.checking && studio.checkedPair && studio.promptZone == 0)
         studio.finishTake()
-        let pattern = GuidedPattern(alternating: a, and: b)!
+        let pattern = GuidedPattern(pair: a, and: b)!
         studio.reviewCheck(pattern, responses: [], elapsed: pattern.duration)
         precondition(studio.checkReview?.rows.count == 2)
         studio.relearn(b.id)
@@ -78,7 +78,7 @@ struct Render {
 
     @MainActor static func sensitivityCheck(_ studio: Studio, lower: Bool, repeatTrial: Bool, tied: Bool = false) {
         let a = studio.setup.zones[0], b = studio.setup.zones[1]
-        let pair = GuidedPattern(alternating: a, and: b)!
+        let pair = GuidedPattern(pair: a, and: b)!
         let original = studio.setup.threshold
         studio.beginPair(a.id, b.id)
         var notes = Array(pair.prompts.dropLast(lower ? 0 : 2))
@@ -105,7 +105,7 @@ struct Render {
         precondition(studio.checking && studio.activeThreshold == original / 2)
         studio.finishTake()
         precondition(studio.sensitivityOffer != nil && studio.activeThreshold == original)
-        let pattern = GuidedPattern(alternating: studio.setup.zones[0], and: studio.setup.zones[1])!
+        let pattern = GuidedPattern(pair: studio.setup.zones[0], and: studio.setup.zones[1])!
         for lower in [false, true] {
             sensitivityCheck(studio, lower: lower, repeatTrial: true, tied: true)
             precondition(studio.sensitivityIssue == .microphone(lower ? .sameExtras : .sameCoverage))
@@ -136,16 +136,17 @@ struct Render {
     /// the opposite side. Only synthetic luma enters this controller check.
     @MainActor static func timingCheck(_ studio: Studio, repeatTrial: Bool) {
         let pads = studio.setup.zones
-        let pattern = GuidedPattern(alternating: pads[0], and: pads[1])!
-        let reversed = pattern.prompts.enumerated().map { i, cue in Hit(cue.time, pads[1 - i % 2].id, 71) }
+        let pattern = GuidedPattern(pair: pads[0], and: pads[1])!
+        let reversed = pattern.prompts.map { Hit($0.time, $0.zone == pads[0].id ? pads[1].id : pads[0].id, 71) }
         func frames(trial: Bool) -> Focus {
             let tracker = MotionTracker(studio.setup)
             var pixels = [UInt8](repeating: 30, count: 160 * 96)
             var last: Focus?
-            for (i, cue) in pattern.prompts.enumerated() {
+            for cue in pattern.prompts {
+                let requested = cue.zone == pads[0].id ? 0 : 1
                 for back in (0...4).reversed() {
                     let time = cue.time - 0.003 - Double(back) * 0.04
-                    let side = back == 3 ? i % 2 : 1 - i % 2
+                    let side = back == 3 ? requested : 1 - requested
                     let left = 30 + side * 78
                     for y in 33..<63 {
                         for x in left..<(left + 24) { pixels[y * 160 + x] ^= 192 }
@@ -155,7 +156,7 @@ struct Render {
                     let choice = studio.previewPairFocus(motion, at: time)
                     if back == 0 {
                         precondition(motion.pairSide == side)
-                        if trial { precondition(choice.zones == [i % 2]) }
+                        if trial { precondition(choice.zones == [requested]) }
                         else { precondition(choice == motion.scene) }
                     }
                     last = motion.scene
@@ -193,7 +194,7 @@ struct Render {
         studio.finishTake()
         precondition(studio.activeFrameOffset == nil && studio.timingOffer != nil)
         studio.tryEarlierMotion()
-        let pattern = GuidedPattern(alternating: setup.zones[0], and: setup.zones[1])!
+        let pattern = GuidedPattern(pair: setup.zones[0], and: setup.zones[1])!
         studio.finishCheck(responses: Array(pattern.prompts.dropLast()), elapsed: pattern.duration)
         precondition(!studio.canUseEarlierMotion && studio.activeFrameOffset == nil)
         // A perfect repeat without a single changed decision proves nothing
@@ -202,6 +203,18 @@ struct Render {
         studio.tryEarlierMotion()
         studio.finishCheck(responses: pattern.prompts, elapsed: pattern.duration, ordinary: pattern.prompts)
         precondition(studio.timingComparison?.fixed == 0 && !studio.canUseEarlierMotion)
+        studio.useEarlierMotion()
+        precondition(studio.earlierFrames == nil)
+        // An apparent improvement on both pads can be entirely due to
+        // switching hands. The two repeats need independent support.
+        timingCheck(studio, repeatTrial: false)
+        studio.tryEarlierMotion()
+        var ordinary = pattern.prompts
+        for i in ordinary.indices where ![5, 7].contains(i) {
+            ordinary[i].zone = pattern.prompts[i].zone == setup.zones[0].id ? setup.zones[1].id : setup.zones[0].id
+        }
+        studio.finishCheck(responses: pattern.prompts, elapsed: pattern.duration, ordinary: ordinary)
+        precondition(studio.timingComparison?.helpedBoth == true && !studio.canUseEarlierMotion)
         studio.useEarlierMotion()
         precondition(studio.earlierFrames == nil)
         timingCheck(studio, repeatTrial: true)
@@ -245,7 +258,7 @@ struct Render {
         let studio = Studio(previewSetup: setup)
         studio.live = true
         studio.videoReady = true
-        let pattern = GuidedPattern(alternating: setup.zones[0], and: setup.zones[1])!
+        let pattern = GuidedPattern(pair: setup.zones[0], and: setup.zones[1])!
         studio.reviewCheck(pattern, responses: pattern.prompts, elapsed: pattern.duration)
         precondition(studio.checkResult?.correct == 8)
         studio.startSurfaceGuide()
@@ -287,7 +300,7 @@ struct Render {
         complete(1, start: 7)
         studio.checkGuidePair()
         precondition(studio.checking && studio.checkedPair && studio.promptZone == 1 && !studio.isCalibrating)
-        let reverse = GuidedPattern(alternating: learned[1], and: learned[0])!
+        let reverse = GuidedPattern(pair: learned[1], and: learned[0])!
         studio.finishCheck(responses: reverse.prompts, elapsed: reverse.duration)
         precondition(studio.checkResult?.correct == 8)
         studio.relearn(learned[0].id)
@@ -355,8 +368,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-midi", "settings", "connect", "paired"])
             {
                 let weak = view.hasSuffix("weak-guide-review")
                 let neutral = view.hasSuffix("pair-guide-review")
@@ -400,7 +413,7 @@ struct Render {
                 } else if view == "pair-review",
                     let first = setup.zones.first(where: { $0.instrument == .snare }),
                     let second = setup.zones.first(where: { $0.instrument == .hiHat }),
-                    let pair = GuidedPattern(alternating: first, and: second)
+                    let pair = GuidedPattern(pair: first, and: second)
                 {
                     var attempts = Array(pair.prompts.dropLast())
                     attempts[3].zone = first.id
@@ -443,6 +456,17 @@ struct Render {
                 studio.live = !manual
                 studio.preferences.padResponse = !manual ? .fixed : view == "center" ? .center : .height
                 let wide = view == "landscape" || view.hasPrefix("wide-")
+                let pairCue = view.hasSuffix("pair-ready") || view.hasSuffix("pair-tap")
+                if pairCue {
+                    let first = setup.zones.first { $0.id == "snare" }!
+                    let second = setup.zones.first { $0.id == "hiHat" }!
+                    let pair = GuidedPattern(pair: first, and: second)!
+                    studio.beginPair(first.id, second.id)
+                    let tap = view.hasSuffix("pair-tap")
+                    studio.previewPrompt(at: pair.prompts[5].time - (tap ? 0 : 0.25))
+                    precondition(studio.tapPrompt == tap && studio.prompt.hasSuffix("4/4"))
+                    precondition(studio.promptZone.map { setup.zones[$0].id } == first.id)
+                }
                 let micReview = view.contains("mic-")
                 if micReview {
                     sensitivityCheck(studio, lower: view.hasPrefix("small-"),
@@ -480,6 +504,7 @@ struct Render {
                     fileURLWithPath:
                         "build/screenshots/r10-\(phone ? "ios" : "mac")-\(view).png")
                 try png.write(to: url)
+                if pairCue { studio.finishTake() }
                 print(url.path)
             }
         }

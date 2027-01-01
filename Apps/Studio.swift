@@ -204,7 +204,7 @@ final class Studio: ObservableObject {
     var canUseEarlierMotion: Bool {
         guard currentCheck, micResponsesOnly, let timingTrial, let timingComparison,
             timingComparison.earlier == checkReview else { return false }
-        return timingComparison.helpedBoth && timingTrial.improved(timingComparison.earlier)
+        return timingTrial.canKeep(timingComparison)
     }
     var activeFrameOffset: Int? {
         guard live, !sensor, !cameraFallback, !editing, !guiding, PairTimingTrial.supports(setup) else { return nil }
@@ -217,6 +217,7 @@ final class Studio: ObservableObject {
     }
     var checkResult: PromptScore? { checkReview?.score }
     var checkedPair: Bool { (checkPattern ?? lastCheck)?.restStart != nil }
+    var tapPrompt: Bool { prompt.hasPrefix("Tap ·") }
     var returningToCheck: Bool { afterLearning != nil }
     @Published var savedLabels: Int?
     @Published var exportingMovie = false
@@ -920,8 +921,8 @@ final class Studio: ObservableObject {
             if promptZone != index { promptZone = index }
             let name = checkName(cue.zone)
             let action = cue.time - elapsed < 0.075 ? "Tap" : "Ready"
-            let repetition = pattern.restStart == nil ? i % pattern.repetitions : i / 2
-            text = "\(action) · \(name) · \(repetition + 1)/\(pattern.repetitions)"
+            let repetition = pattern.repetition(at: i)
+            text = "\(action) · \(name) · \(repetition)/\(pattern.repetitions)"
         } else {
             if promptZone != nil { promptZone = nil }
             text = pattern.restStart != nil ? "Get ready to rest" : checking ? "Checking hits…" : "Free play next"
@@ -967,7 +968,7 @@ final class Studio: ObservableObject {
     func beginPair(_ a: String, _ b: String) {
         guard let first = setup.zones.first(where: { $0.id == a }),
             let second = setup.zones.first(where: { $0.id == b }),
-            let pattern = GuidedPattern(alternating: first, and: second)
+            let pattern = GuidedPattern(pair: first, and: second)
         else { return }
         beginCheck(pattern)
     }
@@ -1027,6 +1028,11 @@ final class Studio: ObservableObject {
         return choice
     }
     var previewCameraFocus: Focus? { lastFocus }
+
+    func previewPrompt(at elapsed: Double) {
+        precondition(preview && checking)
+        updatePractice(checkPattern!, elapsed: elapsed)
+    }
 
     func previewMicComparison(usual: [Double], trial: [Double]) {
         precondition(preview && awaitingMic && micTrial != nil)

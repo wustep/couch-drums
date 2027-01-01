@@ -392,7 +392,10 @@ struct LiveStage: View {
             var polygon = Path()
             polygon.addLines(zone.points.map(xy))
             polygon.closeSubpath()
-            let impact = target == index ? 0.45 : light * (0.45 + 0.55 * Double(hit?.velocity ?? 0) / 127)
+            // Consecutive cues can keep the same outline. Mark each tap
+            // at the pad as well as in the prompt bar.
+            let cue = target == index && studio.checking && studio.checkedPair && studio.tapPrompt
+            let impact = target == index ? (cue ? 0.82 : 0.45) : light * (0.45 + 0.55 * Double(hit?.velocity ?? 0) / 127)
             let weight = (selected ? 2.5 : 1.5) + impact * 1.5
             ctx.fill(
                 polygon, with: .color(tint.opacity((selected ? 0.28 : 0.12) + 0.66 * impact)),
@@ -404,7 +407,8 @@ struct LiveStage: View {
                 polygon, with: .color(selected || light > 0.65 ? .white : tint),
                 style: StrokeStyle(lineWidth: weight, lineJoin: .round))
             if selected { zone.points.forEach { handle($0, .white) } }
-            labels.append((xy(zone.center), String(zone.name.prefix(18)), tint, light > 0.1))
+            let name = cue ? "Tap · " + zone.name.prefix(13) : String(zone.name.prefix(18))
+            labels.append((xy(zone.center), name, cue ? .white : tint, cue || light > 0.1))
         }
         // A single vocabulary at every scale. Lay the labels over all the
         // polygons, then nudge crowded names by the smallest clear offset.

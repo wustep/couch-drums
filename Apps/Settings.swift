@@ -838,7 +838,7 @@ struct StudioSettings: View {
                     studio.beginPair(first.id, second.id)
                 }.disabled(!studio.canRecord)
             }
-            Text("Go live with the mic. Alternate four taps per pad, then rest for two seconds. Check which pad each tap triggered. No recording is saved.")
+            Text("Go live with the mic. Alternate for four taps, then tap each pad twice in a row. Rest for two seconds. No recording is saved.")
                 .font(.caption).foregroundStyle(dim)
             if PairTimingTrial.supports(studio.setup), studio.earlierFrames == nil {
                 Text("If both pads consistently trigger each other, you may get a second check using earlier motion.")

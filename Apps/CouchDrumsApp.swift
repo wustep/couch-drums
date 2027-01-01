@@ -402,7 +402,7 @@ struct Console: View {
                     let warning = studio.guideWarning.flatMap { $0.target == studio.setup.zones[i].id ? $0 : nil }
                     let canCheck = studio.guidePair != nil
                     let message = warning.map { $0.message(other: studio.checkName($0.rival)) }
-                        ?? tip ?? (canCheck ? "Both pads learned. Try eight alternating taps."
+                        ?? tip ?? (canCheck ? "Both pads learned. Try switches and repeats."
                             : "Six taps saved. Repeat if you move the camera.")
                     HStack(spacing: 8) {
                         Text(message).font(.subheadline)
@@ -413,7 +413,7 @@ struct Console: View {
                             Button { studio.checkGuidePair() } label: {
                                 Text("Check pair").frame(minHeight: compact ? 34 : 22)
                             }.buttonStyle(.bordered).fixedSize()
-                                .accessibilityHint("End the guide and try eight alternating taps on these two zones.")
+                                .accessibilityHint("End the guide and try eight taps, including two in a row on each pad.")
                         }
                     }.padding(.vertical, canCheck ? 2 : 4)
                 } else {
@@ -436,7 +436,7 @@ struct Console: View {
                 Spacer(minLength: 0)
                 Text(studio.prompt)
                     .font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
-                    .foregroundStyle(studio.prompt.hasPrefix("Tap ·") ? Color.ember : .primary)
+                    .foregroundStyle(studio.tapPrompt ? Color.ember : .primary)
                 if !compact { Spacer() }
             }.padding(.horizontal, 8).frame(minHeight: compact ? 44 : 32)
         } else { cameraControls }

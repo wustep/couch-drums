@@ -116,10 +116,19 @@ struct CheckResults: View {
                 }.font(.headline.monospacedDigit()).accessibilityElement(children: .combine)
                 Text("\(comparison.fixed) fixed · \(comparison.spoiled) made worse")
                     .foregroundStyle(.secondary).monospacedDigit()
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Same pad · \(comparison.repeats.ordinary) → \(comparison.repeats.earlier) of \(comparison.repeats.prompts)")
+                    Text("Switched pads · \(comparison.switches.ordinary) → \(comparison.switches.earlier) of \(comparison.switches.prompts)")
+                    Text("The first tap counts only in the total.").font(.caption).foregroundStyle(.secondary)
+                }.monospacedDigit()
                 if studio.canUseEarlierMotion {
                     Text("Both pads improved. Use earlier motion for this session or choose Done to keep your usual timing.")
                 } else if !comparison.helpedBoth {
                     Text("Earlier motion didn’t improve both pads on these taps. Your usual timing is back.")
+                } else if !comparison.repeats.improved {
+                    Text("Earlier motion didn’t improve same-pad taps. Your usual timing is back.")
+                } else if !comparison.switches.improved {
+                    Text("Earlier motion didn’t help when you switched pads. Your usual timing is back.")
                 } else {
                     Text("Your usual timing is back. Aim for three correct taps per pad.")
                 }
