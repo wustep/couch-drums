@@ -24,20 +24,29 @@ struct FastCheckCard: View {
 
     private var playing: some View {
         Group {
-            HStack(spacing: 10) {
-                Text(title(check.current)).font(compact ? .headline : .system(size: 18, weight: .semibold)).lineLimit(1)
-                Text("\(check.current + 1) of \(check.phrases.count)").font(small.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                // A recording already has its own Finish button and indicator.
-                if !studio.recordingPhrases {
-                    Button("Cancel") { studio.endFastCheck() }.buttonStyle(.bordered).fixedSize()
-                }
+            ViewThatFits(in: .horizontal) {
+                header(count: true)
+                header(count: false)
             }.frame(minHeight: compact ? 40 : 32)
             grid(check.current)
             Text(phrase.miscount.map { "Heard \($0) of 8. Play all eight again." } ?? "Play these eight taps fast.")
                 .font(detail).foregroundStyle(phrase.miscount == nil ? .white.opacity(0.82) : Color.ember)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func header(count: Bool) -> some View {
+        let place = "\(check.current + 1) of \(check.phrases.count)"
+        return HStack(spacing: 10) {
+            Text(title(check.current)).font(compact ? .headline : .system(size: 18, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityLabel(count ? title(check.current) : "\(title(check.current)), \(place)")
+            if count { Text(place).font(small.monospacedDigit()).foregroundStyle(.secondary).fixedSize() }
+            Spacer(minLength: 0)
+            // A recording already has its own Finish button and indicator.
+            if !studio.recordingPhrases {
+                Button("Cancel") { studio.endFastCheck() }.buttonStyle(.bordered).fixedSize()
+            }
         }
     }
 

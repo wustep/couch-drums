@@ -75,6 +75,8 @@ struct Console: View {
                 vertical(width: geometry.size.width)
             }
         }
+        // This screen doesn't scroll. Larger text would push the controls off it.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .background(Color.console.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .tint(.ember)
@@ -180,6 +182,12 @@ struct Console: View {
     }
 
     private func accuracy(_ score: PromptScore, narrow: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            if !narrow { accuracyRow(score, narrow: false) }
+            accuracyRow(score, narrow: true)
+        }
+    }
+    private func accuracyRow(_ score: PromptScore, narrow: Bool) -> some View {
         func metric(_ label: String, _ count: Int, _ total: Int) -> some View {
             let percent = total > 0 ? "\(Int((100 * Double(count) / Double(total)).rounded()))%" : "—"
             return VStack(alignment: .leading, spacing: 2) {
@@ -194,7 +202,10 @@ struct Console: View {
         }
         return HStack(spacing: narrow ? 6 : compact ? 10 : 24) {
             metric("Hits", score.hits, score.prompts)
-            metric("Right zone", score.correct, score.hits)
+            ViewThatFits(in: .horizontal) {
+                metric("Right zone", score.correct, score.hits)
+                metric("Right", score.correct, score.hits)
+            }
             Spacer(minLength: 0)
             Text("\(score.extras) extra").font(.subheadline.monospacedDigit())
                 .foregroundStyle(score.extras > 0 ? Color.ember : .secondary)
@@ -227,12 +238,10 @@ struct Console: View {
                     takeLabel(count == 0 ? "MIDI ready" : "Recording MIDI · \(hitCount(count))",
                               count == 0 ? "Tap a pad to start" : "Pads only · \(studio.preferences.bpm) BPM")
                 }
-                Spacer(minLength: 0)
                 if !studio.live { DynamicsMenu(studio: studio, narrow: narrow) }
             case .retry(let count):
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.ember)
                 takeLabel("Unsaved MIDI · \(hitCount(count))", "Retry before quitting")
-                Spacer(minLength: 0)
             case .saved(let count, let url):
                 if let issue = studio.midiIssue {
                     let detail = switch issue {
@@ -248,17 +257,18 @@ struct Console: View {
                     takeLabel("MIDI saved · \(hitCount(count))",
                               compact ? "Files / Couch Drums" : "Documents / Couch Drums")
                 }
-                Spacer(minLength: 0)
-                if compact {
-                    ShareLink(item: url) { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
-                        .accessibilityLabel("Share MIDI file")
-                } else {
-                    #if os(macOS)
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                        .buttonStyle(.bordered)
-                    #endif
+                HStack(spacing: compact ? 0 : 8) {
+                    if compact {
+                        ShareLink(item: url) { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
+                            .accessibilityLabel("Share MIDI file")
+                    } else {
+                        #if os(macOS)
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                            .buttonStyle(.bordered)
+                        #endif
+                    }
+                    dismiss
                 }
-                dismiss
             }
         }.frame(minHeight: 44).padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 5)
             .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
@@ -270,7 +280,8 @@ struct Console: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.subheadline.bold()).monospacedDigit()
             Text(detail).font(.caption).foregroundStyle(.secondary)
-        }.lineLimit(1).minimumScaleFactor(0.8).accessibilityElement(children: .combine)
+        }.lineLimit(2).minimumScaleFactor(0.8).accessibilityElement(children: .combine)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var recording: some View {
@@ -305,19 +316,20 @@ struct Console: View {
                          compact ? "Files / On My iPhone / Couch Drums" : "Documents / Couch Drums")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-            }.lineLimit(2).minimumScaleFactor(0.8)
-            Spacer(minLength: 0)
+            }.lineLimit(3).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
             if !studio.guiding, let url = studio.lastTake {
-                if compact {
-                    ShareLink(item: url) { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
-                        .accessibilityLabel("Share recording folder").disabled(studio.exportingMovie)
-                } else {
-                    #if os(macOS)
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                        .buttonStyle(.bordered)
-                    #endif
+                HStack(spacing: compact ? 0 : 8) {
+                    if compact {
+                        ShareLink(item: url) { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
+                            .accessibilityLabel("Share recording folder").disabled(studio.exportingMovie)
+                    } else {
+                        #if os(macOS)
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                            .buttonStyle(.bordered)
+                        #endif
+                    }
+                    dismiss
                 }
-                dismiss
             }
         }.frame(minHeight: 44).padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 5)
             .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
@@ -448,34 +460,34 @@ struct Console: View {
                         : warning.map { $0.message(other: studio.checkName($0.rival)) }
                         ?? tip ?? (canCheck ? "Both pads learned. Try switches and repeats."
                             : "Six taps saved. Repeat if you move the camera."))
-                    HStack(spacing: 8) {
-                        Text(message).font(detail)
-                            .foregroundStyle(next == nil && (fix || warning != nil || tip != nil) ? Color.ember : .white)
-                            .fixedSize(horizontal: false, vertical: true)
+                    let color = next == nil && (fix || warning != nil || tip != nil) ? Color.ember : .white
+                    Group {
                         if canCheck && next == nil {
-                            Spacer(minLength: 0)
-                            Button { if fix { studio.tryGuideTiming() } else { studio.checkGuidePair() } } label: {
-                                Text(fix ? "Test fix" : "Check pair").frame(minHeight: compact ? 30 : 22)
-                            }.buttonStyle(.bordered).fixedSize()
-                                .accessibilityHint(fix
-                                    ? "Compare earlier camera motion with the usual timing on the same eight taps."
-                                    : "End the guide and try eight taps, including two in a row on each pad.")
+                            CardRow(message: message, font: detail, color: color) {
+                                Button { if fix { studio.tryGuideTiming() } else { studio.checkGuidePair() } } label: {
+                                    Text(fix ? "Test fix" : "Check pair").frame(minHeight: compact ? 30 : 22)
+                                }.buttonStyle(.bordered)
+                                    .accessibilityHint(fix
+                                        ? "Compare earlier camera motion with the usual timing on the same eight taps."
+                                        : "End the guide and try eight taps, including two in a row on each pad.")
+                            }
+                        } else {
+                            Text(message).font(detail).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
                         }
                     }.padding(.vertical, canCheck ? 2 : 4)
                 } else if let advice = studio.guideAdvice {
-                    HStack(spacing: 8) {
-                        Text(advice == .listening ? "Now hearing softer taps. Tap again."
-                            : advice == .softer ? "Not hearing your taps?" : "No taps heard. Tap harder, or move the mic closer.")
-                            .font(detail).foregroundStyle(advice == .listening ? .white : Color.ember)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if advice == .softer {
-                            Spacer(minLength: 0)
+                    if advice == .softer {
+                        CardRow(message: "Not hearing your taps?", font: detail, color: .ember) {
                             Button { studio.hearSofterTaps() } label: {
                                 Text("Hear softer taps").frame(minHeight: compact ? 30 : 22)
-                            }.buttonStyle(.bordered).fixedSize()
+                            }.buttonStyle(.bordered)
                                 .accessibilityHint("Raises mic sensitivity for every pad. You can lower it in Settings, Playing.")
-                        }
-                    }.padding(.vertical, advice == .softer ? 2 : 4)
+                        }.padding(.vertical, 2)
+                    } else {
+                        Text(advice == .listening ? "Now hearing softer taps. Tap again." : "No taps heard. Tap harder, or move the mic closer.")
+                            .font(detail).foregroundStyle(advice == .listening ? .white : Color.ember)
+                            .fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+                    }
                 } else {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Tap \(studio.guideTaps + 1) of 6 · Leave half a second between taps.")
@@ -493,21 +505,31 @@ struct Console: View {
     }
     @ViewBuilder private var cameraBar: some View {
         if studio.guiding || studio.checking {
-            HStack(spacing: 8) {
-                Image(systemName: studio.guiding ? "record.circle.fill" : "checkmark.circle")
-                    .foregroundStyle(studio.guiding ? Color.ember : .mint)
-                Text(studio.guiding ? "Recording" : studio.micTrial != nil ? "Mic trial"
-                    : studio.timingTrial != nil ? "Timing trial" : studio.tryingSurfaceAudio ? "Surface trial"
-                    : studio.checkingScrapes ? "Scrape check" : studio.checkedPair ? "Pair check" : "Quick check")
-                    .font(compact ? .subheadline : .system(size: 15)).foregroundStyle(.secondary).fixedSize()
-                Spacer(minLength: 0)
-                Text(studio.prompt)
-                    .font(compact ? .headline.monospacedDigit() : .system(size: 20, weight: .semibold).monospacedDigit())
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .foregroundStyle(studio.tapPrompt ? Color.ember : .primary)
-                if !compact { Spacer() }
+            ViewThatFits(in: .horizontal) {
+                promptBar(named: true)
+                promptBar(named: false)
             }.padding(.horizontal, 8).frame(minHeight: compact ? 44 : 32)
         } else { cameraControls }
+    }
+    /// The prompt matters more than the name of the check.
+    private func promptBar(named: Bool) -> some View {
+        let name = studio.guiding ? "Recording" : studio.micTrial != nil ? "Mic trial"
+            : studio.timingTrial != nil ? "Timing trial" : studio.tryingSurfaceAudio ? "Surface trial"
+            : studio.checkingScrapes ? "Scrape check" : studio.checkedPair ? "Pair check" : "Quick check"
+        return HStack(spacing: 8) {
+            Image(systemName: studio.guiding ? "record.circle.fill" : "checkmark.circle")
+                .foregroundStyle(studio.guiding ? Color.ember : .mint)
+                .accessibilityLabel(name).accessibilityHidden(named)
+            if named {
+                Text(name).font(compact ? .subheadline : .system(size: 15)).foregroundStyle(.secondary).fixedSize()
+            }
+            Spacer(minLength: 0)
+            Text(studio.prompt)
+                .font(compact ? .headline.monospacedDigit() : .system(size: 20, weight: .semibold).monospacedDigit())
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(studio.tapPrompt ? Color.ember : .primary)
+            if !compact { Spacer() }
+        }
     }
     private var cameraStatus: String {
         switch studio.cameraReading {

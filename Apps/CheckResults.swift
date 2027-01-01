@@ -290,13 +290,21 @@ struct CheckResults: View {
         let ranTrial = studio.micTrial != nil
         let direction = trial.direction == .more ? "higher" : "lower"
         let original = trial.baseline.score
+        let name = Label("Mic sensitivity", systemImage: "mic").font(.headline)
+        let change = Text("\(percent(trial.original)) → \(percent(trial.threshold))")
+            .font(.subheadline.monospacedDigit()).fixedSize()
+            .accessibilityLabel("From \(percent(trial.original)) to \(percent(trial.threshold))")
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Label("Mic sensitivity", systemImage: "mic").font(.headline)
-                Spacer(minLength: 0)
-                Text("\(percent(trial.original)) → \(percent(trial.threshold))")
-                    .font(.subheadline.monospacedDigit()).fixedSize()
-                    .accessibilityLabel("From \(percent(trial.original)) to \(percent(trial.threshold))")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    name
+                    Spacer(minLength: 0)
+                    change
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    name
+                    change
+                }
             }
             if ranTrial {
                 if studio.savedTrial {

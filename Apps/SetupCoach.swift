@@ -37,6 +37,36 @@ private struct FilledButton: View {
     }
 }
 
+/// A message beside its button, or above it when large text would leave only a narrow column.
+struct CardRow<Action: View>: View {
+    let message: String
+    let font: Font
+    var color: Color = .white
+    @ViewBuilder let action: Action
+
+    private var text: some View {
+        Text(message).font(font).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+    }
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 0) {
+                    text.frame(idealWidth: 0)
+                    // The narrowest column that still reads well, in this text size.
+                    Text(verbatim: "Drag each one").font(font).fixedSize().frame(height: 0).hidden()
+                        .accessibilityHidden(true)
+                }
+                Spacer(minLength: 0)
+                action.fixedSize()
+            }
+            VStack(alignment: .trailing, spacing: 8) {
+                text.frame(maxWidth: .infinity, alignment: .leading)
+                action.fixedSize()
+            }
+        }
+    }
+}
+
 /// One setup step at a time, in the same place and shape as the learning card.
 struct SetupCoach: View {
     @ObservedObject var studio: Studio
@@ -85,21 +115,33 @@ struct SetupCoach: View {
         }
     }
 
+    /// The step count gives way before the title does. The bar below still shows it.
+    private func header(count: Bool) -> some View {
+        let place = "Step \(step.rawValue + 1) of \(WalkthroughStep.total)"
+        return HStack(spacing: 10) {
+            if step == .ready && unlearned == 0 {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.mint).accessibilityHidden(true)
+            }
+            Text(title).font(compact ? .headline : .system(size: 18, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityLabel(step == .ready || count ? title : "\(title), \(place)")
+            if count {
+                Text("\(step.rawValue + 1) of \(WalkthroughStep.total)")
+                    .font(compact ? .caption.monospacedDigit() : .system(size: 15).monospacedDigit())
+                    .foregroundStyle(.secondary).fixedSize().accessibilityLabel(place)
+            }
+            Spacer(minLength: 0)
+            Button(step == .ready ? "Play" : studio.noEcho ? "Continue" : "Skip") { studio.advanceSetup() }
+                .buttonStyle(.bordered).fixedSize().disabled(studio.testingEcho)
+        }
+    }
+
     var body: some View {
         let done = step.rawValue
         VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 10) {
-                if step == .ready && unlearned == 0 {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.mint).accessibilityHidden(true)
-                }
-                Text(title).font(compact ? .headline : .system(size: 18, weight: .semibold)).lineLimit(1)
-                if step != .ready {
-                    Text("\(done + 1) of \(WalkthroughStep.total)").font(compact ? .caption.monospacedDigit() : .system(size: 15).monospacedDigit())
-                        .foregroundStyle(.secondary).accessibilityLabel("Step \(done + 1) of \(WalkthroughStep.total)")
-                }
-                Spacer(minLength: 0)
-                Button(step == .ready ? "Play" : studio.noEcho ? "Continue" : "Skip") { studio.advanceSetup() }
-                    .buttonStyle(.bordered).fixedSize().disabled(studio.testingEcho)
+            ViewThatFits(in: .horizontal) {
+                header(count: step != .ready)
+                header(count: false)
             }.frame(minHeight: compact ? 40 : 32)
             HStack(spacing: 5) {
                 ForEach(0..<WalkthroughStep.total, id: \.self) { n in
@@ -107,11 +149,8 @@ struct SetupCoach: View {
                         .frame(height: 5)
                 }
             }.accessibilityHidden(true)
-            HStack(spacing: 10) {
-                Text(detail).font(compact ? .subheadline : .system(size: 15)).foregroundStyle(.white.opacity(0.82))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                action.fixedSize()
+            CardRow(message: detail, font: compact ? .subheadline : .system(size: 15), color: .white.opacity(0.82)) {
+                action
             }.padding(.vertical, 2)
         }.padding(.horizontal, 14).padding(.vertical, 6)
             .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
@@ -137,7 +176,7 @@ struct Welcome: View {
                     column()
                     column(tight: true)
                     sideBySide
-                    ScrollView { column(tight: true) }
+                    scrolling
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 column().frame(width: 440)
@@ -155,6 +194,28 @@ struct Welcome: View {
             actions
             privacy.frame(maxWidth: .infinity)
         }.padding(tight ? 16 : compact ? 22 : 30).frame(idealWidth: compact ? 320 : nil)
+    }
+    /// Large text on a small iPhone. The buttons stay in view below the part that scrolls.
+    private var scrolling: some View {
+        let content = VStack(alignment: .leading, spacing: 14) {
+            heading
+            steps
+            if studio.firstRun { kits }
+            privacy.frame(maxWidth: .infinity)
+        }.padding(16)
+        return VStack(spacing: 0) {
+            if studio.preview {
+                // ImageRenderer can't draw a scroll view.
+                GeometryReader { bounds in
+                    content.fixedSize(horizontal: false, vertical: true)
+                        .frame(width: bounds.size.width, height: bounds.size.height, alignment: .top).clipped()
+                }
+            } else {
+                ScrollView { content }
+            }
+            Divider()
+            actions.padding(.horizontal, 16).padding(.vertical, 10)
+        }
     }
     /// A phone on its side.
     private var sideBySide: some View {

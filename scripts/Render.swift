@@ -1396,7 +1396,7 @@ struct Render {
                 else { throw CocoaError(.fileWriteUnknown) }
                 let url = URL(
                     fileURLWithPath:
-                        "build/screenshots/r10-\(phone ? "ios" : "mac")-\(view).png")
+                        "build/screenshots/r10-\(phone ? PhoneText.large ? "iosxl" : "ios" : "mac")-\(view).png")
                 try png.write(to: url)
                 if pairCue || pairTake || phraseTake || scrapeCue { studio.finishTake() }
                 studio.endFastCheck()

@@ -6,21 +6,24 @@ import SwiftUI
 /// Sliders, toggles and menus still draw as Mac controls.
 enum PhoneText {
     nonisolated(unsafe) static var on = false
-    static func style(_ style: Font.TextStyle, _ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        on ? .system(size: size, weight: weight) : .system(style)
+    /// RENDER_TEXT=large draws the largest standard setting, xxxLarge.
+    static let large = ProcessInfo.processInfo.environment["RENDER_TEXT"] == "large"
+    static var body: CGFloat { large ? 23 : 17 }
+    static func style(_ style: Font.TextStyle, _ size: CGFloat, _ larger: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        on ? .system(size: large ? larger : size, weight: weight) : .system(style)
     }
 }
 
 extension Font {
-    static var title: Font { PhoneText.style(.title, 28) }
-    static var title2: Font { PhoneText.style(.title2, 22) }
-    static var title3: Font { PhoneText.style(.title3, 20) }
-    static var headline: Font { PhoneText.style(.headline, 17, .semibold) }
-    static var body: Font { PhoneText.style(.body, 17) }
-    static var callout: Font { PhoneText.style(.callout, 16) }
-    static var subheadline: Font { PhoneText.style(.subheadline, 15) }
-    static var footnote: Font { PhoneText.style(.footnote, 13) }
-    static var caption: Font { PhoneText.style(.caption, 12) }
+    static var title: Font { PhoneText.style(.title, 28, 34) }
+    static var title2: Font { PhoneText.style(.title2, 22, 28) }
+    static var title3: Font { PhoneText.style(.title3, 20, 26) }
+    static var headline: Font { PhoneText.style(.headline, 17, 23, .semibold) }
+    static var body: Font { PhoneText.style(.body, 17, 23) }
+    static var callout: Font { PhoneText.style(.callout, 16, 22) }
+    static var subheadline: Font { PhoneText.style(.subheadline, 15, 21) }
+    static var footnote: Font { PhoneText.style(.footnote, 13, 19) }
+    static var caption: Font { PhoneText.style(.caption, 12, 18) }
 }
 
 /// Close to the iPhone's bordered button: 12 by 7 points of padding around the label.
@@ -56,7 +59,7 @@ struct ShareLink<Label: View>: View {
 extension View {
     /// Phone text and the iPhone's plain default button, which has no box around it.
     @ViewBuilder func phoneDefaults(_ phone: Bool) -> some View {
-        if phone { environment(\.font, .system(size: 17)).buttonStyle(PhonePlain()) } else { self }
+        if phone { environment(\.font, .system(size: PhoneText.body)).buttonStyle(PhonePlain()) } else { self }
     }
     /// Chosen over SwiftUI's generic version for `.buttonStyle(.bordered)`.
     func buttonStyle(_ style: BorderedButtonStyle) -> some View { buttonStyle(PhoneBordered()) }

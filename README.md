@@ -285,7 +285,7 @@ The range fetch avoids downloading an hour of video. FFmpeg may warn about the t
 
 ### Offscreen screenshots
 
-Run `./scripts/render.sh` after the Release Mac build with the fixture present. It crops frame 971 to remove the source caption and transforms the original polygons into preview coordinates. The shared SwiftUI views draw `r10-mac-*` and `r10-ios-*` previews under `build/screenshots/`, including Starter, Learn zones, Quick check, results, Record, free play, saved takes and pairing. The example responses and counts are simulated. These are offscreen Mac renders. They use an example invitation and an empty placeholder for the secure field. The desktop preview defaults to the [Round 6 timing example](eval/r6/audio.txt). The iPhone layout leaves device timing unavailable.
+Run `./scripts/render.sh` after the Release Mac build with the fixture present. It crops frame 971 to remove the source caption and transforms the original polygons into preview coordinates. The shared SwiftUI views draw `r10-mac-*` and `r10-ios-*` previews under `build/screenshots/`, including Starter, Learn zones, Quick check, results, Record, free play, saved takes and pairing. The example responses and counts are simulated. Add `RENDER_TEXT=large` to draw the iPhone screens at the largest standard text size, as `r10-iosxl-*`. These are offscreen Mac renders. They use an example invitation and an empty placeholder for the secure field. The desktop preview defaults to the [Round 6 timing example](eval/r6/audio.txt). The iPhone layout leaves device timing unavailable.
 
 ### Check accuracy and record a playtest
 
