@@ -311,6 +311,10 @@ final class Studio: ObservableObject {
     }
     var tapPrompt: Bool { prompt.hasPrefix("Tap ·") || prompt.hasPrefix("Tap softly ·") }
     var returningToCheck: Bool { afterLearning != nil }
+    /// "Rest", "Slide gently" and what comes next. These have no pad to point at.
+    var restPrompt: String? {
+        (checking || guiding) && promptZone == nil && fastCheck == nil && !freePlaying && !prompt.isEmpty ? prompt : nil
+    }
     @Published var savedLabels: Int?
     @Published private(set) var savedPair: PlaytestMetadata?
     var recordingPair: Bool { recorder?.pattern.restStart != nil }

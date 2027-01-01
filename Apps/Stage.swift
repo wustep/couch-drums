@@ -372,6 +372,10 @@ struct LiveStage: View {
         now: Double = CMClockGetTime(CMClockGetHostTimeClock()).seconds
     ) {
         let target = studio.guideTarget ?? studio.promptZone
+        // Nothing to hit, so clear the view for the words. A slide still needs the outlines.
+        let rest = studio.restPrompt
+        defer { if let rest { banner(&ctx, rest, size) } }
+        if let rest, !rest.hasPrefix("Slide") { return }
         guard target != nil || studio.preferences.overlays || studio.editing else { return }
         func xy(_ p: Point) -> CGPoint {
             CGPoint(x: p.reflected(studio.preferences.mirrored).x * size.width, y: p.y * size.height)
@@ -384,7 +388,7 @@ struct LiveStage: View {
         }
         let zones = studio.editing ? studio.setup.zones : studio.anchored
         var labels = [(center: CGPoint, name: String, color: Color, active: Bool)]()
-        var guide: (pad: CGRect, text: String, color: Color)?
+        var guide: (pad: CGRect, text: String, widest: String, fill: Color, ink: Color)?
         for (index, zone) in zones.enumerated() {
             if let target, target != index { continue }
             let selected = studio.editing && studio.selected == index
@@ -397,7 +401,8 @@ struct LiveStage: View {
             polygon.closeSubpath()
             // Consecutive cues can keep the same outline. Mark each tap
             // at the pad as well as in the prompt bar.
-            let cue = target == index && studio.checking && studio.checkedPair && studio.tapPrompt
+            let prompted = studio.guideTarget == nil && studio.promptZone == index
+            let cue = prompted && studio.tapPrompt
             let impact = target == index ? (cue ? 0.82 : 0.45) : light * (0.45 + 0.55 * Double(hit?.velocity ?? 0) / 127)
             let weight = (selected ? 2.5 : 1.5) + impact * 1.5
             ctx.fill(
@@ -412,12 +417,22 @@ struct LiveStage: View {
             if selected { zone.points.forEach { handle($0, .white) } }
             if studio.guideTarget == index {
                 let name = String(zone.name.prefix(18))
-                guide = (polygon.boundingRect, studio.learningZone != nil ? "\(name) · \(6 - studio.guideTaps) left"
-                    : studio.upcomingPad != nil ? "Next: " + name : name, tint)
+                let text = studio.learningZone != nil ? "\(name) · \(6 - studio.guideTaps) left"
+                    : studio.upcomingPad != nil ? "Next: " + name : name
+                guide = (polygon.boundingRect, text, text, tint, .black)
                 continue
             }
-            let name = cue ? "Tap · " + zone.name.prefix(13) : String(zone.name.prefix(18))
-            labels.append((xy(zone.center), name, cue ? .white : tint, cue || light > 0.1))
+            if prompted {
+                // Dark while waiting, bright at the moment to tap. The box is sized for
+                // the longer text so it stays still between the two.
+                let name = String(studio.checkName(zone.id).prefix(18))
+                let tap = studio.prompt.hasPrefix("Tap softly") ? "Tap softly · " : "Tap · "
+                guide = (polygon.boundingRect, cue ? tap + name : name,
+                    (studio.checkingScrapes ? "Tap softly · " : "Tap · ") + name,
+                    cue ? tint : .black.opacity(0.83), cue ? .black : .white)
+                continue
+            }
+            if rest == nil { labels.append((xy(zone.center), String(zone.name.prefix(18)), tint, light > 0.1)) }
         }
         // A single vocabulary at every scale. Lay the labels over all the
         // polygons, then nudge crowded names by the smallest clear offset.
@@ -464,19 +479,18 @@ struct LiveStage: View {
             ctx.draw(label, at: center)
         }
         if let guide {
-            // Only one pad shows during the guide. Make its cue readable from
-            // the couch, and keep it off the pad so the hand stays visible.
-            let label = ctx.resolve(Text(guide.text).font(
-                .system(size: max(17, min(34, size.width * 0.045)), weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundColor(.black))
-            let text = label.measure(in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
+            // Only one pad shows during the guide and the checks. Make its cue readable
+            // from the couch, and keep it off the pad so the hand stays visible.
+            let label = ctx.resolve(bigText(guide.text, size).foregroundColor(guide.ink))
+            let text = ctx.resolve(bigText(guide.widest, size))
+                .measure(in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
             let box = CGSize(width: text.width + 20, height: text.height + 8)
             let above = guide.pad.minY - box.height - 6
             let origin = CGPoint(
                 x: max(6, min(size.width - box.width - 6, guide.pad.midX - box.width / 2)),
                 y: above >= 6 ? above : min(size.height - box.height - 6, guide.pad.maxY + 6))
             let badge = CGRect(origin: origin, size: box)
-            ctx.fill(Path(roundedRect: badge, cornerRadius: 9), with: .color(guide.color))
+            ctx.fill(Path(roundedRect: badge, cornerRadius: 9), with: .color(guide.fill))
             ctx.draw(label, at: CGPoint(x: badge.midX, y: badge.midY))
         }
         if studio.drawing {
@@ -485,6 +499,18 @@ struct LiveStage: View {
             ctx.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: 2, dash: [4, 4]))
             studio.vertices.forEach { handle($0, .ember) }
         }
+    }
+    private func bigText(_ text: String, _ size: CGSize) -> Text {
+        Text(text).font(
+            .system(size: max(17, min(34, size.width * 0.045)), weight: .bold, design: .rounded).monospacedDigit())
+    }
+    private func banner(_ ctx: inout GraphicsContext, _ text: String, _ size: CGSize) {
+        let label = ctx.resolve(bigText(text, size).foregroundColor(.white))
+        let measured = label.measure(in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
+        let box = CGRect(x: (size.width - measured.width) / 2 - 12, y: 8,
+            width: measured.width + 24, height: measured.height + 10)
+        ctx.fill(Path(roundedRect: box, cornerRadius: 10), with: .color(.black.opacity(0.83)))
+        ctx.draw(label, at: CGPoint(x: box.midX, y: box.midY))
     }
     private func gesture(_ size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0).onChanged { drag in

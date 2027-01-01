@@ -499,10 +499,11 @@ struct Console: View {
                 Text(studio.guiding ? "Recording" : studio.micTrial != nil ? "Mic trial"
                     : studio.timingTrial != nil ? "Timing trial" : studio.tryingSurfaceAudio ? "Surface trial"
                     : studio.checkingScrapes ? "Scrape check" : studio.checkedPair ? "Pair check" : "Quick check")
-                    .font(.subheadline).foregroundStyle(.secondary).fixedSize()
+                    .font(compact ? .subheadline : .system(size: 15)).foregroundStyle(.secondary).fixedSize()
                 Spacer(minLength: 0)
                 Text(studio.prompt)
-                    .font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+                    .font(compact ? .headline.monospacedDigit() : .system(size: 20, weight: .semibold).monospacedDigit())
+                    .lineLimit(1).minimumScaleFactor(0.7)
                     .foregroundStyle(studio.tapPrompt ? Color.ember : .primary)
                 if !compact { Spacer() }
             }.padding(.horizontal, 8).frame(minHeight: compact ? 44 : 32)

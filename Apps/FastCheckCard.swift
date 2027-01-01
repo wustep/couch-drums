@@ -7,6 +7,10 @@ struct FastCheckCard: View {
     let check: FastCheck
     let compact: Bool
 
+    // The standard text styles are small on a Mac across the room.
+    private var detail: Font { compact ? .subheadline : .system(size: 15) }
+    private var small: Font { compact ? .caption : .system(size: 14) }
+
     private func name(_ i: Int) -> String { studio.checkName(check.pads[i]) }
     private var phrase: FastCheck.Phrase { check.phrases[min(check.current, check.phrases.count - 1)] }
     private func title(_ i: Int) -> String { i == 0 ? "Taking turns" : "Doubles" }
@@ -21,8 +25,8 @@ struct FastCheckCard: View {
     private var playing: some View {
         Group {
             HStack(spacing: 10) {
-                Text(title(check.current)).font(.headline).lineLimit(1)
-                Text("\(check.current + 1) of \(check.phrases.count)").font(.caption.monospacedDigit())
+                Text(title(check.current)).font(compact ? .headline : .system(size: 18, weight: .semibold)).lineLimit(1)
+                Text("\(check.current + 1) of \(check.phrases.count)").font(small.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 // A recording already has its own Finish button and indicator.
@@ -32,7 +36,7 @@ struct FastCheckCard: View {
             }.frame(minHeight: compact ? 40 : 32)
             grid(check.current)
             Text(phrase.miscount.map { "Heard \($0) of 8. Play all eight again." } ?? "Play these eight taps fast.")
-                .font(.subheadline).foregroundStyle(phrase.miscount == nil ? .white.opacity(0.82) : Color.ember)
+                .font(detail).foregroundStyle(phrase.miscount == nil ? .white.opacity(0.82) : Color.ember)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -48,7 +52,7 @@ struct FastCheckCard: View {
                         Text("on the right pad").fixedSize()
                         Text("right").fixedSize()
                         Color.clear.frame(width: 0, height: 0)
-                    }.font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
+                    }.font(detail).foregroundStyle(.secondary).accessibilityHidden(true)
                 } else {
                     Text("No score").font(.headline)
                 }
@@ -61,14 +65,14 @@ struct FastCheckCard: View {
                 ForEach(check.phrases.indices, id: \.self) { i in
                     VStack(alignment: .leading, spacing: 5) {
                         Text(title(i) + " · " + (check.right(in: i).map { "\($0)/8" } ?? "heard \(check.phrases[i].notes.count)"))
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                            .font(small.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                             .minimumScaleFactor(0.8)
                         grid(i, labels: false)
                     }
                 }
             }
             if let note {
-                Text(note).font(.subheadline).foregroundStyle(.white.opacity(0.82))
+                Text(note).font(detail).foregroundStyle(.white.opacity(0.82))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -90,7 +94,7 @@ struct FastCheckCard: View {
             ForEach(0..<2, id: \.self) { row in
                 HStack(spacing: 4) {
                     if labels {
-                        Text(name(row)).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(name(row)).font(small.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
                             .frame(width: compact ? 62 : 84, alignment: .leading)
                     }
                     ForEach(phrase.order.indices, id: \.self) { step in
@@ -114,7 +118,7 @@ struct FastCheckCard: View {
         case false?: fill = landed ? .ember : .white.opacity(wanted ? 0.3 : 0.07)
         case nil: fill = .white.opacity(wanted ? (heard ? 0.9 : 0.3) : 0.07)
         }
-        return RoundedRectangle(cornerRadius: 4).fill(fill).frame(maxWidth: .infinity).frame(height: 15)
+        return RoundedRectangle(cornerRadius: 4).fill(fill).frame(maxWidth: .infinity).frame(height: compact ? 15 : 22)
     }
     private func spoken(_ phrase: FastCheck.Phrase, _ i: Int) -> String {
         if let right = check.right(in: i), i < check.current { return "\(title(i)), \(right) of 8 on the right pad" }
