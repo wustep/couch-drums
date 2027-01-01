@@ -9,6 +9,8 @@ Play a couch, desk, stack of books or floor with sticks, hands or feet. The Mac 
 - **[Record MIDI](eval/ROUND-17.md)** saves pad performances for a DAW. During live play, **[Record MIDI only](eval/ROUND-44.md)** saves the triggered notes without storing audio or video.
 - Try the softer **[Felt kit](eval/ROUND-16.md)** and **[position-sensitive pads](eval/ROUND-14.md)**. The **[beat guide](eval/ROUND-15.md)** shows when strikes land against the metronome.
 
+**[Summary of the Opus rounds](eval/OPUS.md)** and what to try first on a real device.
+
 **[Camera accuracy on unfamiliar tabletops](eval/ROUND-46.md) still blocks release.** Across nine real excerpts, the default camera got 108 of 277 notes right with 64-frame audio blocks and 103 with 32-frame blocks, up from 90 and 85 in Round 28. All 18 gains at each size came from two exercises used in development, board edges and wood. Tile stayed at 3 of 10. Four of the nine recordings never finished their guide, which the live app would require. The five that did scored 87 of 168, and [the other four scored 21 of 109](eval/OPUS-4.md). Relearn both pads on older setups, check the [guide warnings](eval/ROUND-23.md) and try [Pair check](eval/ROUND-35.md) in your room.
 
 [Round 21](eval/ROUND-21.md) tracks missed attacks and false triggers on scratches. The [Round 13 comparison](eval/ROUND-13.md) covers the edited couch clip, 15 indoor recordings, multi-limb scenes and the opt-in Ensemble tracker. Ensemble can recover quieter chords at the cost of stray notes. [Test in your own room](#check-accuracy-and-record-a-playtest) with a six-tap guide. R11 guides still work.
