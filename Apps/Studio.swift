@@ -174,6 +174,12 @@ final class Studio: ObservableObject {
     @Published private(set) var surfaceTrial: SurfaceTrial?
     @Published private(set) var surfaceComparison: PairRouteComparison?
     private var surfaceDecisions = [SurfaceDecision]()
+    private var checkedAdjustment: PairAdjustment?
+    @Published private(set) var adjustmentComparison: PairRouteComparison?
+    var adjustmentReview: PairAdjustment? { currentCheck ? checkedAdjustment : nil }
+    private var comparingSurface: Bool {
+        tryingSurfaceAudio || (checking && checkEpoch == epoch && checkedAdjustment == .surfaceAudio)
+    }
     @Published private(set) var earlierFrames: Int?
     private var pairHistory = PairMotionHistory()
     private var micResponsesOnly = true
@@ -190,6 +196,7 @@ final class Studio: ObservableObject {
                 }
                 surfaceDecisions.removeAll()
                 surfaceComparison = nil
+                adjustmentComparison = nil
             }
         }
     }
@@ -876,7 +883,7 @@ final class Studio: ObservableObject {
             var route = setup
             if tryingSurfaceAudio { route.useSurfaceAudio = true }
             audio.processSurfaces(route, now: hostTime(), learning: learningZone != nil,
-                                  compare: tryingSurfaceAudio ? observeSurfaceDecision : nil) { time, sound in
+                                  compare: comparingSurface ? observeSurfaceDecision : nil) { time, sound in
                 self.learn(time, sound)
             }
         }
@@ -943,7 +950,7 @@ final class Studio: ObservableObject {
                 if !event.mic { micResponsesOnly = false }
                 let reply = Hit(event.input - checkStart, zone.id, event.velocity)
                 responses.append(reply)
-                if timingTrial != nil {
+                if timingTrial != nil || (checkedAdjustment != nil && checkedAdjustment != .surfaceAudio) {
                     let original = event.originalPairZone ?? event.zone
                     if setup.zones.indices.contains(original) {
                         ordinaryResponses.append(Hit(reply.time, setup.zones[original].id, reply.velocity))
@@ -1047,6 +1054,7 @@ final class Studio: ObservableObject {
     private func clearCheck() {
         if timingTrial != nil { restoreCameraFocus() }
         checkReview = nil
+        checkedAdjustment = nil
         micTrial = nil
         checkEpoch = nil
         surfaceTrial = nil
@@ -1104,6 +1112,17 @@ final class Studio: ObservableObject {
         setup.threshold = micTrial.threshold
         if let testedOffset { earlierFrames = testedOffset }
         savedTrial = true
+    }
+    /// Only a complete review of the still-active route offers this shortcut.
+    func turnOffReviewedAdjustment() {
+        guard let adjustmentReview, let adjustmentComparison, adjustmentComparison.candidate == checkReview,
+            let lastCheck, PairAdjustment(setup: setup, earlierFrames: activeFrameOffset, pattern: lastCheck) == adjustmentReview
+        else { return }
+        clearCheck()
+        switch adjustmentReview {
+        case .earlierMotion: resetPairTiming()
+        case .surfaceAudio: setup.useSurfaceAudio = false
+        }
     }
     func trySurfaceAudio() {
         guard let surfaceOffer, let lastCheck else { return }
@@ -1203,13 +1222,13 @@ final class Studio: ObservableObject {
     }
 
     func previewMicComparison(usual: [Double], trial: [Double]) {
-        precondition(preview && awaitingMic && (micTrial != nil || checkingScrapes))
+        precondition(preview && awaitingMic && (micTrial != nil || checkingScrapes || checkedAdjustment != nil))
         stopMicComparison()
         micComparison = MicComparison(pattern: checkPattern!, usual: usual, trial: trial)
     }
 
     func previewSurfaceComparison(camera: [Hit], assisted: [Hit]) -> [Hit] {
-        precondition(preview && awaitingMic && tryingSurfaceAudio)
+        precondition(preview && awaitingMic && comparingSurface)
         stopMicComparison()
         let end = checkStart + checkPattern!.duration
         precondition(acceptsCheckInput(checkStart) && acceptsCheckInput(end.nextDown))
@@ -1259,17 +1278,25 @@ final class Studio: ObservableObject {
         if surface != nil { resetRouteMeasurements() }
         checking = true
         checkPattern = pattern
+        if trial == nil, timing == nil, surface == nil, !cameraFallback,
+            let active = PairAdjustment(setup: setup, earlierFrames: activeFrameOffset, pattern: pattern),
+            active != .surfaceAudio || audio.supportsSurfaceAudio
+        {
+            checkedAdjustment = active
+        }
         lastPrompt = -1
         configure()
         // Arm before the first sample of the comparison. The two mic
         // streams and the displayed prompts use the same host clock.
-        let checkInput = trial != nil || surface != nil || pattern.slideStart != nil
+        let checkInput = trial != nil || surface != nil || pattern.slideStart != nil || checkedAdjustment != nil
         checkStart = hostTime() + (checkInput ? 0.1 : 0)
         if checkInput {
             let started: Bool
             if checkEpoch != epoch { started = false }
             else if let trial {
                 started = audio.beginMicComparison(trial, setup: setup, pattern: pattern, start: checkStart)
+            } else if checkedAdjustment != nil {
+                started = audio.beginPairReview(setup: setup, earlierFrames: activeFrameOffset, pattern: pattern, start: checkStart)
             } else if pattern.slideStart != nil {
                 started = audio.beginScrapeCheck(setup: setup, pattern: pattern, start: checkStart)
             } else {
@@ -1584,17 +1611,18 @@ final class Studio: ObservableObject {
             micComparison = nil
         }
         stopMicComparison()
-        if pattern.slideStart != nil && elapsed >= pattern.duration
+        let verifyWindow = pattern.slideStart != nil || checkedAdjustment != nil
+        if verifyWindow && elapsed >= pattern.duration
             && (micComparison == nil || (micTrial == nil && micComparison?.usual != micComparison?.trial))
         {
             checkEpoch = nil
-            message = "The mic didn’t cover the full scrape check. Repeat it before changing sensitivity."
+            message = "The mic didn’t cover the full check. Check again to retry."
         }
         if audio.dropped != dropsAtStart {
             checkEpoch = nil
             message = "Some audio events were lost. Repeat the check before changing your settings."
         }
-        if pattern.slideStart != nil, let rest = pattern.restStart, elapsed >= rest,
+        if verifyWindow, let rest = pattern.restStart, elapsed >= rest,
             micComparison == nil || checkEpoch != epoch
         {
             // Wall time alone cannot verify a quiet rest or slide. An
@@ -1602,6 +1630,11 @@ final class Studio: ObservableObject {
             clearCheck()
         } else {
             reviewCheck(pattern, responses: responses, elapsed: elapsed)
+        }
+        if let checkedAdjustment, micResponsesOnly, checkEpoch == epoch {
+            adjustmentComparison = checkedAdjustment.compare(
+                setup: setup, pattern: pattern, played: responses, elapsed: elapsed, start: checkStart,
+                ordinary: ordinary, decisions: surfaceDecisions, input: micComparison)
         }
         if timingTrial != nil, micResponsesOnly, checkEpoch == epoch {
             timingComparison = PairTimingComparison(
@@ -1623,7 +1656,8 @@ final class Studio: ObservableObject {
         promptZone = nil
         prompt = ""
         configure()
-        if (checkingScrapes || micTrial != nil || timingOffer != nil || timingTrial != nil || surfaceCard != nil)
+        if (checkingScrapes || checkedAdjustment != nil || micTrial != nil || timingOffer != nil
+            || timingTrial != nil || surfaceCard != nil)
             && currentCheck
             && checkReview?.finished == true { panel = .checkResults }
     }

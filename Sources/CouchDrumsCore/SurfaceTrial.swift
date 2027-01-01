@@ -35,9 +35,18 @@ public struct SurfaceTrial: Equatable, Sendable {
         pattern: GuidedPattern, played: [Hit], elapsed: Double, start: Double,
         decisions: [SurfaceDecision], input: MicComparison?
     ) -> PairRouteComparison? {
-        guard let input, input.usual == input.trial, input.usual.prompts == 8,
-            input.usual.hits == 8, input.usual.extras == 0, input.usual.restHits == 0,
-            played.count == 8, decisions.count == played.count else { return nil }
+        guard let comparison = Self.compare(pads: pads, pattern: pattern, played: played, elapsed: elapsed,
+                                             start: start, decisions: decisions, input: input),
+            comparison.candidate.rows.map(\.id) == baseline.rows.map(\.id),
+            comparison.candidate.restDuration == baseline.restDuration else { return nil }
+        return comparison
+    }
+
+    static func compare(
+        pads: [String], pattern: GuidedPattern, played: [Hit], elapsed: Double, start: Double,
+        decisions: [SurfaceDecision], input: MicComparison?
+    ) -> PairRouteComparison? {
+        guard input?.confirms(played) == true, decisions.count == played.count else { return nil }
         let notes = played.sorted { $0.time < $1.time }
         var camera = [Hit]()
         for (event, note) in zip(decisions, notes) {
@@ -49,9 +58,7 @@ public struct SurfaceTrial: Equatable, Sendable {
         }
         guard let comparison = PairRouteComparison(
             pattern: pattern, played: notes, uncorrected: camera, elapsed: elapsed),
-            comparison.repeats.prompts == 2, comparison.switches.prompts == 5,
-            comparison.candidate.rows.map(\.id) == baseline.rows.map(\.id),
-            comparison.candidate.restDuration == baseline.restDuration else { return nil }
+            comparison.repeats.prompts == 2, comparison.switches.prompts == 5 else { return nil }
         return comparison
     }
 

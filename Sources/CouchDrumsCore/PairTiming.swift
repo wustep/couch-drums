@@ -205,3 +205,46 @@ public struct PairRouteComparison: Equatable, Sendable {
         spoiled = changes - fixed
     }
 }
+
+/// Recheck a route already in use. The saved choice keeps playing throughout.
+/// Only the mixed eight-cue exercise has both switches and repeated pads.
+public enum PairAdjustment: Equatable, Sendable {
+    case earlierMotion(Int)
+    case surfaceAudio
+
+    public init?(setup: Setup, earlierFrames: Int?, pattern: GuidedPattern) {
+        guard setup.zones.count == 2,
+            let first = setup.zones.first(where: { $0.id == pattern.prompts.first?.zone }),
+            let second = setup.zones.first(where: { $0.id != first.id }),
+            let pair = GuidedPattern(pair: first, and: second),
+            pattern.prompts == pair.prompts, pattern.duration == pair.duration, pattern.restStart == pair.restStart
+        else { return nil }
+        if let earlierFrames {
+            guard (1...3).contains(earlierFrames), PairTimingTrial.supports(setup) else { return nil }
+            self = .earlierMotion(earlierFrames)
+        } else {
+            var camera = setup
+            camera.useSurfaceAudio = false
+            guard setup.useSurfaceAudio == true, setup.learnedSurfaces == 2, PairTimingTrial.supports(camera)
+            else { return nil }
+            self = .surfaceAudio
+        }
+    }
+
+    public func compare(
+        setup: Setup, pattern: GuidedPattern, played: [Hit], elapsed: Double, start: Double,
+        ordinary: [Hit], decisions: [SurfaceDecision], input: MicComparison?
+    ) -> PairRouteComparison? {
+        switch self {
+        case .earlierMotion(let frames):
+            guard PairAdjustment(setup: setup, earlierFrames: frames, pattern: pattern) == self,
+                input?.confirms(played) == true, decisions.isEmpty else { return nil }
+            return PairRouteComparison(pattern: pattern, played: played, uncorrected: ordinary, elapsed: elapsed)
+        case .surfaceAudio:
+            guard PairAdjustment(setup: setup, earlierFrames: nil, pattern: pattern) == self,
+                ordinary.isEmpty else { return nil }
+            return SurfaceTrial.compare(pads: setup.zones.map(\.id), pattern: pattern, played: played, elapsed: elapsed,
+                                        start: start, decisions: decisions, input: input)
+        }
+    }
+}

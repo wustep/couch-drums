@@ -46,6 +46,14 @@ public struct MicComparison: Equatable, Sendable {
         self.trial = b
     }
 
+    /// A routed comparison needs exactly the played attacks. Equal counts
+    /// alone could hide a silent crossing replaced by a different note.
+    func confirms(_ played: [Hit]) -> Bool {
+        guard !isScrapeCheck, usual == trial, usual.prompts == 8, usual.hits == 8,
+            usual.extras == 0, played.count == 8 else { return false }
+        return zip(usual.first, played.map(\.time).sorted()).allSatisfy { $0 == $1 }
+    }
+
     public enum Issue: Equatable, Sendable {
         case lostResponse, extraResponses, moreDuringRest, sameCoverage, sameExtras
         case differentAttack, moreDuringSlide, noSlideReduction, extraWhileTapping

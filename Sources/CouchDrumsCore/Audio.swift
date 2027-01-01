@@ -432,6 +432,14 @@ public final class DrumAudio {
         return beginInputWindow(setup, pattern: pattern, start: start)
     }
 
+    /// Verify the whole check without changing the route or the threshold.
+    public func beginPairReview(setup: Setup, earlierFrames: Int?, pattern: GuidedPattern, start: Double) -> Bool {
+        cancelMicComparison()
+        guard let active = PairAdjustment(setup: setup, earlierFrames: earlierFrames, pattern: pattern),
+            capturingSurfaces == (active == .surfaceAudio) else { return false }
+        return beginInputWindow(setup, pattern: pattern, start: start)
+    }
+
     private func beginInputWindow(_ candidate: Setup, pattern: GuidedPattern, start: Double) -> Bool {
         let token = cd_beginMicComparison(dsp, candidate.threshold, candidate.strikeFloor, start, start + pattern.duration)
         guard token != 0 else { return false }

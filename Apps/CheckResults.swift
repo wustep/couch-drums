@@ -98,6 +98,8 @@ struct CheckResults: View {
                 sensitivity(trial)
             } else if let trial = studio.surfaceCard {
                 surface(trial)
+            } else if let route = studio.adjustmentReview {
+                activeRoute(route)
             }
             ForEach(report.rows) { row in
                 padRow(row)
@@ -108,6 +110,42 @@ struct CheckResults: View {
             .font(.caption).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func transitions(_ comparison: PairRouteComparison) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Same pad · \(comparison.repeats.ordinary) → \(comparison.repeats.candidate) of \(comparison.repeats.prompts)")
+            Text("Switched pads · \(comparison.switches.ordinary) → \(comparison.switches.candidate) of \(comparison.switches.prompts)")
+            Text("The first tap counts only in the total.").font(.caption).foregroundStyle(.secondary)
+        }.monospacedDigit()
+    }
+
+    private func activeRoute(_ route: PairAdjustment) -> some View {
+        let surface = route == .surfaceAudio
+        let name = surface ? "Surface audio" : "Earlier motion"
+        let camera = surface ? "Camera at impact" : "Usual timing"
+        return VStack(alignment: .leading, spacing: 8) {
+            Label("\(name) is on", systemImage: surface ? "waveform" : "camera.viewfinder").font(.headline)
+            if let comparison = studio.adjustmentComparison {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(camera)  \(comparison.ordinary.score.correct)/8")
+                    Text("\(name)  \(comparison.candidate.score.correct)/8")
+                }.font(.headline.monospacedDigit()).accessibilityElement(children: .combine)
+                Text("\(comparison.fixed) fixed · \(comparison.spoiled) made worse")
+                    .foregroundStyle(comparison.spoiled > 0 ? Color.ember : .secondary).monospacedDigit()
+                transitions(comparison)
+                Text(surface ? "Done keeps surface audio on for this setup." : "Done keeps earlier motion on for this session.")
+                    .foregroundStyle(.secondary)
+                trialButton(surface ? "Turn off surface audio" : "Turn off earlier motion") {
+                    studio.turnOffReviewedAdjustment()
+                }
+            } else {
+                Text("To compare the same eight taps, play one note per prompt and keep the rest quiet.")
+            }
+        }
+        .font(.callout).fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func timing(_ trial: PairTimingTrial) -> some View {
@@ -135,11 +173,7 @@ struct CheckResults: View {
                 }.font(.headline.monospacedDigit()).accessibilityElement(children: .combine)
                 Text("\(comparison.fixed) fixed · \(comparison.spoiled) made worse")
                     .foregroundStyle(.secondary).monospacedDigit()
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Same pad · \(comparison.repeats.ordinary) → \(comparison.repeats.earlier) of \(comparison.repeats.prompts)")
-                    Text("Switched pads · \(comparison.switches.ordinary) → \(comparison.switches.earlier) of \(comparison.switches.prompts)")
-                    Text("The first tap counts only in the total.").font(.caption).foregroundStyle(.secondary)
-                }.monospacedDigit()
+                transitions(comparison)
                 if studio.canUseEarlierMotion {
                     Text("Both pads improved. Use earlier motion for this session or choose Done to keep your usual timing.")
                 } else if !comparison.helpedBoth {

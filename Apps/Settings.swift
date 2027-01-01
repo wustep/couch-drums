@@ -907,7 +907,14 @@ struct StudioSettings: View {
                 Text("For scrapes, play the first four taps softly. After the rest, gently slide a finger across the surface without tapping.")
                     .font(.caption).foregroundStyle(dim)
             }
-            if PairTimingTrial.supports(studio.setup), studio.earlierFrames == nil {
+            if let pattern = GuidedPattern(pair: first, and: second),
+                let route = PairAdjustment(setup: studio.setup, earlierFrames: studio.earlierFrames, pattern: pattern)
+            {
+                Text(route == .surfaceAudio
+                    ? "The pair check compares surface audio with the camera on the same taps. Only surface audio plays."
+                    : "The pair check compares earlier motion with usual timing on the same taps. Only earlier motion plays.")
+                    .font(.caption).foregroundStyle(dim)
+            } else if PairTimingTrial.supports(studio.setup), studio.earlierFrames == nil {
                 Text("If both pads consistently trigger each other, you may get a second check using earlier motion.")
                     .font(.caption).foregroundStyle(dim)
             }
