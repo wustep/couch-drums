@@ -30,6 +30,7 @@ let usage = """
     couch-drums-eval pair-delivery DIRECTORY constant|jitter|skip|stall|step PHASE [--quantum 32|64]
     --quantum 32|64   # also available for scenes continuous, defaults to 64
     --higher-sensitivity | --lower-sensitivity   # change playback threshold only after learning the guide
+    --softer-guide   # multi-limb only. Use the more sensitive setting before learning the guide too
     --ensemble   # also available for fixture, session and scenes continuous
     couch-drums-eval greatest-hits DIRECTORY   # original Greatest Hits mic WAV and footage
     couch-drums-eval surfaces   # separate synthetic impact experiment
@@ -39,7 +40,11 @@ let usage = """
 let ensembleRequested = CommandLine.arguments.dropFirst().contains("--ensemble")
 let trialFlags = ["--higher-sensitivity", "--lower-sensitivity"]
 let sensitivityRequest = CommandLine.arguments.dropFirst().filter { trialFlags.contains($0) }
-let args = CommandLine.arguments.dropFirst().filter { $0 != "--ensemble" && !trialFlags.contains($0) }
+/// Use the more sensitive setting for the guide and the playing, as the guide card offers.
+let softerGuide = CommandLine.arguments.dropFirst().contains("--softer-guide")
+let args = CommandLine.arguments.dropFirst().filter {
+    $0 != "--ensemble" && $0 != "--softer-guide" && !trialFlags.contains($0)
+}
 
 func applyTrialSensitivity(_ setup: inout Setup) throws {
     #if CURRENT_REPLAY
@@ -229,6 +234,7 @@ func enst(_ path: String, _ txt: String) throws {
     report("ENST-Drums", trial, hits, audioOnly: true)
 }
 do {
+    if softerGuide && args.first != "multi-limb" { throw BenchError.invalid }
     if !sensitivityRequest.isEmpty {
         let supported = args.first == "multi-limb" || args.starts(with: ["scenes", "continuous"])
             || (args.first == "fixture" && args.contains("--sweep") && args.contains("--visual-guide"))

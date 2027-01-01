@@ -119,6 +119,8 @@ final class Studio: ObservableObject {
     }
     @Published var reviewZone: Int?
     @Published var guideWarning: GuideWarning?
+    @Published private(set) var guideAdvice: GuideHelp.Advice?
+    private var guideHelp: GuideHelp?
     /// Offered when the learning taps on both pads point to earlier motion.
     @Published private(set) var guideTimingOffer: PairTimingTrial?
     private var guideTiming: GuideTiming?
@@ -1081,6 +1083,7 @@ final class Studio: ObservableObject {
             #endif
         }
         if fastChecking { advanceFastCheck(to: hostTime()) }
+        if learningZone != nil { updateGuideAdvice(at: hostTime()) }
         if midiDrained { finishPads() }
         else if liveTake && padStatus != padTake.status { padStatus = padTake.status }
         if calibrating, let onset, hostTime() - onset > 0.33 {
@@ -1415,6 +1418,15 @@ final class Studio: ObservableObject {
         return played
     }
 
+    func previewGuideAdvice(_ advice: GuideHelp.Advice?) {
+        precondition(preview)
+        guideAdvice = advice
+    }
+    func previewGuideSilence(_ seconds: Double) {
+        precondition(preview && learningZone != nil)
+        if guideHelp == nil { guideHelp = GuideHelp(at: hostTime()) }
+        updateGuideAdvice(at: hostTime() + seconds)
+    }
     func previewPhraseEnd(at time: Double) {
         precondition(preview && fastChecking)
         advanceFastCheck(to: time)
@@ -1629,6 +1641,7 @@ final class Studio: ObservableObject {
         learningZone = selected
         if guideTiming?.describes(setup) != true { guideTiming = GuideTiming(setup: setup) }
         guideTiming?.begin(selected)
+        guideHelp = GuideHelp(at: hostTime())
         analyzer.collect(selected)
         prompt = ""
         configure()
@@ -1642,14 +1655,33 @@ final class Studio: ObservableObject {
         guideTaps = 0
         guideMotionTaps = 0
         keptPreviousGuide = false
+        guideHelp = nil
+        if guideAdvice != nil { guideAdvice = nil }
         analyzer.collect(nil)
         surfaceGuide = SurfaceGuide()
+    }
+    private func updateGuideAdvice(at now: Double) {
+        let advice = guideHelp?.advice(at: now, threshold: setup.threshold)
+        if advice != guideAdvice { guideAdvice = advice }
+    }
+    /// Keep the taps already learned and listen for quieter ones on every pad.
+    func hearSofterTaps() {
+        guard learningZone != nil, guideAdvice == .softer, let threshold = GuideHelp.softer(than: setup.threshold)
+        else { return }
+        guideTiming?.adopt(threshold: threshold)
+        guideHelp?.raise(at: hostTime())
+        setup.threshold = threshold
+        updateGuideAdvice(at: hostTime())
     }
     private func learn(_ time: Double, _ signature: SurfaceSignature) {
         guard let i = learningZone, setup.zones.indices.contains(i) else { return }
         let accepted = surfaceGuide.count
         surfaceGuide.observe(time: time, signature: signature, camera: analyzer, deadline: time + setup.lookAhead)
-        if surfaceGuide.count > accepted { guideTiming?.tap(at: time) }
+        if surfaceGuide.count > accepted {
+            guideTiming?.tap(at: time)
+            guideHelp?.tap(at: hostTime())
+            updateGuideAdvice(at: hostTime())
+        }
         let usable = surfaceGuide.motionCount
         if !surfaceGuide.complete {
             guideTaps = surfaceGuide.count

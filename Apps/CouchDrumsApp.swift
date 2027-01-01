@@ -443,6 +443,20 @@ struct Console: View {
                                     : "End the guide and try eight taps, including two in a row on each pad.")
                         }
                     }.padding(.vertical, canCheck ? 2 : 4)
+                } else if let advice = studio.guideAdvice {
+                    HStack(spacing: 8) {
+                        Text(advice == .listening ? "Now hearing softer taps. Tap again."
+                            : advice == .softer ? "Not hearing your taps?" : "No taps heard. Tap harder, or move the mic closer.")
+                            .font(.subheadline).foregroundStyle(advice == .listening ? .white : Color.ember)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if advice == .softer {
+                            Spacer(minLength: 0)
+                            Button { studio.hearSofterTaps() } label: {
+                                Text("Hear softer taps").frame(minHeight: compact ? 34 : 22)
+                            }.buttonStyle(.bordered).fixedSize()
+                                .accessibilityHint("Raises mic sensitivity for every pad. You can lower it in Settings, Playing.")
+                        }
+                    }.padding(.vertical, advice == .softer ? 2 : 4)
                 } else {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Tap \(studio.guideTaps + 1) of 6 · Leave half a second between taps.")

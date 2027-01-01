@@ -72,7 +72,15 @@ struct LimbScene: Decodable {
 func multiLimbReplay(at folder: URL, quantum: Int) throws {
     let data = try Data(contentsOf: folder.appendingPathComponent("scene.json"))
     let scene = try JSONDecoder().decode(LimbScene.self, from: data)
-    let input = try scene.decode(at: folder)
+    var input = try scene.decode(at: folder)
+    #if CURRENT_REPLAY
+    if softerGuide {
+        guard sensitivityRequest.isEmpty, let level = GuideHelp.softer(than: input.session.setup.threshold) else {
+            throw BenchError.invalid
+        }
+        input.session.setup.threshold = level
+    }
+    #endif
     var pipeline = Evaluation()
     pipeline.quantum = quantum
     pipeline.useArrivalTimes = false

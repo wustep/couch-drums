@@ -12,7 +12,7 @@ public struct GuideTiming {
         let votes: PairMotionReview
     }
 
-    private let layout: Setup
+    private var layout: Setup
     private var history = PairMotionHistory()
     private var learning: (pad: Int, votes: PairMotionReview)?
     private var learned = [Int: Pad]()
@@ -25,6 +25,8 @@ public struct GuideTiming {
     /// Learning a pad changes only its guide. Moving an outline or changing a
     /// control makes the earlier taps describe a different setup.
     public func describes(_ setup: Setup) -> Bool { Self.withoutGuides(setup) == layout }
+    /// The votes come from the camera, so a more sensitive mic keeps them.
+    public mutating func adopt(threshold: Float) { layout.threshold = threshold }
 
     private static func withoutGuides(_ setup: Setup) -> Setup {
         var bare = setup
