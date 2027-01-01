@@ -251,6 +251,11 @@ final class Studio: ObservableObject {
     var canSaveTrial: Bool {
         !savedTrial && sensitivityIssue == nil
     }
+    var sensitivityTimingReview: MicComparison.ShiftedAttack? {
+        guard !savedTrial, let micComparison, !micComparison.isScrapeCheck,
+            sensitivityIssue == .microphone(.differentAttack) else { return nil }
+        return micComparison.shiftedAttack
+    }
     var canUseEarlierMotion: Bool {
         guard currentCheck, micResponsesOnly, let timingTrial, let timingComparison,
             timingComparison.earlier == checkReview else { return false }
@@ -1152,8 +1157,8 @@ final class Studio: ObservableObject {
         guard let trial = sensitivityOffer, let lastCheck else { return }
         beginCheck(lastCheck, trial: trial)
     }
-    func saveSensitivity() {
-        guard canSaveTrial, let micTrial else { return }
+    func saveSensitivity(confirming shift: MicComparison.ShiftedAttack? = nil) {
+        guard let micTrial, shift == nil ? canSaveTrial : sensitivityTimingReview == shift else { return }
         // Both checks used this session's approved motion offset. Committing
         // just the tested threshold must keep the same camera routing.
         let testedOffset = activeFrameOffset

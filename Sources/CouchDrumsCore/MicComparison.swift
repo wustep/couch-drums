@@ -36,6 +36,14 @@ public struct MicComparison: Equatable, Sendable {
 
     public let usual, trial: Responses
     public let isScrapeCheck: Bool
+    /// The first cue on which both settings responded but may have
+    /// responded to different sounds. Repetition is one-based on this pad.
+    public struct ShiftedAttack: Equatable, Sendable {
+        public let zone: String
+        public let repetition: Int
+        public let offset: Double
+    }
+    public let shiftedAttack: ShiftedAttack?
 
     public init?(pattern: GuidedPattern, usual: [Double], trial: [Double]) {
         guard pattern.freePlayStart == nil, !pattern.prompts.isEmpty,
@@ -44,6 +52,17 @@ public struct MicComparison: Equatable, Sendable {
         isScrapeCheck = pattern.slideStart != nil
         self.usual = a
         self.trial = b
+        // A later rebound can otherwise replace a lost tap, or a quieter
+        // sound can open the retrigger guard just before the actual tap.
+        // Allow 5 ms for the threshold to move along the same attack.
+        var shift: ShiftedAttack?
+        for i in pattern.prompts.indices {
+            guard let first = a.first[i], let next = b.first[i], abs(next - first) > 0.005 + 1e-9 else { continue }
+            shift = ShiftedAttack(zone: pattern.prompts[i].zone, repetition: pattern.repetition(at: i),
+                                  offset: next - first)
+            break
+        }
+        shiftedAttack = shift
     }
 
     /// A routed comparison needs exactly the played attacks. Equal counts
@@ -60,13 +79,7 @@ public struct MicComparison: Equatable, Sendable {
     }
 
     public func issue(for direction: SensitivityTrial.Direction) -> Issue? {
-        for (a, b) in zip(usual.first, trial.first) {
-            guard let a else { continue }
-            guard let b else { return .lostResponse }
-            // A later rebound in the same 600 ms window cannot stand in for
-            // the player's light tap. Allow up to 5 ms of threshold movement.
-            if isScrapeCheck && abs(a - b) > 0.005 + 1e-9 { return .differentAttack }
-        }
+        if zip(usual.first, trial.first).contains(where: { $0 != nil && $1 == nil }) { return .lostResponse }
         if isScrapeCheck {
             if trial.slideHits > usual.slideHits { return .moreDuringSlide }
             if direction == .less && trial.slideHits == usual.slideHits { return .noSlideReduction }
@@ -76,6 +89,7 @@ public struct MicComparison: Equatable, Sendable {
         }
         if trial.restHits > usual.restHits { return .moreDuringRest }
         if trial.extras > usual.extras { return .extraResponses }
+        if isScrapeCheck && shiftedAttack != nil { return .differentAttack }
         switch direction {
         case .more: return trial.hits > usual.hits ? nil : .sameCoverage
         case .less: return trial.extras < usual.extras ? nil : .sameExtras

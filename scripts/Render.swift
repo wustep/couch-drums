@@ -153,7 +153,8 @@ struct Render {
         print("Pair controller · availability, first cue and return after relearning verified")
     }
 
-    @MainActor static func sensitivityCheck(_ studio: Studio, lower: Bool, repeatTrial: Bool, tied: Bool = false) {
+    @MainActor static func sensitivityCheck(_ studio: Studio, lower: Bool, repeatTrial: Bool, tied: Bool = false,
+                                            shifted: Bool = false) {
         let a = studio.setup.zones[0], b = studio.setup.zones[1]
         let pair = GuidedPattern(pair: a, and: b)!
         let original = studio.setup.threshold
@@ -166,9 +167,11 @@ struct Render {
         studio.trySensitivity()
         precondition(studio.checking && studio.activeThreshold == (lower ? original * 2 : original / 2))
         precondition(studio.setup.threshold == original)
-        studio.previewMicComparison(usual: (tied ? pair.prompts : notes).map(\.time), trial: pair.prompts.map(\.time))
-        studio.finishCheck(responses: pair.prompts, elapsed: pair.duration)
-        precondition(studio.activeThreshold == original && studio.canSaveTrial != tied)
+        var played = pair.prompts
+        if shifted { played[5].time += lower ? 0.08 : -0.012 }
+        studio.previewMicComparison(usual: (tied ? pair.prompts : notes).map(\.time), trial: played.map(\.time))
+        studio.finishCheck(responses: played, elapsed: pair.duration)
+        precondition(studio.activeThreshold == original && studio.canSaveTrial == (!tied && !shifted))
         precondition(studio.panel == .checkResults)
     }
 
@@ -200,6 +203,11 @@ struct Render {
         studio.finishCheck(responses: pattern.prompts, elapsed: pattern.duration)
         precondition(studio.canSaveTrial != late)
         precondition(!late || studio.sensitivityIssue == .microphone(.differentAttack))
+        if late {
+            precondition(studio.sensitivityTimingReview == nil)
+            studio.saveSensitivity(confirming: studio.micComparison!.shiftedAttack!)
+            precondition(!studio.savedTrial)
+        }
     }
 
     @MainActor static func verifyScrapes() {
@@ -258,6 +266,24 @@ struct Render {
             precondition(studio.sensitivityIssue == .microphone(lower ? .sameExtras : .sameCoverage))
             studio.saveSensitivity()
             precondition(studio.setup.threshold == original && !studio.savedTrial)
+            sensitivityCheck(studio, lower: lower, repeatTrial: true, shifted: true)
+            precondition(studio.sensitivityIssue == .microphone(.differentAttack))
+            precondition(studio.micComparison?.shiftedAttack?.zone == pattern.prompts[5].zone)
+            precondition(studio.micComparison?.shiftedAttack?.repetition == 4)
+            studio.saveSensitivity()
+            precondition(studio.setup.threshold == original && !studio.savedTrial)
+            let shift = studio.sensitivityTimingReview!
+            studio.setup.lookAhead = 0.01
+            studio.setup.lookAhead = 0
+            studio.saveSensitivity(confirming: shift)
+            precondition(studio.setup.threshold == original && !studio.savedTrial)
+            let confirm = Studio(previewSetup: .starter)
+            confirm.live = true
+            confirm.videoReady = true
+            sensitivityCheck(confirm, lower: lower, repeatTrial: true, shifted: true)
+            confirm.saveSensitivity(confirming: confirm.sensitivityTimingReview!)
+            precondition(confirm.savedTrial && confirm.setup.threshold == (lower ? original * 2 : original / 2))
+            precondition(confirm.sensitivityTimingReview == nil)
         }
         sensitivityCheck(studio, lower: false, repeatTrial: false)
         studio.trySensitivity()
@@ -276,7 +302,7 @@ struct Render {
         studio.repeatCheck()
         precondition(studio.checking && studio.micTrial == nil && studio.activeThreshold == original * 2)
         studio.finishTake()
-        print("Sensitivity · same-input ties, missing audio, cancel, stale trial, apply once and repeat verified")
+        print("Sensitivity · early and late timing review, consent, ties, missing audio, cancellation and stale trials verified")
     }
 
     @MainActor static func surfaceStudio() throws -> Studio {
@@ -744,8 +770,8 @@ struct Render {
             }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["live", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
-                : ["live", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
+                ? ["live", "small-mic-shift", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-tap", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired"]
+                : ["live", "mic-shift", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired"])
             {
                 let weak = view.hasSuffix("weak-guide-review")
                 let kept = view.hasSuffix("retake-guide-review")
@@ -875,7 +901,8 @@ struct Render {
                 let micReview = view.contains("mic-")
                 if micReview {
                     sensitivityCheck(studio, lower: view.hasPrefix("small-"),
-                                     repeatTrial: !view.hasSuffix("offer"), tied: view.hasSuffix("tie"))
+                                     repeatTrial: !view.hasSuffix("offer"), tied: view.hasSuffix("tie"),
+                                     shifted: view.hasSuffix("shift"))
                 }
                 let timingReview = view.contains("timing-")
                 let surfaceReview = view.contains("surface-")

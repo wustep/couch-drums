@@ -53,7 +53,11 @@ public struct SensitivityTrial: Equatable, Sendable {
         guard let comparison, comparison.usual.prompts == result.score.prompts,
               comparison.isScrapeCheck == baseline.isScrapeCheck else { return .incomplete }
         if let issue = comparison.issue(for: direction) { return .microphone(issue) }
-        return noteIssue(result)
+        if let issue = noteIssue(result) { return issue }
+        // An ordinary check can lose a light tap OR remove a stray sound
+        // before a good tap. Ask the player only after every hard check passes.
+        if comparison.shiftedAttack != nil { return .microphone(.differentAttack) }
+        return nil
     }
 
     private func noteIssue(_ result: CheckReview) -> Issue? {
