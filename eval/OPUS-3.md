@@ -4,9 +4,11 @@
 
 ## Why
 
-[Round 47](ROUND-47.md) found that 179 of 200 heard notes in our real two-pad recordings came less than 250 ms after the one before. Only 98 of those, 55%, reached the right pad. Guessing between two pads gives about 50%.
+On our five real recordings with a finished guide, the camera got 52 of 60 separate guide taps right. In the playing that followed, it got 87 of 135 heard notes right, or 64%. Guessing between two pads gives about 50%.
 
-Our checks never play that fast. Check a pair leaves 0.8 seconds between taps and Quick check leaves 0.95. A player can pass both and still get wrong drums as soon as they play properly.
+Our checks use separate taps too. Check a pair leaves 0.8 seconds between them and Quick check leaves 0.95. In those recordings, most notes came less than 250 ms apart. A player can pass both checks and still get wrong drums in a song.
+
+**Correction, added in round 4.** This section first said that playing fast causes the errors. [Round 47](ROUND-47.md) does not show that. Notes under 250 ms apart were right 98 of 179 times, and the few slower ones 6 of 14. Playing is harder than separate guide taps, and we do not know why. See [round 4](OPUS-4.md).
 
 ## What is new
 
