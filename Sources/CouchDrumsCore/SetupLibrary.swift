@@ -15,9 +15,8 @@ public enum SetupLibrary {
         return (setups, setups.count == entries.count)
     }
 
-    /// "Starter", then "Starter 2", so two new setups never look the same in the list.
-    public static func freeName(_ name: String, in setups: [Setup]) -> String {
-        let taken = Set(setups.map(\.name))
+    /// "Starter", then "Starter 2", so two new ones never look the same in a list.
+    public static func freeName(_ name: String, in taken: [String]) -> String {
         guard taken.contains(name) else { return name }
         var base = name
         var number = 2

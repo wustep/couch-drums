@@ -164,6 +164,39 @@ public struct Setup: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
+    /// Copies the sound in use, with every pad's mix, and switches to the copy.
+    public mutating func duplicateSound() {
+        var copy = sound
+        copy.id = UUID()
+        copy.name = SetupLibrary.freeName(sound.name, in: sounds.map(\.name))
+        sounds.append(copy)
+        activeSound = sounds.count - 1
+    }
+    /// Deletes the sound in use and switches to its neighbor. The last one stays.
+    public mutating func deleteSound() {
+        guard sounds.count > 1 else { return }
+        let index = activeSound
+        activeSound = 0
+        sounds.remove(at: index)
+        activeSound = min(index, sounds.count - 1)
+        dropUnusedSamples()
+    }
+    /// Plays the same pad mixes on another kit. A name that only said which kit it was follows.
+    public mutating func useKit(_ kit: Kit) {
+        guard sound.kit != kit else { return }
+        let old = sound.kit.rawValue
+        if sound.name == old || (sound.name.hasPrefix(old + " ") && Int(sound.name.dropFirst(old.count + 1)) != nil) {
+            sounds[activeSound].name = SetupLibrary.freeName(
+                kit.rawValue, in: sounds.indices.filter { $0 != activeSound }.map { sounds[$0].name })
+        }
+        sounds[activeSound].kit = kit
+    }
+    /// Imported audio that no pad plays any more would still be saved and exported.
+    public mutating func dropUnusedSamples() {
+        let used = Set(sounds.flatMap { $0.channels.values.compactMap(\.sample) })
+        if samples.contains(where: { !used.contains($0.key) }) { samples = samples.filter { used.contains($0.key) } }
+    }
+
     public func zone(at p: Point) -> Zone? { zones.last { $0.contains(p) } }
     public func json() throws -> Data {
         let encoder = JSONEncoder()

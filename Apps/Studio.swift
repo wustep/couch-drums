@@ -2181,6 +2181,7 @@ final class Studio: ObservableObject {
         var copy = setup
         for i in copy.sounds.indices { copy.sounds[i].channels[zone.id] = nil }
         copy.zones.remove(at: selected)
+        copy.dropUnusedSamples()
         selected = 0
         setup = copy
         panel = nil
@@ -2189,7 +2190,7 @@ final class Studio: ObservableObject {
     func add(_ layout: Setup) {
         var new = layout
         new.id = UUID()
-        new.name = SetupLibrary.freeName(layout.name, in: library)
+        new.name = SetupLibrary.freeName(layout.name, in: library.map(\.name))
         choose(new)
     }
     func rename(_ id: UUID, to name: String) {
@@ -2238,6 +2239,7 @@ final class Studio: ObservableObject {
         copy.samples[key] = bytes
         mix.sample = key
         copy.sounds[copy.activeSound].channels[zone.id] = mix
+        copy.dropUnusedSamples()
         try audio.load(copy)
         setup = copy
     }

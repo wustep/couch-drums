@@ -137,30 +137,20 @@ struct SetupsSheet: View {
         }
     }
 
-    @ViewBuilder private func more(_ setup: Setup) -> some View {
-        let dots = Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold)).foregroundStyle(dim)
-            .frame(width: 44, height: 44).contentShape(Rectangle())
-        if studio.preview {
-            dots
-        } else {
-            Menu {
-                Button("Rename", systemImage: "pencil") {
-                    name = setup.name
-                    renaming = setup
-                    askName = true
-                }
-                Button("Duplicate", systemImage: "plus.square.on.square") { studio.add(setup) }
-                Button("Export", systemImage: "square.and.arrow.up") { export(setup) }
-                Divider()
-                Button("Delete", systemImage: "trash", role: .destructive) {
-                    deleting = setup
-                    confirmDelete = true
-                }
-                    .disabled(studio.library.count < 2)
-            } label: {
-                dots
-            }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("More for \(setup.name)")
+    private func more(_ setup: Setup) -> some View {
+        SheetMore(name: setup.name, preview: studio.preview) {
+            Button("Rename", systemImage: "pencil") {
+                name = setup.name
+                renaming = setup
+                askName = true
+            }
+            Button("Duplicate", systemImage: "plus.square.on.square") { studio.add(setup) }
+            Button("Export", systemImage: "square.and.arrow.up") { export(setup) }
+            Divider()
+            Button("Delete", systemImage: "trash", role: .destructive) {
+                deleting = setup
+                confirmDelete = true
+            }.disabled(studio.library.count < 2)
         }
     }
 
@@ -180,7 +170,9 @@ struct SetupsSheet: View {
 
     private func export(_ setup: Setup) {
         do {
-            document = try SetupDocument(setup)
+            var copy = setup
+            copy.dropUnusedSamples()
+            document = try SetupDocument(copy)
             exportName = setup.name
             exporting = true
         } catch { studio.message = error.localizedDescription }

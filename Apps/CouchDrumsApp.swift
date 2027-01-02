@@ -111,7 +111,7 @@ struct Console: View {
                         CheckResults(studio: studio, report: report, compact: compact)
                     }
                 case .setup: SetupsSheet(studio: studio, compact: compact)
-                case .sound: SoundSheet(studio: studio)
+                case .sound: SoundSheet(studio: studio, compact: compact)
                 }
             }
             .preferredColorScheme(.dark).tint(.ember)
@@ -389,7 +389,7 @@ struct Console: View {
                     } label: {
                         Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44).background(
                             Color.shell, in: Circle())
-                    }.disabled(studio.lockMix).accessibilityLabel("Mix")
+                    }.disabled(studio.lockMix).accessibilityLabel("Sounds")
                     Button {
                         studio.panel = .settings
                     } label: {
@@ -657,14 +657,11 @@ struct Console: View {
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "slider.horizontal.3").font(.system(size: 16, weight: .medium))
-                    if !compact { Text("Mix").font(.system(size: 14, weight: .medium)) }
+                    if !compact { Text("Sounds").font(.system(size: 14, weight: .medium)) }
                 }
                 .padding(.horizontal, compact ? 0 : 13).frame(minWidth: 44, minHeight: compact ? 44 : 38)
                 .background(Color.shell, in: Capsule())
-            }.buttonStyle(PressStyle()).disabled(studio.lockMix).accessibilityLabel(
-                "Edit kit, samples and pad calibration"
-            ).help(
-                "Sound & feel")
+            }.buttonStyle(PressStyle()).disabled(studio.lockMix).accessibilityLabel("Sounds").help("Change kits, drums, volume and pitch")
             Button {
                 studio.panel = .settings
             } label: {
@@ -711,7 +708,7 @@ struct Console: View {
             }
         } else {
             Menu {
-                Picker("Sound setting", selection: $studio.setup.activeSound) {
+                Picker("Kit", selection: $studio.setup.activeSound) {
                     ForEach(studio.setup.sounds.indices, id: \.self) { i in
                         Text(studio.setup.sounds[i].name).tag(i)
                     }
@@ -757,7 +754,7 @@ struct Console: View {
         }
         .padding(3).frame(maxWidth: compact ? .infinity : names.count == 4 ? 370 : 316)
         .background(.black.opacity(0.4), in: Capsule()).overlay(Capsule().strokeBorder(.white.opacity(0.08)))
-        .accessibilityElement(children: .contain).accessibilityLabel("Sound setting")
+        .accessibilityElement(children: .contain).accessibilityLabel("Kit")
     }
 
     private func performanceMeter(narrow: Bool) -> some View {

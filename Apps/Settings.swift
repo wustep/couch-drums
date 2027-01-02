@@ -9,139 +9,6 @@ import VisionKit
 import CoreImage.CIFilterBuiltins
 #endif
 
-struct SoundSheet: View {
-    @ObservedObject var studio: Studio
-    @Environment(\.dismiss) var dismiss
-    @State private var importing = false
-    @State private var confirmDelete = false
-    private var channel: Binding<Mix> {
-        Binding(
-            get: { studio.setup.sound.mix(for: studio.zone) },
-            set: { value in
-                let index = studio.setup.activeSound
-                let id = studio.zone.id
-                studio.setup.sounds[index].channels[id] = value
-            })
-    }
-    var dampingPercent: Binding<Float> {
-        Binding(
-            get: { ((channel.wrappedValue.damping ?? 0) * 100).rounded() },
-            set: { channel.wrappedValue.damping = $0 > 0 ? $0 / 100 : nil })
-    }
-    var dampingLabel: String {
-        let percent = Int(dampingPercent.wrappedValue)
-        return percent == 0 ? "Off" : "\(percent)%"
-    }
-    private var current: Binding<Zone> {
-        Binding(get: { studio.zone }, set: { value in studio.setup.zones[studio.selected] = value })
-    }
-    private var sound: Binding<SoundSetting> {
-        Binding(
-            get: { studio.setup.sound }, set: { value in studio.setup.sounds[studio.setup.activeSound] = value })
-    }
-    var body: some View {
-        NavigationStack {
-            Form { mix }.formStyle(.grouped)
-                .navigationTitle("Sound & feel")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-        #if os(macOS)
-        .frame(width: 510, height: 580)
-        #endif
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio]) { result in
-            do {
-                let url = try result.get()
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                try studio.importSample(Data(contentsOf: url))
-            } catch { studio.message = error.localizedDescription }
-        }
-        .confirmationDialog("Delete this pad from every sound setting?", isPresented: $confirmDelete) {
-            Button("Delete pad", role: .destructive) { studio.deleteZone() }
-        }
-    }
-    @ViewBuilder private var mix: some View {
-        Section("Sound setting") {
-            Picker("Setting", selection: $studio.setup.activeSound) {
-                ForEach(studio.setup.sounds.indices, id: \.self) { i in Text(studio.setup.sounds[i].name).tag(i) }
-            }
-            TextField("Name", text: sound.name)
-            Picker("Kit", selection: sound.kit) {
-                ForEach(Kit.allCases, id: \.self) { kit in Text(kit.rawValue).tag(kit) }
-            }.pickerStyle(.segmented)
-            if studio.setup.sound.kit == .felt {
-                Text("Damped drums and short cymbals. Play softly for a brushed attack.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Button("Duplicate setting", systemImage: "plus.square.on.square") {
-                var copy = studio.setup.sound
-                copy.id = UUID()
-                copy.name += " copy"
-                studio.setup.sounds.append(copy)
-                studio.setup.activeSound = studio.setup.sounds.count - 1
-            }
-        }
-        Section("Pad") {
-            Picker("Pad", selection: $studio.selected) {
-                ForEach(studio.setup.zones.indices, id: \.self) { i in Text(studio.setup.zones[i].name).tag(i) }
-            }
-            TextField("Pad name", text: current.name)
-            Picker("Drum", selection: channel.instrument) {
-                ForEach(Instrument.allCases, id: \.self) { i in Text(i.title).tag(i) }
-            }.disabled(channel.wrappedValue.sample != nil)
-            HStack {
-                Button(
-                    channel.wrappedValue.sample == nil ? "Import sample" : "Replace sample",
-                    systemImage: "waveform"
-                ) { importing = true }
-                if channel.wrappedValue.sample != nil {
-                    Spacer()
-                    Button("Use kit") { channel.wrappedValue.sample = nil }
-                }
-            }
-            adjust("Level", channel.level, 0...1.5)
-            adjust("Pan", channel.pan, -1...1)
-            adjust("Pitch", channel.tuning, -12...12, unit: " st")
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text("Damping").frame(minWidth: 68, alignment: .leading)
-                    Slider(value: dampingPercent, in: 0...100, step: 1)
-                        .accessibilityLabel("Damping").accessibilityValue(dampingLabel)
-                        .accessibilityHint("Higher values shorten the ring after each hit.")
-                    Text(dampingLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        .frame(minWidth: 52, alignment: .trailing).accessibilityHidden(true)
-                }
-                Text("Turn up damping to shorten this pad’s ring. The attack stays the same.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Button("Audition", systemImage: "speaker.wave.2.fill") { studio.tap(studio.selected) }
-        }
-        Section("Velocity") {
-            Toggle("Camera only for this pad", isOn: current.cameraOnly)
-            adjust("Soft", current.calibration.soft, 0...min(0.15, studio.zone.calibration.hard - 0.001))
-            adjust("Hard", current.calibration.hard, (studio.zone.calibration.soft + 0.001)...1)
-            adjust("Curve", current.calibration.curve, 0.1...4)
-            Button("Calibrate with four taps", systemImage: "hand.tap") { studio.calibratePad() }
-                .disabled(!studio.canRecord)
-        }.disabled(studio.guiding)
-        if studio.editing {
-            Button("Delete pad", role: .destructive) { confirmDelete = true }.disabled(
-                studio.setup.zones.count <= 1)
-        }
-    }
-    private func adjust(_ title: String, _ value: Binding<Float>, _ range: ClosedRange<Float>, unit: String = "")
-        -> some View
-    {
-        HStack {
-            Text(title).frame(width: 68, alignment: .leading)
-            Slider(value: value, in: range).accessibilityLabel(title)
-            Text(String(format: unit.isEmpty ? "%.3f" : "%.1f", value.wrappedValue) + unit)
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(
-                    minWidth: 52, alignment: .trailing)
-        }
-    }
-}
-
 struct StudioSettings: View {
     @ObservedObject var studio: Studio
     let compact: Bool
@@ -337,15 +204,7 @@ struct StudioSettings: View {
         }.foregroundStyle(Color.ember)
     }
     private func action(_ title: String, _ symbol: String, _ perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            HStack(spacing: 9) {
-                Image(systemName: symbol).frame(width: 20)
-                Text(title).multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-            }.font((compact ? labelFont : .system(size: 13)).weight(.medium)).padding(.vertical, 6)
-                .frame(minHeight: compact ? 46 : 40)
-                .contentShape(Rectangle())
-        }.buttonStyle(PressStyle())
+        SheetAction(title: title, icon: symbol, compact: compact, perform: perform)
     }
     private func toggle(_ title: String, _ binding: Binding<Bool>) -> some View {
         Toggle(title, isOn: binding).toggleStyle(StudioSwitch()).frame(minHeight: compact ? 46 : 41)
@@ -353,15 +212,7 @@ struct StudioSettings: View {
     private func slider(
         _ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ reading: String, short: String? = nil
     ) -> some View {
-        HStack(spacing: 12) {
-            Text(title).lineLimit(2).padding(.vertical, 5).layoutPriority(1)
-            LevelControl(value: value, range: range).frame(minWidth: 40).frame(height: 42).accessibilityLabel(
-                title
-            ).accessibilityValue(reading)
-            // The unit won't fit beside the tempo buttons on the smallest iPhone.
-            Text(compact ? short ?? reading : reading).monospacedDigit().foregroundStyle(dim)
-                .font(smallFont.weight(.medium)).lineLimit(1).accessibilityHidden(true).layoutPriority(1)
-        }.frame(minHeight: compact ? 46 : 41)
+        SheetSlider(title: title, value: value, range: range, reading: reading, short: short, compact: compact)
     }
     private func float(_ binding: Binding<Float>) -> Binding<Double> {
         Binding(get: { Double(binding.wrappedValue) }, set: { binding.wrappedValue = Float($0) })
@@ -371,23 +222,9 @@ struct StudioSettings: View {
     }
     private func percent(_ f: Float) -> String { "\(Int((f*100).rounded()))%" }
     private func menu<Items: View>(
-        _ label: String, _ value: String, _ icon: String, @ViewBuilder items: () -> Items
+        _ label: String, _ value: String, _ icon: String, @ViewBuilder items: @escaping () -> Items
     ) -> some View {
-        let row = HStack(spacing: 9) {
-            Image(systemName: icon).foregroundStyle(dim).frame(width: 20)
-            Text(label)
-            Spacer(minLength: 10)
-            Text(value).foregroundStyle(dim).lineLimit(1).truncationMode(.middle)
-            Image(systemName: "chevron.up.chevron.down").foregroundStyle(Color.ember).font(
-                .system(size: 11, weight: .semibold))
-        }.frame(minHeight: compact ? 46 : 41).contentShape(Rectangle())
-        return Group {
-            if studio.preview {
-                row
-            } else {
-                Menu(content: items, label: { row }).menuStyle(.button).buttonStyle(.plain)
-            }
-        }
+        SheetMenu(label: label, value: value, icon: icon, compact: compact, preview: studio.preview, items: items)
     }
     private func choice<T: Hashable>(_ options: [T], _ binding: Binding<T>, label: @escaping (T) -> String)
         -> some View
@@ -714,7 +551,10 @@ struct StudioSettings: View {
             action("Set soft and hard with four taps", "dial.low") { studio.calibratePad() }
                 .disabled(!studio.canRecord)
             rule
-            action("Level, pitch & samples", "slider.horizontal.3") { studio.panel = .sound }
+            toggle("Camera only for this pad", $studio.setup.zones[studio.selected].cameraOnly)
+            rowNote("Plays from movement alone, for a pad that makes no sound.")
+            rule
+            action("Change its sound", "slider.horizontal.3") { studio.panel = .sound }
         }.disabled(studio.busy)
         chords
         group("On-screen pads") {
@@ -736,6 +576,14 @@ struct StudioSettings: View {
             rule
             slider("Wait for camera", $studio.setup.lookAhead, 0...0.15, ms(studio.setup.lookAhead))
             rowNote("Gives the camera time to catch up. Delays every mic note by this much.")
+            rule
+            slider(
+                "\(zone.name) soft level", float($studio.setup.zones[studio.selected].calibration.soft),
+                0...Double(min(0.15, zone.calibration.hard - 0.001)), String(format: "%.3f", zone.calibration.soft))
+            slider(
+                "\(zone.name) hard level", float($studio.setup.zones[studio.selected].calibration.hard),
+                Double(zone.calibration.soft + 0.001)...1, String(format: "%.3f", zone.calibration.hard))
+            rowNote("The four taps set these.")
             rule
             slider(
                 "\(zone.name) curve", float($studio.setup.zones[studio.selected].calibration.curve), 0.1...4,
@@ -1105,34 +953,5 @@ private struct StudioSwitch: ToggleStyle {
                     }
             }.contentShape(Rectangle()).frame(minHeight: 44)
         }.buttonStyle(PressStyle()).accessibilityValue(configuration.isOn ? "On" : "Off")
-    }
-}
-
-private struct LevelControl: View {
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    private var progress: Double {
-        min(1, max(0, (value - range.lowerBound) / (range.upperBound - range.lowerBound)))
-    }
-    var body: some View {
-        GeometryReader { geo in
-            let w = max(1, geo.size.width - 16)
-            ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.15)).frame(height: 5)
-                Capsule().fill(Color.ember).frame(width: w * progress + 8, height: 5)
-                Circle().fill(.white).frame(width: 16, height: 16).shadow(
-                    color: .black.opacity(0.24), radius: 2, y: 1
-                ).offset(x: w * progress)
-            }.frame(maxHeight: .infinity).contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0).onChanged { e in
-                        value =
-                            range.lowerBound + min(1, max(0, (e.location.x - 8) / w))
-                            * (range.upperBound - range.lowerBound)
-                    })
-        }.accessibilityElement().accessibilityAdjustableAction { direction in
-            let step = (range.upperBound - range.lowerBound) / 100
-            value = min(range.upperBound, max(range.lowerBound, value + (direction == .increment ? step : -step)))
-        }
     }
 }

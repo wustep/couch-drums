@@ -13,12 +13,14 @@
 		0E5A1C7D42B96F3080C4D1B2 /* SetupCoach.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B2D6E4F10A7C93556E1F0A4 /* SetupCoach.swift */; };
 		4C7E19A2D3B85F60C1E2A7B2 /* SheetParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C7E19A2D3B85F60C1E2A7B1 /* SheetParts.swift */; };
 		5D8F2AB3E4C96071D2F3B8C2 /* SetupsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D8F2AB3E4C96071D2F3B8C1 /* SetupsSheet.swift */; };
+		6E9A3BC4F5DA7182E3A4C9D2 /* SoundSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E9A3BC4F5DA7182E3A4C9D1 /* SoundSheet.swift */; };
 		0F6B2D8E53CA70419B25E6C3 /* FastCheckCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D3C9A5E62B8F14047D5E2B1 /* FastCheckCard.swift */; };
 		12183A455977B2744AF0DA3C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 07946E782188E3EE9EE61E1C /* Assets.xcassets */; };
 		1F9FEDDB1DD698A1B4123AFA /* PadLoop.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6585451159D5A48A8904423 /* PadLoop.swift */; };
 		21C8F3B6D05E47A912B4609E /* SetupCoach.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B2D6E4F10A7C93556E1F0A4 /* SetupCoach.swift */; };
 		4C7E19A2D3B85F60C1E2A7B3 /* SheetParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C7E19A2D3B85F60C1E2A7B1 /* SheetParts.swift */; };
 		5D8F2AB3E4C96071D2F3B8C3 /* SetupsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D8F2AB3E4C96071D2F3B8C1 /* SetupsSheet.swift */; };
+		6E9A3BC4F5DA7182E3A4C9D3 /* SoundSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E9A3BC4F5DA7182E3A4C9D1 /* SoundSheet.swift */; };
 		23E9D4C7A16F58B0C37A20F5 /* FastCheckCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D3C9A5E62B8F14047D5E2B1 /* FastCheckCard.swift */; };
 		24178518900CBC29FA25313B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 07946E782188E3EE9EE61E1C /* Assets.xcassets */; };
 		2AB1EB185DC8085B1252DE74 /* PadInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A0ED0F10084E60D28AFC83E /* PadInput.swift */; };
@@ -50,6 +52,7 @@
 		8B2D6E4F10A7C93556E1F0A4 /* SetupCoach.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupCoach.swift; sourceTree = "<group>"; };
 		4C7E19A2D3B85F60C1E2A7B1 /* SheetParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetParts.swift; sourceTree = "<group>"; };
 		5D8F2AB3E4C96071D2F3B8C1 /* SetupsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupsSheet.swift; sourceTree = "<group>"; };
+		6E9A3BC4F5DA7182E3A4C9D1 /* SoundSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundSheet.swift; sourceTree = "<group>"; };
 		90756A5CEA79B3D225962B11 /* Studio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Studio.swift; sourceTree = "<group>"; };
 		C5098A8CFFC86039F4F542EB /* BeatStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BeatStrip.swift; sourceTree = "<group>"; };
 		C6585451159D5A48A8904423 /* PadLoop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PadLoop.swift; sourceTree = "<group>"; };
@@ -93,6 +96,7 @@
 				8B2D6E4F10A7C93556E1F0A4 /* SetupCoach.swift */,
 				4C7E19A2D3B85F60C1E2A7B1 /* SheetParts.swift */,
 				5D8F2AB3E4C96071D2F3B8C1 /* SetupsSheet.swift */,
+				6E9A3BC4F5DA7182E3A4C9D1 /* SoundSheet.swift */,
 				6794F96B98D82AB82C6CD1EA /* Stage.swift */,
 				90756A5CEA79B3D225962B11 /* Studio.swift */,
 			);
@@ -240,6 +244,7 @@
 				0E5A1C7D42B96F3080C4D1B2 /* SetupCoach.swift in Sources */,
 				4C7E19A2D3B85F60C1E2A7B2 /* SheetParts.swift in Sources */,
 				5D8F2AB3E4C96071D2F3B8C2 /* SetupsSheet.swift in Sources */,
+				6E9A3BC4F5DA7182E3A4C9D2 /* SoundSheet.swift in Sources */,
 				71A9460F275E061C4F497567 /* Stage.swift in Sources */,
 				0322B1B0E457632CDC0E936F /* Studio.swift in Sources */,
 			);
@@ -259,6 +264,7 @@
 				21C8F3B6D05E47A912B4609E /* SetupCoach.swift in Sources */,
 				4C7E19A2D3B85F60C1E2A7B3 /* SheetParts.swift in Sources */,
 				5D8F2AB3E4C96071D2F3B8C3 /* SetupsSheet.swift in Sources */,
+				6E9A3BC4F5DA7182E3A4C9D3 /* SoundSheet.swift in Sources */,
 				A1CBD38EE105BB93D9C26DC0 /* Stage.swift in Sources */,
 				3DED36D35C9F2C228F8A4847 /* Studio.swift in Sources */,
 			);
