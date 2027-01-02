@@ -1,6 +1,6 @@
 # Start here: the overnight Opus rounds
 
-Twenty-four rounds on `feat/opus-iterate`. The branch contains Astra's Round 47 and merges cleanly into `main`.
+Twenty-five rounds on `feat/opus-iterate`. The branch contains Astra's Round 47 and merges cleanly into `main`.
 
 **Camera accuracy still blocks release.** The real score is 108 of 277 taps on the right pad, the same as when I started. I tried several ways to raise it, and none passed the rule I set beforehand. The app is easier to set up and use, and it can now record the new takes that accuracy work needs.
 
@@ -38,5 +38,6 @@ Before uploading to TestFlight, raise the build number if 1.0 (1) was already se
 | [6](OPUS-6.md), [17](OPUS-17.md), [20](OPUS-20.md) | Record a full test take, score a folder of them, keep every fast phrase |
 | [4](OPUS-4.md), [10](OPUS-10.md), [21](OPUS-21.md) | Ideas tested and not shipped |
 | [18](OPUS-18.md), [23](OPUS-23.md) | The branch builds and passes its tests from a clean clone |
+| [25](OPUS-25.md) | One command checks the audio engine for threading and memory bugs (none found) |
 
 Reports, pictures and scores: `eval/OPUS-<n>.md` and `build/screenshots/opus-r<n>/` (pictures are local only).
