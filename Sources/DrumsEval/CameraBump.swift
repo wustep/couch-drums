@@ -48,10 +48,14 @@ func filmShifts(_ path: String) throws {
     let w = 320, h = 180, fps = 30.0
     let data = try ffmpeg(path, ["-an", "-vf", "scale=\(w):\(h):flags=area,fps=30", "-pix_fmt", "gray", "-f", "rawvideo"])
     let tracker = MotionTracker(.desk)
-    var moves = [String](), last = Point(0, 0)
+    var moves = [String](), last = Point(0, 0), gone = false
     for i in 0..<(data.count / (w * h)) {
         let pixels = Array(data[(data.startIndex + i * w * h)..<(data.startIndex + (i + 1) * w * h)])
         _ = tracker.process(GrayFrame(width: w, height: h, pixels: pixels, time: Double(i) / fps))
+        if tracker.cameraGone != gone {
+            gone.toggle()
+            moves.append(String(format: "%.1fs %@", Double(i) / fps, gone ? "GONE" : "back"))
+        }
         // The pads start inside the picture, so some corner shows the shift unclipped.
         let d = tracker.seen[0].center - tracker.zones[0].center
         if (d - last).length > 0.001 {
@@ -76,7 +80,7 @@ func outlineReplay(at folder: URL) throws {
     let w = Double(scene.width), h = Double(scene.height)
     var still = (count: 0, moved: 0, worst: 0.0)
     var after = (count: 0, right: 0, worst: 0.0)
-    var found: Double?
+    var found: Double?, gone: Double?, goneStill = 0
     var costs = [Double]()
     for i in input.session.frameTimes.indices {
         let frame = input.frame(i)
@@ -84,6 +88,9 @@ func outlineReplay(at folder: URL) throws {
         _ = tracker.process(frame)
         costs.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
         let shaken = bump != nil && frame.time >= scene.cut
+        if tracker.cameraGone {
+            if shaken { gone = gone ?? frame.time - scene.cut } else { goneStill += 1 }
+        }
         var right = true
         for (pad, old) in zip(tracker.seen, home) {
             let wanted = shaken ? Point(Double(bump!.dx), Double(bump!.dy)) : Point(0, 0)
@@ -110,7 +117,7 @@ func outlineReplay(at folder: URL) throws {
     }
     costs.sort()
     var result: [String: Any] = [
-        "scene": scene.name, "still": still.count, "still_moved": still.moved, "still_worst_px": still.worst,
+        "scene": scene.name, "still": still.count, "still_moved": still.moved, "still_worst_px": still.worst, "gone_still": goneStill,
         "p50_ms": costs[costs.count / 2], "p99_ms": costs[costs.count * 99 / 100], "max_ms": costs.last ?? 0,
     ]
     if bump != nil {
@@ -118,6 +125,7 @@ func outlineReplay(at folder: URL) throws {
         result["after_right"] = after.right
         result["after_worst_px"] = after.worst
         if let found { result["found_s"] = found }
+        if let gone { result["gone_s"] = gone }
     }
     print(String(decoding: try JSONSerialization.data(withJSONObject: result, options: .sortedKeys), as: UTF8.self))
 }

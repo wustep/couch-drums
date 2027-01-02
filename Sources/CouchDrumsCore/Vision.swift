@@ -134,6 +134,8 @@ public struct MotionResult {
     /// Stronger polygon on a two-pad mic setup, before any guide or
     /// trajectory score. A tied frame has no side.
     public internal(set) var pairSide: Int?
+    /// The camera moved too far to follow, so the outlines are probably off their pads.
+    public internal(set) var cameraGone = false
 }
 
 private struct Mask {
@@ -336,6 +338,7 @@ public final class MotionTracker {
     }
     private var camera = CameraShift()
     private var unaltered: GrayFrame?
+    public var cameraGone: Bool { anchoring && camera.gone }
     private let trackPair: Bool
     private var earlier: GrayFrame?
     private var previous: GrayFrame?

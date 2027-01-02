@@ -8,7 +8,14 @@ import Foundation
 /// leans can't do that. Everything is measured from home, so errors never add up.
 struct CameraShift {
     private(set) var x = 0, y = 0
+    /// The camera moved and nothing says where to. Stays until the tracker starts over,
+    /// or the picture is found again.
+    private(set) var gone = false
     private var home: Steady?
+    /// Where home was learned. Not zero once the room has been learned again.
+    private var origin = (x: 0, y: 0)
+    /// Since when most steady details have been missing, and how often a search failed.
+    private var lost: (since: Double, searches: Int)?
     private var checked = -Double.infinity
     private var search: Search?
     private var candidate: (x: Int, y: Int)?
@@ -176,8 +183,9 @@ struct CameraShift {
                 return false
             }
             search = nil
-            let found = running.answer()
+            let found = running.answer().map { (x: $0.x + origin.x, y: $0.y + origin.y) }
             defer { candidate = found }
+            if found == nil { lost?.searches += 1 }
             guard let found, let candidate, abs(found.x - candidate.x) <= 4, abs(found.y - candidate.y) <= 4 else {
                 return false
             }
@@ -188,23 +196,39 @@ struct CameraShift {
         guard frame.time - checked >= 0.24 || frame.time < checked else { return false }
         checked = frame.time
         guard let edges = Edges(frame) else { return false }
-        if home == nil || home?.width != edges.width || home?.height != edges.height {
-            self = CameraShift()
+        if let home, home.width != edges.width || home.height != edges.height { self = CameraShift() }
+        if home == nil {
             checked = frame.time
             home = Steady(edges)
+            origin = (x, y)
         }
         guard let steady = home else { return false }
-        let learning = steady.count < Steady.most && x == 0 && y == 0
+        let learning = steady.count < Steady.most && x == origin.x && y == origin.y
         if steady.areas.count < Steady.least {
             if learning { home?.add(edges) }
             return false
         }
         let scale = Double(Edges.scale)
         func step(_ pixels: Int) -> Int { Int((Double(pixels) / scale).rounded(.toNearestOrEven)) }
-        let here = Score(steady.fits(edges, step(x), step(y)))
+        let here = Score(steady.fits(edges, step(x - origin.x), step(y - origin.y)))
         if here.agree * 2 >= here.seen {
             candidate = nil
+            lost = nil
+            // A room learned again can't say whether the outlines still fit.
+            if origin == (0, 0) { gone = false }
             if learning { home?.add(edges) }
+            return false
+        }
+        let since = lost?.since ?? frame.time
+        lost = (since, lost?.searches ?? 0)
+        // A turned page or someone leaving takes some details along. A knock leaves nothing in place.
+        let knocked = here.agree * 10 <= here.seen
+        if knocked, frame.time - since >= 2, lost!.searches >= 3 { gone = true }
+        // Wait longer after a knock, in case the camera is put back.
+        if frame.time - since >= (knocked ? 30 : 8) {
+            home = nil
+            lost = nil
+            candidate = nil
         } else {
             search = Search(edges: edges, here: here)
         }
@@ -214,6 +238,8 @@ struct CameraShift {
     /// Put the shift somewhere. True when that changed it.
     mutating func set(_ x: Int, _ y: Int) -> Bool {
         candidate = nil
+        lost = nil
+        gone = false
         guard x != self.x || y != self.y else { return false }
         self.x = x
         self.y = y

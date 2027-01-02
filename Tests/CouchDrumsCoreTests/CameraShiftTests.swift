@@ -71,6 +71,59 @@ final class CameraShiftTests: XCTestCase {
         }
     }
 
+    func testAKnockTooBigToFollowIsReported() {
+        let analyzer = LiveAnalyzer(Setup(name: "Table", zones: pads))
+        var time = 0.0
+        func play(_ seconds: Double, dx: Int) -> (Bool, [Zone]) {
+            var last = (false, [Zone]())
+            for _ in 0..<Int(seconds * 30) {
+                time += 1.0 / 30
+                let (_, motion, zones) = analyzer.analyze(picture(time, dx: dx), arrival: time)
+                last = (motion.cameraGone, zones)
+            }
+            return last
+        }
+        XCTAssertFalse(play(4, dx: 0).0)
+        let gone = play(5, dx: 110)
+        XCTAssertTrue(gone.0)
+        XCTAssertEqual(gone.1, pads)
+        // Put back, the outlines fit again and there is nothing to report.
+        XCTAssertFalse(play(2, dx: 0).0)
+        // Outlines drawn again start over.
+        XCTAssertTrue(play(5, dx: 110).0)
+        _ = analyzer.reset(Setup(name: "Table", zones: pads))
+        XCTAssertFalse(play(4, dx: 110).0)
+    }
+
+    /// Someone who sat in view while the app learned the room gets up and leaves.
+    func testARoomThatChangesIsLearnedAgain() {
+        let tracker = MotionTracker(Setup(name: "Table", zones: pads))
+        var time = 0.0
+        func play(_ seconds: Double, dx: Int = 0, guest: Bool) {
+            for _ in 0..<Int(seconds * 30) {
+                time += 1.0 / 30
+                let frame = picture(time, dx: dx)
+                var pixels = frame.pixels
+                // A patterned shirt across most of the picture, moved along with the view.
+                if guest {
+                    for y in 0..<h where y < 150 {
+                        for x in max(0, 20 + dx)..<min(w, 270 + dx) {
+                            pixels[y * w + x] = UInt8(40 + ((x - dx) / 11 * 37 + y / 10 * 59) % 150)
+                        }
+                    }
+                }
+                _ = tracker.process(GrayFrame(width: w, height: h, pixels: pixels, time: time))
+            }
+        }
+        play(12, guest: true)
+        play(13, guest: false)
+        XCTAssertEqual(tracker.seen, tracker.zones)
+        XCTAssertFalse(tracker.cameraGone)
+        play(2, dx: 24, guest: false)
+        XCTAssertEqual(shift(tracker).0, 24, accuracy: 1.5)
+        XCTAssertEqual(shift(tracker).1, 0, accuracy: 1.5)
+    }
+
     func testFollowingCanBeTurnedOff() {
         var setup = Setup(name: "Table", zones: pads)
         setup.anchor = false

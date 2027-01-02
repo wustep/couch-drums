@@ -54,7 +54,8 @@ public final class LiveAnalyzer {
         lock.lock()
         defer { lock.unlock() }
         let age = lag > 0 ? lag : max(0, arrival - frame.time)
-        let result = tracker.process(frame, lag: max(0, age - lookAhead))
+        var result = tracker.process(frame, lag: max(0, age - lookAhead))
+        result.cameraGone = tracker.cameraGone
         if let learning, let vector = tracker.visualExample(zone: learning) {
             examples.append(Sample(time: arrival, vector: vector,
                                    observation: tracker.guideObservation(lag: max(0, age - lookAhead))))
