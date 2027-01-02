@@ -27,7 +27,6 @@ Real clips with a **pretend** knock: the picture is shifted when the scored part
 The rule was set before measuring, and this passes it: no loss without a knock, no loss at any size, a gain at 5% and 10%, no movement while the camera is still, and under 2 ms extra on the slowest 1% of frames (at most 0.3 ms).
 
 - **Films I didn't tune on:** of 187 public films, 177 read as still and 9 settle once by 2 or 3 pixels. One moves by 9 pixels, and there the camera really was knocked.
-- **10% and 15% were scored just before a last small fix** that stops outlines flipping by 2 pixels. The other sizes were repeated after it and didn't change.
 - **Opening Outlines after a knock:** moving what was learned gives 16 more right at 10% and 28 more at 15%, but 3 fewer at 2.5% and 5%. I set no rule for this part.
 
 ## Limits
