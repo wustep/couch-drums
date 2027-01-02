@@ -155,6 +155,8 @@ public final class DrumAudio {
     }
     #endif
     public var dropped: Int { Int(cd_dropped(dsp)) }
+    /// Host time up to which the mic has been heard. It stops advancing if input stops.
+    public var heardThrough: Double { cd_inputThrough(dsp) }
     public var echo: (delay: Double, gain: Float)? {
         let delay = cd_echo(dsp)
         return delay > 0 ? (delay, cd_echoGain(dsp)) : nil
@@ -360,13 +362,16 @@ public final class DrumAudio {
         let origin = cd_beatOrigin(dsp, Int32(bpm))
         return origin.isFinite ? origin : nil
     }
+    /// Mic sounds can play notes.
+    public private(set) var listening = false
     @discardableResult
     public func configure(_ setup: Setup, muted: Bool = false, calibrating: Bool = false) -> Bool {
         guardTime = setup.guardSeconds
         cd_controls(dsp, master, guardTime, Int32(tempo), clickLevel)
+        listening = setup.trigger == .fused
         cd_settings(
             dsp, setup.threshold, setup.bleedDelay, setup.bleedRejection ? setup.bleedGain : 0, setup.lookAhead,
-            setup.trigger == .fused)
+            listening)
         cd_strikeFloor(dsp, calibrating ? 0 : setup.strikeFloor)
         cd_mute(dsp, muted)
         let sound = setup.sound
@@ -575,6 +580,12 @@ public final class DrumAudio {
     }
     public var probeTime: Double { cd_probeTime(dsp) }
     public func probe(trigger: Bool = false) { cd_probe(dsp, trigger) }
+    /// What the mic heard after the last probe click, once enough has arrived.
+    public func heardAfterProbe() -> (samples: [Float], offset: Double)? {
+        var samples = [Float](repeating: 0, count: 24576), offset = 0.0
+        let count = Int(cd_probeInput(dsp, &samples, Int32(samples.count), &offset))
+        return count > 0 ? (Array(samples.prefix(count)), offset) : nil
+    }
     /// Check before draining played notes, after input has crossed the end of a take.
     public var recordingRoutesDrained: Bool {
         pendingSurfaces.isEmpty && cd_micRoutesDrained(dsp)

@@ -23,6 +23,8 @@ struct PadBank: View {
     }
     private func grid(gap: CGFloat, height: CGFloat) -> some View {
         let indices = layout
+        // While the guide is open, mark the pad it asks for and not the last one played.
+        let guided = studio.guideTarget
         return VStack(spacing: gap) {
             ForEach(0..<((indices.count + 2) / 3), id: \.self) { row in
                 HStack(spacing: gap) {
@@ -31,7 +33,7 @@ struct PadBank: View {
                         Pad(
                             zone: zone, instrument: studio.setup.sound.mix(for: zone).instrument,
                             last: studio.history.last { $0.zone == zone.id },
-                            latest: studio.history.last?.zone == zone.id,
+                            latest: guided.map { $0 == index } ?? (studio.history.last?.zone == zone.id),
                             dynamics: studio.preferences.padResponse, edit: { studio.select(index) },
                             key: compact
                                 ? nil
@@ -369,7 +371,11 @@ struct LiveStage: View {
         _ ctx: inout GraphicsContext, size: CGSize,
         now: Double = CMClockGetTime(CMClockGetHostTimeClock()).seconds
     ) {
-        let target = studio.learningZone ?? studio.reviewZone ?? studio.promptZone
+        let target = studio.guideTarget ?? studio.promptZone
+        // Nothing to hit, so clear the view for the words. A slide still needs the outlines.
+        let rest = studio.restPrompt
+        defer { if let rest { banner(&ctx, rest, size) } }
+        if let rest, !rest.hasPrefix("Slide") { return }
         guard target != nil || studio.preferences.overlays || studio.editing else { return }
         func xy(_ p: Point) -> CGPoint {
             CGPoint(x: p.reflected(studio.preferences.mirrored).x * size.width, y: p.y * size.height)
@@ -382,9 +388,11 @@ struct LiveStage: View {
         }
         let zones = studio.editing ? studio.setup.zones : studio.anchored
         var labels = [(center: CGPoint, name: String, color: Color, active: Bool)]()
+        var guide: (pad: CGRect, text: String, widest: String, fill: Color, ink: Color)?
         for (index, zone) in zones.enumerated() {
             if let target, target != index { continue }
-            let selected = studio.editing && studio.selected == index
+            let all = studio.editing && studio.movingAll
+            let selected = all || studio.editing && studio.selected == index
             let hit = studio.history.last { $0.zone == zone.id }
             let age = now - (hit?.time ?? -1)
             let light = reduce ? (age < 0.14 ? 1.0 : 0.0) : max(0, 1 - age / 0.22)
@@ -394,7 +402,8 @@ struct LiveStage: View {
             polygon.closeSubpath()
             // Consecutive cues can keep the same outline. Mark each tap
             // at the pad as well as in the prompt bar.
-            let cue = target == index && studio.checking && studio.checkedPair && studio.tapPrompt
+            let prompted = studio.guideTarget == nil && studio.promptZone == index
+            let cue = prompted && studio.tapPrompt
             let impact = target == index ? (cue ? 0.82 : 0.45) : light * (0.45 + 0.55 * Double(hit?.velocity ?? 0) / 127)
             let weight = (selected ? 2.5 : 1.5) + impact * 1.5
             ctx.fill(
@@ -406,9 +415,25 @@ struct LiveStage: View {
             ctx.stroke(
                 polygon, with: .color(selected || light > 0.65 ? .white : tint),
                 style: StrokeStyle(lineWidth: weight, lineJoin: .round))
-            if selected { zone.points.forEach { handle($0, .white) } }
-            let name = cue ? "Tap · " + zone.name.prefix(13) : String(zone.name.prefix(18))
-            labels.append((xy(zone.center), name, cue ? .white : tint, cue || light > 0.1))
+            if selected && !all { zone.points.forEach { handle($0, .white) } }
+            if studio.guideTarget == index {
+                let name = String(zone.name.prefix(18))
+                let text = studio.learningZone != nil ? "\(name) · \(6 - studio.guideTaps) left"
+                    : studio.upcomingPad != nil ? "Next: " + name : name
+                guide = (polygon.boundingRect, text, text, tint, .black)
+                continue
+            }
+            if prompted {
+                // Dark while waiting, bright at the moment to tap. The box is sized for
+                // the longer text so it stays still between the two.
+                let name = String(studio.checkName(zone.id).prefix(18))
+                let tap = studio.prompt.hasPrefix("Tap softly") ? "Tap softly · " : "Tap · "
+                guide = (polygon.boundingRect, cue ? tap + name : name,
+                    (studio.checkingScrapes ? "Tap softly · " : "Tap · ") + name,
+                    cue ? tint : .black.opacity(0.83), cue ? .black : .white)
+                continue
+            }
+            if rest == nil { labels.append((xy(zone.center), String(zone.name.prefix(18)), tint, light > 0.1)) }
         }
         // A single vocabulary at every scale. Lay the labels over all the
         // polygons, then nudge crowded names by the smallest clear offset.
@@ -454,6 +479,21 @@ struct LiveStage: View {
             ctx.fill(badge, with: .color(item.active ? item.color : Color.black.opacity(0.83)))
             ctx.draw(label, at: center)
         }
+        if let guide {
+            // Only one pad shows during the guide and the checks. Make its cue readable
+            // from the couch, and keep it off the pad so the hand stays visible.
+            let label = ctx.resolve(bigText(guide.text, size).foregroundColor(guide.ink))
+            let text = ctx.resolve(bigText(guide.widest, size))
+                .measure(in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
+            let box = CGSize(width: text.width + 20, height: text.height + 8)
+            let above = guide.pad.minY - box.height - 6
+            let origin = CGPoint(
+                x: max(6, min(size.width - box.width - 6, guide.pad.midX - box.width / 2)),
+                y: above >= 6 ? above : min(size.height - box.height - 6, guide.pad.maxY + 6))
+            let badge = CGRect(origin: origin, size: box)
+            ctx.fill(Path(roundedRect: badge, cornerRadius: 9), with: .color(guide.fill))
+            ctx.draw(label, at: CGPoint(x: badge.midX, y: badge.midY))
+        }
         if studio.drawing {
             var path = Path()
             path.addLines(studio.vertices.map(xy))
@@ -461,9 +501,27 @@ struct LiveStage: View {
             studio.vertices.forEach { handle($0, .ember) }
         }
     }
+    private func bigText(_ text: String, _ size: CGSize) -> Text {
+        Text(text).font(
+            .system(size: max(17, min(34, size.width * 0.045)), weight: .bold, design: .rounded).monospacedDigit())
+    }
+    private func banner(_ ctx: inout GraphicsContext, _ text: String, _ size: CGSize) {
+        let label = ctx.resolve(bigText(text, size).foregroundColor(.white))
+        let measured = label.measure(in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity))
+        let box = CGRect(x: (size.width - measured.width) / 2 - 12, y: 8,
+            width: measured.width + 24, height: measured.height + 10)
+        ctx.fill(Path(roundedRect: box, cornerRadius: 10), with: .color(.black.opacity(0.83)))
+        ctx.draw(label, at: CGPoint(x: box.midX, y: box.midY))
+    }
     private func gesture(_ size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0).onChanged { drag in
             guard !studio.drawing, size.width > 0, size.height > 0 else { return }
+            if studio.editing && studio.movingAll {
+                studio.moveAll(by: Point(
+                    (studio.preferences.mirrored ? -1 : 1) * drag.translation.width / size.width,
+                    drag.translation.height / size.height))
+                return
+            }
             let p = Point(drag.startLocation.x / size.width, drag.startLocation.y / size.height).reflected(
                 studio.preferences.mirrored)
             let zones = studio.editing ? studio.setup.zones : studio.anchored
@@ -501,6 +559,7 @@ struct LiveStage: View {
                         studio.preferences.mirrored
                     ).clipped)
             }
+            studio.endMoveAll()
             dragging = nil
         }
     }

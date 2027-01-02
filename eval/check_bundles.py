@@ -7,6 +7,27 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 
+# Apple wants a stated reason for each of these. Symbols an app imports when it uses one.
+RESTRICTED = {
+    "UserDefaults": {"_OBJC_CLASS_$_NSUserDefaults"},
+    "SystemBootTime": {"_mach_absolute_time", "_mach_continuous_time"},
+    "FileTimestamp": {"_stat", "_fstat", "_lstat", "_fstatat", "_getattrlist", "_getattrlistbulk", "_fgetattrlist",
+                      "_NSFileCreationDate", "_NSFileModificationDate", "_NSURLContentModificationDateKey",
+                      "_NSURLCreationDateKey"},
+    "DiskSpace": {"_statfs", "_fstatfs", "_statvfs", "_fstatvfs", "_NSFileSystemFreeSize", "_NSFileSystemSize",
+                  "_NSURLVolumeAvailableCapacityKey", "_NSURLVolumeAvailableCapacityForImportantUsageKey"},
+    "ActiveKeyboards": {"_OBJC_CLASS_$_UITextInputMode"},
+}
+PERMISSIONS = ("NSCameraUsageDescription", "NSMicrophoneUsageDescription", "NSLocalNetworkUsageDescription")
+
+
+def undeclared(symbols, manifest):
+    """Restricted APIs that the app imports and its privacy manifest leaves out."""
+    declared = {entry["NSPrivacyAccessedAPIType"].removeprefix("NSPrivacyAccessedAPICategory")
+                for entry in manifest.get("NSPrivacyAccessedAPITypes", []) if entry.get("NSPrivacyAccessedAPITypeReasons")}
+    return sorted(name for name, used in RESTRICTED.items() if used & set(symbols) and name not in declared)
+
+
 def output(*args):
     return subprocess.check_output(args, text=True).strip()
 
@@ -20,7 +41,13 @@ def check_ios(app, platform):
     manifest = "PrivacyInfo.xcprivacy"
     if plistlib.loads((app/manifest).read_bytes()) != plistlib.loads((Path("Apps")/manifest).read_bytes()):
         raise ValueError(f"Privacy manifest differs from Apps/PrivacyInfo.xcprivacy in {app}")
-    print(platform, "· bundle identifier, privacy manifest and export key verified")
+    missing = [key for key in PERMISSIONS if not info.get(key, "").strip()]
+    if missing:
+        raise ValueError(f"No permission text for {', '.join(missing)} in {app}")
+    missing = undeclared(output("nm", "-u", "-j", app/"CouchDrumsIOS").split(), plistlib.loads((app/manifest).read_bytes()))
+    if missing:
+        raise ValueError(f"Privacy manifest has no reason for {', '.join(missing)} in {app}")
+    print(platform, "· bundle identifier, permissions, privacy manifest and export key verified")
 
 
 def check(device_app=None):

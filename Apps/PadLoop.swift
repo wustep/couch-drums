@@ -37,6 +37,7 @@ struct PadLoopStrip: View {
             }
             .lineLimit(1).monospacedDigit().accessibilityElement(children: .combine)
             .frame(minWidth: compact ? 106 : 154, alignment: .leading)
+            .layoutPriority(1)
             LoopMeter(studio: studio, tint: tint)
             Button {
                 studio.toggleLoop()

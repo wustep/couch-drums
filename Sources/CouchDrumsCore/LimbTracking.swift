@@ -75,7 +75,7 @@ public struct LimbFields {
 public struct VisualProfile: Codable, Equatable, Sendable {
     static let offsets = [0, 1, 2, 4, 7]
     public static let width = LimbFields.width * offsets.count
-    let template: [Float]
+    private(set) var template: [Float]
     // Optional to keep previously saved 20 × 12 and limb profiles readable.
     let typicalLevel: Float?
     let consistency: Float?
@@ -103,6 +103,34 @@ public struct VisualProfile: Codable, Equatable, Sendable {
         consistency = length / Float(examples.count)
     }
     public var isScene: Bool { template.count == SceneMotion.width }
+    /// A scene profile is a stack of pictures, so it can move with the camera. What it
+    /// never saw stays empty. Nil if nothing learned is left in view.
+    func moved(by d: Point) -> VisualProfile? {
+        guard isScene, d.length > 0 else { return self }
+        let w = SceneMotion.columns, h = SceneMotion.rows
+        let x = d.x * Double(w), y = d.y * Double(h)
+        let left = Int(x.rounded(.down)), up = Int(y.rounded(.down))
+        let fx = Float(x - x.rounded(.down)), fy = Float(y - y.rounded(.down))
+        var result = [Float](repeating: 0, count: template.count)
+        for start in stride(from: 0, to: template.count, by: w * h) {
+            for row in 0..<h {
+                for column in 0..<w {
+                    let value = template[start + row * w + column]
+                    guard value != 0 else { continue }
+                    for (i, a) in [(left, 1 - fx), (left + 1, fx)] where (0..<w).contains(column + i) {
+                        for (j, b) in [(up, 1 - fy), (up + 1, fy)] where (0..<h).contains(row + j) {
+                            result[start + (row + j) * w + column + i] += a * b * value
+                        }
+                    }
+                }
+            }
+        }
+        let length = sqrt(dot(result, result))
+        guard length > 0.2 else { return nil }
+        var copy = self
+        copy.template = result.map { $0 / length }
+        return copy
+    }
     var valid: Bool {
         (isScene || template.count == Self.width || template.count == 720 || template.count == 6720
             || template.count == 7920)

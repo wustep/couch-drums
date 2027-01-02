@@ -23,12 +23,19 @@ let usage = """
     couch-drums-eval tapping WEBM LABELS.json
     couch-drums-eval guided-check NEW_DIRECTORY
     couch-drums-eval pair-check NEW_DIRECTORY [--quantum 32|64]
+    couch-drums-eval fast-check NEW_DIRECTORY   # generated guide and fast phrases, then the same replay as session
     couch-drums-eval enst AUDIO ANNOTATIONS [--video VIDEO]
     couch-drums-eval scenes dev|sealed|fresh|synthetic|fixed|blind|control|home|indoor|continuous [DIRECTORY]
     couch-drums-eval multi-limb DIRECTORY [--ensemble] [--quantum 32|64]   # frozen guide and scored suffix, four delays
+    couch-drums-eval outlines DIRECTORY [--bump=RIGHT,DOWN] | FILM...   # where the app thinks the camera moved
+    couch-drums-eval clap-timing DIRECTORY [--quantum 32|64]   # the three-clap step against automatic camera delay
+    couch-drums-eval takes [FOLDER] [--kept-back]   # score every slow-and-fast take in a folder
+    couch-drums-eval click-check FILE   # the speaker check on prepared 48 kHz takes
     couch-drums-eval pair-delivery DIRECTORY constant|jitter|skip|stall|step PHASE [--quantum 32|64]
     --quantum 32|64   # also available for scenes continuous, defaults to 64
     --higher-sensitivity | --lower-sensitivity   # change playback threshold only after learning the guide
+    --bump=RIGHT,DOWN | --fixed-outlines | --settled   # multi-limb only. Pretend the camera was knocked
+    --softer-guide   # multi-limb only. Use the more sensitive setting before learning the guide too
     --ensemble   # also available for fixture, session and scenes continuous
     couch-drums-eval greatest-hits DIRECTORY   # original Greatest Hits mic WAV and footage
     couch-drums-eval surfaces   # separate synthetic impact experiment
@@ -38,7 +45,18 @@ let usage = """
 let ensembleRequested = CommandLine.arguments.dropFirst().contains("--ensemble")
 let trialFlags = ["--higher-sensitivity", "--lower-sensitivity"]
 let sensitivityRequest = CommandLine.arguments.dropFirst().filter { trialFlags.contains($0) }
-let args = CommandLine.arguments.dropFirst().filter { $0 != "--ensemble" && !trialFlags.contains($0) }
+/// Use the more sensitive setting for the guide and the playing, as the guide card offers.
+let softerGuide = CommandLine.arguments.dropFirst().contains("--softer-guide")
+/// Pretend the camera was knocked when the scored part starts. Pixels right and down.
+let bumpRequest = CommandLine.arguments.dropFirst().first { $0.hasPrefix("--bump=") }
+let fixedOutlines = CommandLine.arguments.dropFirst().contains("--fixed-outlines")
+/// After the bump the player opens Outlines, which makes the shifted outlines the new home.
+let settleFlags = ["--settled", "--settled-outlines-only"]
+let settleRequest = CommandLine.arguments.dropFirst().first { settleFlags.contains($0) }
+let args = CommandLine.arguments.dropFirst().filter {
+    $0 != "--ensemble" && $0 != "--softer-guide" && !trialFlags.contains($0)
+        && $0 != bumpRequest && $0 != "--fixed-outlines" && $0 != settleRequest
+}
 
 func applyTrialSensitivity(_ setup: inout Setup) throws {
     #if CURRENT_REPLAY
@@ -228,6 +246,13 @@ func enst(_ path: String, _ txt: String) throws {
     report("ENST-Drums", trial, hits, audioOnly: true)
 }
 do {
+    if softerGuide && args.first != "multi-limb" { throw BenchError.invalid }
+    if (bumpRequest != nil || fixedOutlines) && !["multi-limb", "outlines"].contains(args.first ?? "") {
+        throw BenchError.invalid
+    }
+    if settleRequest != nil && (bumpRequest == nil || !fixedOutlines || args.first != "multi-limb") {
+        throw BenchError.invalid
+    }
     if !sensitivityRequest.isEmpty {
         let supported = args.first == "multi-limb" || args.starts(with: ["scenes", "continuous"])
             || (args.first == "fixture" && args.contains("--sweep") && args.contains("--visual-guide"))
@@ -255,11 +280,32 @@ do {
     case "scenes" where (2...3).contains(args.count):
         let root = args.count == 3 ? args[2] : "build/eval-media/vis-data"
         try sceneSweep(args[1], root: root)
+    #if CURRENT_REPLAY
+    case "outlines":
+        guard args.count >= 2 else { throw BenchError.invalid }
+        var folder: ObjCBool = false
+        if FileManager.default.fileExists(atPath: args[1], isDirectory: &folder), folder.boolValue {
+            try outlineReplay(at: URL(fileURLWithPath: args[1]))
+        } else {
+            for film in args.dropFirst() { try filmShifts(film) }
+        }
+    #endif
     case "multi-limb":
         let options = try replayArguments(args.dropFirst())
         guard let folder = options.directory else { throw BenchError.invalid }
         try multiLimbReplay(at: URL(fileURLWithPath: folder), quantum: options.quantum)
     #if CURRENT_REPLAY
+    case "takes":
+        let folder = args.dropFirst().first { !$0.hasPrefix("--") }
+        try scoreTakes(in: folder.map { URL(fileURLWithPath: $0) } ?? .documentsDirectory.appending(path: "Couch Drums"),
+                       keptBack: args.contains("--kept-back"))
+    case "click-check":
+        guard args.count > 1 else { throw CocoaError(.fileNoSuchFile) }
+        try clickCheck(args[1])
+    case "clap-timing":
+        let options = try replayArguments(args.dropFirst())
+        guard let folder = options.directory else { throw BenchError.invalid }
+        try clapTiming(at: URL(fileURLWithPath: folder), quantum: options.quantum)
     case "pair-delivery" where args.count >= 4:
         let options = try replayArguments(args.dropFirst(4))
         guard options.directory == nil, let pattern = DeliveryPattern(rawValue: args[2]),
@@ -315,6 +361,16 @@ do {
         else { throw BenchError.invalid }
         print("Generated pair · \(play.score.correct)/8 prompts correct · \(play.score.extras) extra")
         try evaluate(replay)
+    case "fast-check" where args.count == 2:
+        let url = URL(fileURLWithPath: args[1])
+        let taps = try Synthetic.recordPhrases(at: url, quantum: 64, retry: true)
+        let replay = try Replay(url: url)
+        // The first attempt is one tap short, so only its repeat gets labels.
+        let labels = replay.session.playtest?.phrases?.flatMap(\.notes) ?? []
+        guard labels.count == 16, zip(taps.suffix(16), labels).allSatisfy({
+            $0.zone == $1.zone && abs($0.time - $1.time) <= 0.005
+        }) else { throw BenchError.invalid }
+        try reportFastTake(replay)
     #endif
     case "guided-check" where args.count == 2:
         let url = URL(fileURLWithPath: args[1])
@@ -343,7 +399,10 @@ do {
                 }
             }
             #endif
-            if play.freePlayStart != nil { print("Unlabelled free play excluded from scoring.") }
+            #if CURRENT_REPLAY
+            if play.phrases != nil { try reportFastTake(replay) }
+            #endif
+            if play.freePlayStart != nil && play.phrases == nil { print("Unlabelled free play excluded from scoring.") }
         }
         try evaluate(replay.promptedSection())
     case "synthetic":

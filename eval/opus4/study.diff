@@ -1,0 +1,166 @@
+diff --git a/Sources/CouchDrumsCore/Evaluation.swift b/Sources/CouchDrumsCore/Evaluation.swift
+index d8968db..87170d4 100644
+--- a/Sources/CouchDrumsCore/Evaluation.swift
++++ b/Sources/CouchDrumsCore/Evaluation.swift
+@@ -76,6 +76,7 @@ public struct Trial {
+     /// Unranked polygon votes, in capture order. Preserve ties and the
+     /// initial empty frame so timing studies can replay the same stream.
+     public fileprivate(set) var pairSides: [Int?] = []
++    public func ranks(_ i: Int) -> [Float] { (0..<2).map { proposals[i].evidence[$0] ?? .nan } }
+     public var hits: [Hit] = []
+     public var videoCosts: [Double] = []
+     public var audioCosts: [Double] = []
+diff --git a/Sources/CouchDrumsCore/LimbTracking.swift b/Sources/CouchDrumsCore/LimbTracking.swift
+index 9db4d40..cd037f0 100644
+--- a/Sources/CouchDrumsCore/LimbTracking.swift
++++ b/Sources/CouchDrumsCore/LimbTracking.swift
+@@ -102,6 +102,25 @@ public struct VisualProfile: Codable, Equatable, Sendable {
+         typicalLevel = total / Float(examples.count)
+         consistency = length / Float(examples.count)
+     }
++    /// Add labelled phrase notes to a guide. Each note has the weight of one guide tap.
++    public init?(guide: VisualProfile?, adding examples: [[Float]], keepGuide: Bool) {
++        let old = keepGuide ? guide : nil
++        var sum = old.map { g in g.template.map { $0 * (g.consistency ?? 1) * 6 } } ?? [Float](repeating: 0, count: SceneMotion.width)
++        var total = old.map { ($0.typicalLevel ?? 1) * 6 } ?? 0
++        var n: Float = old == nil ? 0 : 6
++        for vector in examples where vector.count == SceneMotion.width {
++            let length = sqrt(dot(vector, vector))
++            guard length.isFinite, length > 0.001 else { continue }
++            total += length; n += 1
++            for i in sum.indices { sum[i] += vector[i] / length }
++        }
++        let length = sqrt(dot(sum, sum))
++        guard n >= 3, length > 0.001 else { return nil }
++        template = sum.map { $0 / length }
++        typicalLevel = total / n
++        consistency = length / n
++        descent = guide?.descent
++    }
+     public var isScene: Bool { template.count == SceneMotion.width }
+     var valid: Bool {
+         (isScene || template.count == Self.width || template.count == 720 || template.count == 6720
+diff --git a/Sources/CouchDrumsCore/SceneMotion.swift b/Sources/CouchDrumsCore/SceneMotion.swift
+index 54b5f33..deaf914 100644
+--- a/Sources/CouchDrumsCore/SceneMotion.swift
++++ b/Sources/CouchDrumsCore/SceneMotion.swift
+@@ -21,6 +21,42 @@ struct SceneMotion {
+     private var descending: String?
+     private var sparse: Bool { temporalResolution < 0.001 }
+     private(set) var vector = [Float]()
++    static let study: (mode: String, k: Int)? = ProcessInfo.processInfo.environment["COUCH_STUDY"].map {
++        let p = $0.split(separator: ":"); return (String(p[0]), p.count > 1 ? Int(p[1])! : 0)
++    }
++    private var ring = [(map: [Float], dt: Double)]()
++    /// Same frame, with the running averages rebuilt or removed.
++    func studied() -> SceneMotion {
++        guard let study = Self.study, vector.count == Self.width, let last = ring.last else { return self }
++        var copy = self
++        let n = Self.cells
++        let sparseTime = Float(min(1, max(0, (last.dt - 1.0 / 60) * 60)))
++        switch study.mode {
++        case "noctx": for i in 0..<n { copy.vector[6 * n + i] = 0 }
++        case "now": for i in 3 * n..<7 * n { copy.vector[i] = 0 }
++        case "trunc", "corr":
++            var r = [Float](repeating: 0, count: 3 * n), c = [Float](repeating: 0, count: n)
++            var keepR: Float = 1, keepC: Float = 1
++            for item in ring.suffix(study.k) {
++                let fast = Float(exp(-item.dt / Self.motionDecay)), slow = Float(exp(-item.dt / 0.15))
++                keepR *= fast; keepC *= slow
++                for i in r.indices { r[i] += (1 - fast) * (item.map[i] - r[i]) }
++                for i in c.indices { c[i] += (1 - slow) * (item.map[i] - c[i]) }
++            }
++            let a = study.mode == "corr" ? 1 / (1 - keepR) : 1, b = study.mode == "corr" ? 1 / (1 - keepC) : 1
++            for i in r.indices { copy.vector[3 * n + i] = r[i] * a }
++            for i in c.indices { copy.vector[6 * n + i] = (0.8 + 0.2 * sparseTime) * c[i] * b }
++        case "same": break
++        default: fatalError()
++        }
++        if !locator.density.isEmpty {
++            let mass = locator.density.reduce(Float.zero) { $0 + $1 * $1 }
++            let energy = copy.vector.prefix(8 * n).reduce(Float.zero) { $0 + $1 * $1 }
++            let scale = (0.3 + 0.6 * sparseTime) * sqrt(energy / mass)
++            for (i, value) in locator.density.enumerated() { copy.vector[8 * n + i] = value * scale }
++        }
++        return copy
++    }
+ 
+     /// Motion evidence for one calibration deadline. Never holds the
+     /// locator's source frames, or a history that could include later taps.
+@@ -105,6 +141,10 @@ struct SceneMotion {
+             context[i] += (1 - slow) * (map[i] - context[i])
+             map[6 * n + i] = (0.8 + 0.2 * sparseTime) * context[i]
+         }
++        if Self.study != nil {
++            ring.append((Array(map.prefix(3 * n)), dt))
++            if ring.count > 12 { ring.removeFirst() }
++        }
+         for i in recent.indices {
+             recent[i] += (1 - fast) * (map[i] - recent[i])
+             map[i + 3 * n] = recent[i]
+diff --git a/Sources/CouchDrumsCore/Vision.swift b/Sources/CouchDrumsCore/Vision.swift
+index d9ec98f..2139415 100644
+--- a/Sources/CouchDrumsCore/Vision.swift
++++ b/Sources/CouchDrumsCore/Vision.swift
+@@ -593,7 +593,7 @@ public final class MotionTracker {
+             } else if direct.count < 2, direct.allSatisfy({ zones[$0].visual?.isScene == true }) {
+                 // Keep two distinct tips, or a clear tip on an unlearned pad.
+                 // Regional guesses can still compete with learned patches.
+-                let localized = motionMap.locate(
++                let localized = motionMap.studied().locate(
+                     zones, fallback: focus, sources: sources, lag: horizon, ensemble: ensemble, reboundStart: earlier?.time)
+                 focus = localized.zones
+                 evidenceByZone = localized.evidence
+diff --git a/Sources/DrumsEval/MultiLimb.swift b/Sources/DrumsEval/MultiLimb.swift
+index c0277a1..8d13159 100644
+--- a/Sources/DrumsEval/MultiLimb.swift
++++ b/Sources/DrumsEval/MultiLimb.swift
+@@ -86,6 +86,32 @@ func multiLimbReplay(at folder: URL, quantum: Int) throws {
+         let (accepted, sounds) = try learnFromSingles(
+             &take, dev: scene.guide.map(\.hit), onsets: onsets, lag: pipeline.delay) { prompts.append(($0, $1)) }
+         try applyTrialSensitivity(&take.session.setup)
++        if let spec = ProcessInfo.processInfo.environment["COUCH_PHRASE"]?.split(separator: ":") {
++            // Every emission is paired to a target exactly as the score does it.
++            let count = Int(spec[0])!, keep = spec[1] == "add"
++            let first = try pipeline.run(take)
++            let heard = Score(reference: scene.labels.map(\.hit), predicted: first.onsets.filter(span.contains).map { Hit($0, "", 0) })
++                .pairs.compactMap { p in p.prediction.map { ($0.time, p.reference.zone) } }.sorted { $0.0 < $1.0 }.prefix(count)
++            let camera = LiveAnalyzer(take.session.setup)
++            camera.collect(0)
++            var frame = 0
++            var examples = take.session.setup.zones.map { _ in [[Float]]() }
++            let groupsAt = Dictionary(grouping: scene.labels, by: \.time)
++            for (t, zone) in heard {
++                // Chords cannot occur in the app's phrases. A third field keeps them.
++                if spec.count == 2, let near = groupsAt.keys.min(by: { abs($0 - t) < abs($1 - t) }), groupsAt[near]!.count > 1 { continue }
++                while frame < take.session.frameTimes.count, take.session.frameTimes[frame] + pipeline.delay <= t {
++                    _ = camera.analyze(take.frame(frame), arrival: take.session.frameTimes[frame] + pipeline.delay)
++                    frame += 1
++                }
++                if let v = camera.example(at: t), let i = take.session.setup.zones.firstIndex(where: { $0.id == zone }) { examples[i].append(v) }
++            }
++            for i in examples.indices {
++                if let p = VisualProfile(guide: take.session.setup.zones[i].visual, adding: examples[i], keepGuide: keep) {
++                    take.session.setup.zones[i].visual = p
++                }
++            }
++        }
+         let trial = try pipeline.run(take)
+         #if CURRENT_REPLAY
+         let pair = try ProcessInfo.processInfo.environment["COUCH_PAIR_REPLAY"] == "1"
+@@ -102,6 +128,15 @@ func multiLimbReplay(at folder: URL, quantum: Int) throws {
+         let singleExtras = score.extras.filter { extra in
+             singles.contains { abs($0.reference.time - extra.time) <= 0.035 }
+         }
++        if ProcessInfo.processInfo.environment["COUCH_NOTES"] == "1" {
++            for p in score.pairs {
++                let i = p.prediction.flatMap { hit in trial.onsets.firstIndex { abs($0 - hit.time) < 1e-9 } }
++                let gap = i.map { $0 > 0 ? trial.onsets[$0] - trial.onsets[$0 - 1] : 9 } ?? -1
++                let age = p.prediction.map { hit in hit.time - (input.session.frameTimes.last { $0 + pipeline.delay <= hit.time } ?? 0) } ?? -1
++                let r = i.map { trial.ranks($0) } ?? [.nan, .nan]
++                print("note,\(ms),\(p.reference.time),\(p.reference.zone),\(p.prediction?.zone ?? ""),\(gap),\(age),\(r[0]),\(r[1])")
++            }
++        }
+         let counts = score.chords()
+         let zones = take.session.setup.zones
+         #if CURRENT_REPLAY

@@ -235,8 +235,32 @@ extension ProductionTests {
         XCTAssertTrue(camera.stalled(at: 114.1))
         camera.stop()
         XCTAssertFalse(camera.stalled(at: 1000))
-        XCTAssertEqual(WalkthroughStep.alignment.next, .speaker)
-        XCTAssertEqual(WalkthroughStep.speaker.next, .pad)
-        XCTAssertNil(WalkthroughStep.pad.next)
+        XCTAssertEqual(WalkthroughStep.outlines.next, .speaker)
+        XCTAssertEqual(WalkthroughStep.speaker.next, .learn)
+        XCTAssertEqual(WalkthroughStep.learn.next, .ready)
+        XCTAssertNil(WalkthroughStep.ready.next)
+        XCTAssertEqual(WalkthroughStep.total, 3)
+    }
+    func testASpeakerCheckFollowsThePlayerToAnUncheckedLayout() {
+        var checked = Setup.couch
+        checked.bleedDelay = 0.031
+        checked.bleedGain = 0.6
+        checked.lag = 0.2
+        var fresh = Setup.tablePair
+        let before = fresh
+        fresh.adoptSpeaker(from: checked)
+        XCTAssertEqual(fresh.bleedDelay, 0.031)
+        XCTAssertEqual(fresh.bleedGain, 0.6)
+        // Camera lag stays automatic.
+        XCTAssertEqual(fresh.lag, 0)
+        fresh.bleedDelay = before.bleedDelay
+        fresh.bleedGain = before.bleedGain
+        XCTAssertEqual(fresh, before)
+        // A layout with its own result keeps it, even if only one part differs.
+        var tuned = Setup.tablePair
+        tuned.bleedGain = 0.3
+        let own = tuned
+        tuned.adoptSpeaker(from: checked)
+        XCTAssertEqual(tuned, own)
     }
 }

@@ -100,6 +100,59 @@ public struct Zone: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+extension [Zone] {
+    /// The same pads in the same places, whatever else about them changed.
+    public func hasSameOutlines(as other: [Zone]) -> Bool {
+        count == other.count && zip(self, other).allSatisfy { $0.id == $1.id && $0.points == $1.points }
+    }
+    /// Make where the camera sees these pads their new home, along with what they learned.
+    public func settled(at seen: [Zone]) -> [Zone] {
+        // A corner cut off at the picture's edge shows less than the full shift.
+        shifted(by: zip(self, moved(to: seen)).flatMap { old, new in zip(new.points, old.points).map { $0 - $1 } }
+            .max { $0.length < $1.length } ?? Point(0, 0))
+    }
+    /// Every pad moved alike. What a pad learned is a place in the whole picture, so it has
+    /// to come along. That takes a few milliseconds, so leave it out while a finger moves.
+    public func shifted(by shift: Point, learned: Bool = true) -> [Zone] {
+        // Two drags that cancel out leave a rounding error.
+        guard shift.length > 1e-9 else { return self }
+        return map { old in
+            var pad = old
+            let whole = old.points.map { $0 + shift }
+            pad.points = whole.map(\.clipped)
+            // Losing a corner is fine. A pad that is mostly out of view slides back inside,
+            // or it would stay flat for good.
+            if Self.area(pad.points) < 0.5 * Self.area(whole) {
+                func inside(_ values: [Double]) -> Double {
+                    Swift.max(0, -(values.min() ?? 0)) - Swift.max(0, (values.max() ?? 1) - 1)
+                }
+                let back = Point(inside(whole.map(\.x)), inside(whole.map(\.y)))
+                pad.points = whole.map { ($0 + back).clipped }
+            }
+            if learned { pad.visual = pad.visual?.moved(by: shift) }
+            return pad
+        }
+    }
+    private static func area(_ points: [Point]) -> Double {
+        guard let last = points.last else { return 0 }
+        var twice = 0.0, a = last
+        for b in points {
+            twice += a.x * b.y - b.x * a.y
+            a = b
+        }
+        return abs(twice) / 2
+    }
+    /// These pads, drawn where the camera last found them.
+    public func moved(to other: [Zone]) -> [Zone] {
+        guard map(\.id) == other.map(\.id) else { return self }
+        return zip(self, other).map { pad, place in
+            var pad = pad
+            pad.points = place.points
+            return pad
+        }
+    }
+}
+
 public struct Mix: Codable, Equatable, Sendable {
     public var instrument: Instrument
     public var level: Float = 0.85
@@ -162,6 +215,39 @@ public struct Setup: Identifiable, Codable, Equatable, Sendable {
             sounds.append(SoundSetting(kit))
             activeSound = sounds.count - 1
         }
+    }
+
+    /// Copies the sound in use, with every pad's mix, and switches to the copy.
+    public mutating func duplicateSound() {
+        var copy = sound
+        copy.id = UUID()
+        copy.name = SetupLibrary.freeName(sound.name, in: sounds.map(\.name))
+        sounds.append(copy)
+        activeSound = sounds.count - 1
+    }
+    /// Deletes the sound in use and switches to its neighbor. The last one stays.
+    public mutating func deleteSound() {
+        guard sounds.count > 1 else { return }
+        let index = activeSound
+        activeSound = 0
+        sounds.remove(at: index)
+        activeSound = min(index, sounds.count - 1)
+        dropUnusedSamples()
+    }
+    /// Plays the same pad mixes on another kit. A name that only said which kit it was follows.
+    public mutating func useKit(_ kit: Kit) {
+        guard sound.kit != kit else { return }
+        let old = sound.kit.rawValue
+        if sound.name == old || (sound.name.hasPrefix(old + " ") && Int(sound.name.dropFirst(old.count + 1)) != nil) {
+            sounds[activeSound].name = SetupLibrary.freeName(
+                kit.rawValue, in: sounds.indices.filter { $0 != activeSound }.map { sounds[$0].name })
+        }
+        sounds[activeSound].kit = kit
+    }
+    /// Imported audio that no pad plays any more would still be saved and exported.
+    public mutating func dropUnusedSamples() {
+        let used = Set(sounds.flatMap { $0.channels.values.compactMap(\.sample) })
+        if samples.contains(where: { !used.contains($0.key) }) { samples = samples.filter { used.contains($0.key) } }
     }
 
     public func zone(at p: Point) -> Zone? { zones.last { $0.contains(p) } }

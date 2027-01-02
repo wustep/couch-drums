@@ -1,0 +1,10 @@
+part,scene,eights,others,found_right,found_wrong,live_right,live_wrong
+development,board-center,0,0,0,0,0,0
+development,board-edges,0,1,0,0,0,0
+development,desk-paper,0,0,0,0,0,0
+development,pen-table,35,70,31,1,0,0
+held out,pen-patterns,9,19,4,1,0,0
+held out,tile-pairs,0,1,0,0,0,0
+held out,paper-lines,15,30,10,1,9,4
+held out,paper-return,15,30,14,4,7,9
+held out,wood-walk,26,52,16,4,3,6

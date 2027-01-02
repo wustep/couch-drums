@@ -37,6 +37,18 @@ public struct Session: Codable {
                 info.freePlayStart.map({ $0 > 0 && $0 <= info.duration && $0 * session.rate < Double(Int.max) })
                     ?? true
             else { throw CocoaError(.fileReadCorruptFile) }
+            for phrase in info.phrases ?? [] {
+                let times = phrase.notes.map(\.time)
+                guard phrase.notes.count == phrase.played.count, times == times.sorted(),
+                    times.allSatisfy({ $0 >= 0 && $0 <= info.duration }),
+                    phrase.notes.allSatisfy({ note in session.setup.zones.contains { $0.id == note.zone } })
+                else { throw CocoaError(.fileReadCorruptFile) }
+            }
+        }
+        for attempt in session.playtest?.attempts ?? [] {
+            guard attempt.start >= 0, attempt.end >= attempt.start, attempt.heard >= 0,
+                attempt.pads.allSatisfy({ id in session.setup.zones.contains { $0.id == id } })
+            else { throw CocoaError(.fileReadCorruptFile) }
         }
         if let arrivals = session.frameArrivals {
             guard arrivals.count == session.frameTimes.count, arrivals == arrivals.sorted(),
@@ -71,6 +83,14 @@ public struct GuidedPattern {
     public init?(scrapeCheck first: Zone, and second: Zone) {
         self.init(pair: first, and: second)
         slideStart = duration
+    }
+
+    /// The six-tap guide on two pads, then free play for the fast phrases.
+    public init?(phrases first: Zone, and second: Zone, in setup: Setup) {
+        guard first.id != second.id else { return nil }
+        var pair = setup
+        pair.zones = [first, second]
+        self.init(playtest: pair, quick: false)
     }
 
     /// Preserve the original uniformly alternating exercise for comparison.
@@ -174,12 +194,14 @@ public final class SessionRecorder {
     private var session: Session
     private var mic: [Float] = [], speaker: [Float] = [], slopes: [Float] = []
     private let frames: FileHandle
-    private let draft: PairDraft?
+    private let draft: Draft
+    /// Set for a take that ends with the fast phrases, in playing order.
+    public private(set) var phrasePads: [String]?
     private var events = [RecordedStrike]()
 
-    /// A pair can be stopped before the first frame. Keep unfinished media
+    /// A take can fail or be stopped before the first frame. Keep unfinished media
     /// out of Documents and publish the whole directory in a single move.
-    private final class PairDraft {
+    private final class Draft {
         let root: URL
         var folder: URL { root.appending(path: "take", directoryHint: .isDirectory) }
 
@@ -199,10 +221,18 @@ public final class SessionRecorder {
         case guided(tempo: Int?)
         case playtest(tempo: Int?)
         case pair(first: String, second: String)
+        case phrases(first: String, second: String)
     }
 
     private struct InvalidPair: LocalizedError {
         var errorDescription: String? { "Choose two different pads from the current setup." }
+    }
+
+    private struct NothingCaptured: LocalizedError {
+        let camera: Bool
+        var errorDescription: String? {
+            "No \(camera ? "sound" : "camera picture") was captured, so nothing was saved. Try recording again."
+        }
     }
 
     private var interruptedInput = false
@@ -237,12 +267,20 @@ public final class SessionRecorder {
             }
             session.source = "pair"
             pattern = plan
+        case .phrases(let a, let b):
+            guard let first = setup.zones.first(where: { $0.id == a }),
+                  let second = setup.zones.first(where: { $0.id == b }),
+                  let plan = GuidedPattern(phrases: first, and: second, in: setup) else {
+                throw InvalidPair()
+            }
+            session.source = "phrases"
+            phrasePads = [a, b]
+            pattern = plan
         }
         session.prompts = pattern.prompts
-        draft = pattern.restStart == nil ? nil : try PairDraft(destination: url)
-        let folder = draft?.folder ?? url
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appendingPathComponent("camera.gray")
+        draft = try Draft(destination: url)
+        try FileManager.default.createDirectory(at: draft.folder, withIntermediateDirectories: true)
+        let file = draft.folder.appendingPathComponent("camera.gray")
         try Data().write(to: file)
         frames = try FileHandle(forWritingTo: file)
     }
@@ -259,7 +297,10 @@ public final class SessionRecorder {
             session.width = frame.width
             session.height = frame.height
         }
-        guard frame.width == session.width && frame.height == session.height else { return }
+        // A frame without a usable camera time carries its later arrival time, so the next
+        // one can appear to go back. Times out of order would make the whole take unreadable.
+        guard frame.width == session.width && frame.height == session.height,
+            frame.time - start >= session.frameTimes.last ?? 0 else { return }
         try frames.write(contentsOf: Data(frame.pixels))
         session.frameTimes.append(frame.time - start)
         session.frameArrivals?.append(max(frame.time, arrival ?? frame.time) - start)
@@ -314,9 +355,10 @@ public final class SessionRecorder {
                 microphone: event.mic, velocity: event.velocity, peak: event.peak))
     }
 
-    public func finish(missedQueueWrites: Int = 0, routesDrained: Bool = false) throws -> Session {
+    public func finish(missedQueueWrites: Int = 0, routesDrained: Bool = false,
+                       fast: FastCheck? = nil) throws -> Session {
         try frames.close()
-        guard !session.frameTimes.isEmpty, !mic.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+        guard !session.frameTimes.isEmpty, !mic.isEmpty else { throw NothingCaptured(camera: !session.frameTimes.isEmpty) }
         session.labels = pattern.labels(mic: mic, rate: session.rate)
         if pattern.freePlayStart != nil || pattern.restStart != nil {
             let duration = Double(mic.count) / session.rate
@@ -330,6 +372,13 @@ public final class SessionRecorder {
                 duration: duration, freePlayStart: pattern.freePlayStart.flatMap { duration > $0 ? $0 : nil },
                 missedQueueWrites: missedQueueWrites, events: events,
                 score: PromptScore(pattern: pattern, responses: responses, elapsed: duration))
+            if phrasePads != nil {
+                // A lost event would shift the order without changing the count heard here.
+                session.playtest?.phrases = missedQueueWrites == 0 ? fast?.recorded(from: start) ?? [] : []
+                session.playtest?.attempts = pattern.freePlayStart.flatMap {
+                    duration > $0 ? fast?.recordedAttempts(from: start, playing: $0, until: duration) : nil
+                }
+            }
             if let rest = pattern.restStart {
                 let review = CheckReview(pattern: pattern, responses: responses, elapsed: duration)
                 session.playtest?.pair = RecordedPair(
@@ -338,14 +387,14 @@ public final class SessionRecorder {
                     complete: review.finished && routesDrained && !interruptedInput && missedQueueWrites == 0)
             }
         }
-        let folder = draft?.folder ?? url
+        let folder = draft.folder
         try mic.withUnsafeBytes { try Data($0).write(to: folder.appendingPathComponent("mic.f32")) }
         try speaker.withUnsafeBytes { try Data($0).write(to: folder.appendingPathComponent("speaker.f32")) }
         if slopes.contains(where: \.isFinite) {
             try slopes.withUnsafeBytes { try Data($0).write(to: folder.appendingPathComponent("slope.f32")) }
         }
         try session.save(at: folder)
-        if let draft { try FileManager.default.moveItem(at: draft.folder, to: url) }
+        try FileManager.default.moveItem(at: folder, to: url)
         return session
     }
 }

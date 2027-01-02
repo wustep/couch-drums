@@ -63,6 +63,8 @@ public struct FeatureAnchor {
         }
     }
 
+    func fits(_ frame: GrayFrame) -> Bool { reference.width == frame.width && reference.height == frame.height }
+
     public func translation(in frame: GrayFrame, radius: Int = 8) -> Point? {
         let w = reference.width
         let h = reference.height
@@ -132,6 +134,8 @@ public struct MotionResult {
     /// Stronger polygon on a two-pad mic setup, before any guide or
     /// trajectory score. A tied frame has no side.
     public internal(set) var pairSide: Int?
+    /// The camera moved too far to follow, so the outlines are probably off their pads.
+    public internal(set) var cameraGone = false
 }
 
 private struct Mask {
@@ -319,8 +323,22 @@ private struct Track {
 /// Luma motion, local noise floors and one short trajectory per polygon.
 /// Call on a serial video queue. No image processing runs on an audio callback.
 public final class MotionTracker {
-    public private(set) var zones: [Zone]
-    private let original: [Zone]
+    /// The outlines as drawn. The picture is straightened to fit them, not the other way
+    /// around, because a learned pad is a place in the whole picture.
+    public let zones: [Zone]
+    /// The outlines where the camera sees them now.
+    public var seen: [Zone] {
+        guard let size = previous, camera.x != 0 || camera.y != 0 else { return zones }
+        let d = Point(Double(camera.x) / Double(size.width), Double(camera.y) / Double(size.height))
+        return zones.map { zone in
+            var zone = zone
+            zone.points = zone.points.map { ($0 + d).clipped }
+            return zone
+        }
+    }
+    private var camera = CameraShift()
+    private var unaltered: GrayFrame?
+    public var cameraGone: Bool { anchoring && camera.gone }
     private let trackPair: Bool
     private var earlier: GrayFrame?
     private var previous: GrayFrame?
@@ -359,10 +377,34 @@ public final class MotionTracker {
         sources = LocalSource.learn(setup.zones)
         ensemble = setup.ensemble == true && setup.trigger == .fused ? setup.chordResponse ?? .balanced : nil
         trackPair = setup.trigger == .fused && setup.zones.count == 2 && !mixedTriggers && ensemble == nil
-        original = setup.zones
         zones = setup.zones
         tracks = Array(repeating: Track(), count: zones.count)
         anchoring = setup.anchor
+    }
+    /// The same outlines after an edit, such as a new name or a learned pad. Keep the picture
+    /// the camera's shifts are measured from. A new one would treat the shifted view as home.
+    convenience init(_ setup: Setup, following old: MotionTracker) {
+        self.init(setup)
+        guard anchoring, old.anchoring, zones.hasSameOutlines(as: old.zones) else { return }
+        anchors = old.anchors
+        camera = old.camera.resumed()
+    }
+
+    /// Details around the pads measure a small shift to the pixel. A camera moves every pad
+    /// alike. One pad alone is a hand or an object that moved.
+    private func nudged(_ raw: GrayFrame) -> Bool {
+        guard count % 15 == 0, count > 0, let previous, previous.width == raw.width, previous.height == raw.height
+        else { return false }
+        let frame = camera.straighten(raw)
+        let shifts = anchors.compactMap { $0.translation(in: frame) }.map {
+            (x: Int(($0.x * Double(raw.width)).rounded()), y: Int(($0.y * Double(raw.height)).rounded()))
+        }
+        guard let first = shifts.first, shifts.count * 2 > anchors.count,
+            shifts.allSatisfy({ abs($0.x - first.x) <= 1 && abs($0.y - first.y) <= 1 })
+        else { return false }
+        // One pixel is noise, and following it would make the outlines tremble.
+        guard max(abs(first.x), abs(first.y)) > 1 else { return false }
+        return camera.set(camera.x + first.x, camera.y + first.y)
     }
 
     private static func exposure(_ frame: GrayFrame, previous prev: GrayFrame) -> Int {
@@ -403,7 +445,14 @@ public final class MotionTracker {
         return zones[down].id
     }
 
-    public func process(_ frame: GrayFrame, lag: Double = 0, pose: [Point] = []) -> MotionResult {
+    public func process(_ raw: GrayFrame, lag: Double = 0, pose: [Point] = []) -> MotionResult {
+        if anchoring && (camera.follow(raw) || nudged(raw)) {
+            // Compare this picture with the last one from the same place.
+            previous = unaltered.map(camera.straighten)
+            earlier = nil
+        }
+        let frame = camera.straighten(raw)
+        defer { unaltered = raw }
         let w = frame.width
         let h = frame.height
         defer {
@@ -423,18 +472,10 @@ public final class MotionTracker {
             descriptors = []
             background = frame.pixels
             masks = zones.map { Mask($0, w, h) }
-            if anchoring { anchors = original.map { FeatureAnchor(frame, zone: $0) } }
-            return MotionResult(focus: [], scene: Focus([]), strikes: [], energy: 0, contact: nil)
-        }
-        if anchoring && count % 15 == 0 {
-            for (i, anchor) in anchors.enumerated() {
-                if let d = anchor.translation(in: frame),
-                    (zones[i].center - original[i].center - d).length > 0.001
-                {
-                    zones[i].points = original[i].points.map { ($0 + d).clipped }
-                    masks[i] = Mask(zones[i], w, h)
-                }
+            if anchoring, anchors.isEmpty || !anchors.allSatisfy({ $0.fits(frame) }) {
+                anchors = zones.map { FeatureAnchor(frame, zone: $0) }
             }
+            return MotionResult(focus: [], scene: Focus([]), strikes: [], energy: 0, contact: nil)
         }
         // A lighting or auto-exposure step changes the whole frame at once.
         // Estimate its signed offset from a sparse grid before testing motion.

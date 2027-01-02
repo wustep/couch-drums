@@ -67,6 +67,28 @@ final class CheckReviewTests: XCTestCase {
         XCTAssertEqual(review.score.extras, 1)
     }
 
+    func testRelearnIsSuggestedOnlyForAPadOftenTakenForAnother() throws {
+        let pattern = try pair()
+        /// Play every cue, except that the first few on each pad go to the other one.
+        func review(right: Int, left: Int, missing: Bool = false) -> CheckReview {
+            var swaps = ["right": right, "left": left]
+            let notes = pattern.prompts.compactMap { cue -> Hit? in
+                guard swaps[cue.zone, default: 0] > 0 else { return cue }
+                swaps[cue.zone, default: 0] -= 1
+                return missing ? nil : Hit(cue.time, cue.zone == "right" ? "left" : "right", 80)
+            }
+            return CheckReview(pattern: pattern, responses: notes, elapsed: pattern.duration)
+        }
+        XCTAssertNil(review(right: 0, left: 0).padToRelearn { _ in true })
+        // Three of four is good enough.
+        XCTAssertNil(review(right: 1, left: 1).padToRelearn { _ in true })
+        XCTAssertEqual(review(right: 2, left: 1).padToRelearn { _ in true }, "right")
+        XCTAssertEqual(review(right: 2, left: 4).padToRelearn { _ in true }, "left")
+        XCTAssertEqual(review(right: 2, left: 4).padToRelearn { $0 != "left" }, "right")
+        // Nothing was heard, so there is nothing to tell apart.
+        XCTAssertNil(review(right: 4, left: 4, missing: true).padToRelearn { _ in true })
+    }
+
     func testBoundaryStrikeStaysPendingUntilTheWholeWindowCloses() throws {
         let pattern = try pair()
         let first = pattern.prompts[0]

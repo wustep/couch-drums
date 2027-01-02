@@ -12,6 +12,14 @@ public struct PromptScore: Codable, Equatable, Sendable {
     public private(set) var hits = 0
     public private(set) var correct = 0
     public private(set) var extras = 0
+    public var missed: Int { prompts - hits }
+    /// Another pad played, or more than one.
+    public var wrong: Int { hits - correct }
+    /// Only the problems that happened, such as "2 missed · 1 extra".
+    public var problems: String? {
+        let parts = [(missed, "missed"), (wrong, "wrong"), (extras, "extra")].filter { $0.0 > 0 }
+        return parts.isEmpty ? nil : parts.map { "\($0.0) \($0.1)" }.joined(separator: " · ")
+    }
 
     public init(pattern: GuidedPattern, responses: [Hit], elapsed: Double) {
         self.init(pattern: pattern, responses: responses, elapsed: elapsed) { _, _ in }
@@ -91,6 +99,12 @@ public struct CheckReview: Equatable, Sendable {
     public let slideHits: Int
     public let slideDuration: Double
     public let finished: Bool
+    /// The pad that gains most from learning it again: played as another pad, and right less
+    /// than three times in four. A soft tap the mic missed needs other help.
+    public func padToRelearn(where allowed: (String) -> Bool) -> String? {
+        rows.filter { $0.mistakenFor != nil && $0.correct * 4 < $0.prompts * 3 && allowed($0.id) }
+            .min { $0.correct * $1.prompts < $1.correct * $0.prompts }?.id
+    }
 
     public init(pattern: GuidedPattern, responses: [Hit], elapsed: Double) {
         var order = [String]()
@@ -140,6 +154,25 @@ public struct RecordedPair: Codable, Sendable {
     public let complete: Bool
 }
 
+/// One fast phrase with the right number of taps heard. The pads come from the known
+/// order and the times from the mic. A missed tap plus an extra sound also adds up to
+/// the right number, so look at the gaps before trusting a badly scored phrase.
+public struct RecordedPhrase: Codable, Equatable, Sendable {
+    public let notes: [Hit]
+    /// The pad each note played during the recording.
+    public let played: [String]
+    public var right: Int { zip(notes, played).count { $0.zone == $1 } }
+}
+
+/// One try at a fast phrase, heard in full or not.
+public struct RecordedAttempt: Codable, Equatable, Sendable {
+    /// The pads asked for, in playing order.
+    public let pads: [String]
+    public let start, end: Double
+    /// How many taps the mic heard.
+    public let heard: Int
+}
+
 public struct PlaytestMetadata: Codable, Sendable {
     public var duration: Double
     public var freePlayStart: Double?
@@ -147,6 +180,10 @@ public struct PlaytestMetadata: Codable, Sendable {
     public var events: [RecordedStrike]
     public var score: PromptScore
     public var pair: RecordedPair?
+    /// Nil for other takes. Empty if neither phrase was heard in full.
+    public var phrases: [RecordedPhrase]?
+    /// Nil for other takes and for those saved before round 20.
+    public var attempts: [RecordedAttempt]?
 }
 
 extension Replay {
@@ -168,6 +205,8 @@ extension Replay {
         copy.session.playtest?.events.removeAll { $0.input >= end }
         copy.session.playtest?.duration = end
         copy.session.playtest?.freePlayStart = nil
+        copy.session.playtest?.phrases = nil
+        copy.session.playtest?.attempts = nil
         return copy
     }
 }

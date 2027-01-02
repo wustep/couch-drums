@@ -106,7 +106,7 @@ final class PairTimingTests: XCTestCase {
         for i in [0, 1] { notes[i].zone = pair.prompts[i].zone }
         let frames = history { i, back in back == 2 || back == 3 || (back == 1 && i > 0) }
         let trial = try XCTUnwrap(offer(notes, frames: frames))
-        XCTAssertEqual(trial.baseline.score.correct, 2)
+        XCTAssertEqual(trial.baseline?.score.correct, 2)
         XCTAssertEqual(trial.framesBack, 2)
         XCTAssertEqual(trial.earlierCorrect, 8)
         let edge = history { i, back in back == 3 && i >= 2 }

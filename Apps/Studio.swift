@@ -38,9 +38,14 @@ final class Studio: ObservableObject {
                 || oldValue.ensemble != setup.ensemble || oldValue.chordResponse != setup.chordResponse
                 || oldValue.id != setup.id || oldValue.lookAhead != setup.lookAhead
             {
-                anchored = setup.zones
-                generation = analyzer.reset(setup)
+                fastCheck = nil
+                let sameView = oldValue.id == setup.id && oldValue.anchor && setup.anchor
+                    && setup.zones.hasSameOutlines(as: oldValue.zones)
+                anchored = sameView ? setup.zones.moved(to: anchored) : setup.zones
+                generation = analyzer.reset(setup, keepingView: sameView)
             }
+            // A check vouches only for the values it measured.
+            if oldValue.bleedDelay != setup.bleedDelay || oldValue.bleedGain != setup.bleedGain { speakerChecked = false }
             if oldValue.lookAhead != setup.lookAhead || oldValue.useSurfaceAudio != setup.useSurfaceAudio {
                 resetRouteMeasurements()
             }
@@ -65,21 +70,31 @@ final class Studio: ObservableObject {
             }
             UserDefaults.standard.set(try? JSONEncoder().encode(preferences), forKey: "studio.preferences")
             if preferences.routeDiffers(from: oldValue) && (audio.running || live) {
-                let resume = live
                 let clicking = metronome
-                stopLive()
-                if resume { toggleLive() }
+                restart()
                 if clicking { setMetronome(true) }
             } else if preferences.cameraID != oldValue.cameraID && live && videoReady {
-                stopLive()
-                toggleLive()
+                restart()
             } else {
                 updateClick()
             }
         }
     }
     @Published var tutorial: WalkthroughStep?
+    /// The learning guide was started by setup, so it returns there.
+    private var coached = false
+    /// The pads this guide set out to learn. Nil when one pad was opened by itself.
+    private var guideQueue: [Int]?
+    /// A clean pad moves on by itself, so nobody has to walk back to the device.
+    /// The mic is not learning during this pause, which leaves time to move.
+    static let guidePause = 2.0
+    @Published private(set) var upcomingPad: Int?
+    private var movesOnAt = 0.0
+    /// The pad to mark on the camera view and the pad grid.
+    var guideTarget: Int? { learningZone ?? upcomingPad ?? reviewZone }
+    @Published var firstRun = false
     private var watchdog = FrameWatchdog()
+    private var micWatchdog = FrameWatchdog(), lastHeard = -Double.infinity
     @Published var metronome = false
     @Published var beatGuide = BeatGuide()
     var showingBeatGuide: Bool {
@@ -114,10 +129,23 @@ final class Studio: ObservableObject {
     }
     @Published var reviewZone: Int?
     @Published var guideWarning: GuideWarning?
+    @Published private(set) var guideAdvice: GuideHelp.Advice?
+    private var guideHelp: GuideHelp?
+    /// Offered when the learning taps on both pads point to earlier motion.
+    @Published private(set) var guideTimingOffer: PairTimingTrial?
+    private var guideTiming: GuideTiming?
     @Published var guideTaps = 0
     @Published private(set) var guideMotionTaps = 0
     @Published private(set) var keptPreviousGuide = false
     var guideZones: [Int] { setup.zones.indices.filter { !setup.zones[$0].cameraOnly } }
+    var unlearnedPads: [Int] { guideZones.filter { setup.zones[$0].visual?.isScene != true } }
+    /// The pads a new guide asks for. Once every pad is learned, it goes through them all again.
+    var padsToLearn: [Int] { unlearnedPads.isEmpty ? guideZones : unlearnedPads }
+    /// The pads in the guide on screen.
+    var guideRun: [Int] {
+        guard let guideQueue, let i = learningZone ?? reviewZone, guideQueue.contains(i) else { return guideZones }
+        return guideQueue
+    }
     var canLearn: Bool { canRecord && setup.trigger == .fused && !cameraFallback && !guideZones.isEmpty }
     private var surfaceGuide = SurfaceGuide()
     @Published var inputs: [SoundDevice] = []
@@ -166,10 +194,28 @@ final class Studio: ObservableObject {
     @Published var hardware: HardwareLatency?
     #endif
     @Published private(set) var cameraReading = CameraDelivery.Reading.measuring
+    /// The camera moved too far to follow.
+    private var cameraGone = false { didSet { cameraMoved = cameraGone } }
+    @Published private var cameraMoved = false
+    var showingCameraMoved: Bool {
+        cameraMoved && !lockMix && !editing && tutorial == nil && learningZone == nil && reviewZone == nil
+    }
+    func dismissCameraMoved() { cameraMoved = false }
+    func previewCameraMoved(_ moved: Bool) {
+        precondition(preview)
+        cameraGone = moved
+    }
+    /// False once a live camera turns out not to say when its frames were taken.
+    var cameraTimed: Bool {
+        if case .live(_, .none, _) = cameraReading { return false }
+        return true
+    }
     @Published var prompt = ""
     @Published var lastTake: URL?
     @Published var guiding = false
     @Published var checking = false
+    @Published private(set) var fastCheck: FastCheck?
+    var fastChecking: Bool { fastCheck.map { !$0.finished } ?? false }
     @Published var promptZone: Int?
     @Published var progress: PromptScore?
     @Published private(set) var checkReview: CheckReview?
@@ -278,9 +324,15 @@ final class Studio: ObservableObject {
     }
     var tapPrompt: Bool { prompt.hasPrefix("Tap ·") || prompt.hasPrefix("Tap softly ·") }
     var returningToCheck: Bool { afterLearning != nil }
+    /// "Rest", "Slide gently" and what comes next. These have no pad to point at.
+    var restPrompt: String? {
+        (checking || guiding) && promptZone == nil && fastCheck == nil && !freePlaying && !prompt.isEmpty ? prompt : nil
+    }
     @Published var savedLabels: Int?
     @Published private(set) var savedPair: PlaytestMetadata?
     var recordingPair: Bool { recorder?.pattern.restStart != nil }
+    var recordingPhrases: Bool { recorder?.phrasePads != nil }
+    @Published private(set) var savedPhrases: PlaytestMetadata?
     @Published var exportingMovie = false
     @Published var freePlaying = false
     private var checkPattern: GuidedPattern?
@@ -292,6 +344,10 @@ final class Studio: ObservableObject {
     private var dropsAtStart = 0
     @Published var calibrating = false
     @Published var testingEcho = false
+    /// The last speaker check finished without hearing its own clicks.
+    @Published private(set) var noEcho = false
+    /// The speaker check heard its clicks on the current route. The latency test doesn't count.
+    @Published private(set) var speakerChecked = false
     @Published var testingLatency = false
     private var probeCalibration: ProbeCalibration?
     @Published var sensor = false
@@ -340,6 +396,7 @@ final class Studio: ObservableObject {
     lazy var camera = DrumCamera(onRotation: { [weak self] in
         DispatchQueue.main.async { [weak self] in
             self?.resetPairTiming()
+            self?.guideTiming = nil
             self?.resetDelivery()
         }
     }) { [weak self] frame, arrival in
@@ -360,10 +417,12 @@ final class Studio: ObservableObject {
             audio.configure(previewSetup)
             return
         }
-        let saved = (try? Data(contentsOf: Self.store)).flatMap {
-            try? JSONDecoder().decode([Setup].self, from: $0)
+        let file = try? Data(contentsOf: Self.store)
+        let saved = file.map(SetupLibrary.read)
+        if let file, saved?.complete == false {
+            try? file.write(to: Self.store.deletingLastPathComponent().appending(path: "library-unread.json"), options: .atomic)
         }
-        let valid = saved?.filter { (try? $0.validate()) != nil } ?? []
+        let valid = saved?.setups ?? []
         let setups = valid.isEmpty ? [Setup.couch, Setup.starter, Setup.desk] : valid
         let preferred = UserDefaults.standard.string(forKey: "selectedSetup")
         let current = setups.first { $0.id.uuidString == preferred } ?? setups[0]
@@ -373,22 +432,27 @@ final class Studio: ObservableObject {
         analyzer = LiveAnalyzer(current)
         preferences = StudioPreferences.restore(UserDefaults.standard.data(forKey: "studio.preferences"))
         observeRoutes()
-        if !UserDefaults.standard.bool(forKey: "studio.welcomed") { panel = .welcome }
+        if !UserDefaults.standard.bool(forKey: "studio.welcomed") {
+            firstRun = true
+            panel = .welcome
+        }
         do { try audio.load(current) } catch { message = error.localizedDescription }
         configure()
     }
     var zone: Zone { setup.zones[max(0, min(selected, setup.zones.count - 1))] }
     var quanta: String { "\(audio.backend) · \(audio.frames) frames · \(Int(audio.outputRate)) Hz" }
     var isCalibrating: Bool { calibrating || padIndex != nil || learningZone != nil || reviewZone != nil }
-    var busy: Bool { checking || guiding || isCalibrating || testingEcho || testingLatency }
+    var busy: Bool { checking || fastChecking || guiding || isCalibrating || testingEcho || testingLatency }
     var recordingPads: Bool { padStatus.isRecording }
     var retryMIDI: Bool {
         if case .retry = padStatus { return true }
         return false
     }
     var padsOnly: Bool { !live && !editing && !sensor }
+    /// Nobody touches the device while these run, so the screen could lock and stop them.
+    var staysAwake: Bool { live || sensor || looping || metronome }
     var lockMix: Bool { busy || recordingPads || looping }
-    var lockSettings: Bool { guiding || checking || recordingPads || looping }
+    var lockSettings: Bool { guiding || checking || fastChecking || recordingPads || looping }
     var canRecordLiveMIDI: Bool {
         live && videoReady && !lockMix && !sensor && !editing && !retryMIDI
     }
@@ -496,13 +560,86 @@ final class Studio: ObservableObject {
         #endif
         privacy = nil
     }
-    func finishIntro(live: Bool) {
-        UserDefaults.standard.set(true, forKey: "studio.welcomed")
-        panel = nil
-        if live {
-            tutorial = .alignment
-            if !self.live { toggleLive() } else if !audio.hasInput { tutorial = nil }
+    func finishIntro(live: Bool, kit: FirstKit?) {
+        // Later visits through Quick start keep the setup in use.
+        if firstRun, let kit, setup.name != kit.template.name {
+            choose(library.first { $0.name == kit.template.name } ?? kit.template)
         }
+        firstRun = false
+        if !preview { UserDefaults.standard.set(true, forKey: "studio.welcomed") }
+        panel = nil
+        guard live else { return }
+        tutorial = .outlines
+        if !self.live { toggleLive() }
+        else if !audio.hasInput && !preview { tutorial = nil }
+        else { placeOutlines() }
+    }
+    /// The step to show now. The speaker check keeps its own card up.
+    var coachStep: WalkthroughStep? {
+        guard let tutorial else { return nil }
+        let working = editing ? tutorial == .outlines : canRecord || testingEcho
+        return working ? tutorial : nil
+    }
+    private func placeOutlines() {
+        if tutorial == .outlines, live, videoReady, !editing { toggleEditing() }
+    }
+    /// Finish or skip this step. Skipping the learning step ends setup.
+    func advanceSetup() {
+        let next = tutorial == .learn ? nil : tutorial?.next
+        noEcho = false
+        if tutorial == .outlines && editing { stopEditing() }
+        tutorial = next
+    }
+    /// One drag moves every outline, along with what the pads learned.
+    @Published var movingAll = false { didSet { if !movingAll { endMoveAll(); moved = nil } } }
+    /// Always measured from the outlines before the first drag, so nothing wears off.
+    private var moved: (start: [Zone], offset: Point, drag: Point)?
+    func moveAll(by drag: Point) {
+        guard editing, movingAll else { return }
+        if moved?.start.map(\.id) != setup.zones.map(\.id) { moved = (setup.zones, Point(0, 0), drag) }
+        moved?.drag = drag
+        placeMoved(learned: false)
+    }
+    func endMoveAll() {
+        guard let last = moved, last.drag != Point(0, 0) else { return }
+        moved = (last.start, last.offset + last.drag, Point(0, 0))
+        placeMoved(learned: true)
+    }
+    private func placeMoved(learned: Bool) {
+        guard let moved, moved.start.map(\.id) == setup.zones.map(\.id) else { return }
+        var zones = setup.zones
+        for (i, pad) in moved.start.shifted(by: moved.offset + moved.drag, learned: learned).enumerated() {
+            zones[i].points = pad.points
+            if learned { zones[i].visual = pad.visual }
+        }
+        setup.zones = zones
+    }
+    /// After a knock every outline is off by the same amount.
+    func fixOutlines() {
+        guard !editing else { return }
+        toggleEditing()
+        movingAll = setup.zones.count > 1
+    }
+    func toggleEditing() {
+        if editing {
+            if tutorial == .outlines { advanceSetup() } else { stopEditing() }
+        } else {
+            reanchor()
+            editing = true
+            drawing = false
+            vertices = []
+        }
+    }
+    private func stopEditing() {
+        movingAll = false
+        // The outlines fit the picture they were just drawn on, wherever the camera went meanwhile.
+        resetPairTiming()
+        anchored = setup.zones
+        generation = analyzer.reset(setup)
+        cameraGone = false
+        editing = false
+        drawing = false
+        vertices = []
     }
     func resetPreferences() {
         stopLive()
@@ -521,7 +658,8 @@ final class Studio: ObservableObject {
         } catch { message = error.localizedDescription }
     }
     private func updateClick() {
-        let enabled = (metronome || countingIn) && !checking && !recordingPair && !isCalibrating
+        let enabled = (metronome || countingIn) && !checking && !fastChecking && !recordingPair && !recordingPhrases
+            && !isCalibrating
             && !testingLatency && !testingEcho
         if !showingBeatGuide && !beatGuide.offsets.isEmpty { beatGuide = BeatGuide() }
         audio.controls(preferences, metronome: enabled)
@@ -548,7 +686,8 @@ final class Studio: ObservableObject {
         var active = setup
         // During a sensitivity trial the saved detector stays warm.
         // Only the input callback selects which crossings become notes.
-        if cameraFallback { active.trigger = .camera }
+        // The speaker check listens for its own clicks. Drum sounds would cover them.
+        if cameraFallback || testingEcho { active.trigger = .camera }
         guard audio.configure(active, muted: muted, calibrating: isCalibrating) else {
             checkEpoch = nil
             resetPairTiming()
@@ -578,6 +717,7 @@ final class Studio: ObservableObject {
         latency = nil
         bufferInterval = nil
         acousticPeak = nil
+        speakerChecked = false
         #if os(macOS)
         hardware = audio.hardwareLatency
         sessionInput = hardware?.input.hardware
@@ -696,7 +836,7 @@ final class Studio: ObservableObject {
     private func playRemote(_ packet: SensorPacket) {
         guard sensor, audio.running, !isCalibrating, !testingEcho, !testingLatency else { return }
         if !audio.playRemote(packet, setup: setup, time: hostTime()) {
-            linkStatus = "Check the Mac zone assignments"
+            linkStatus = "Use the same setup on both devices"
         } else if linkStatus != "Paired" {
             linkStatus = "Paired"
         }
@@ -758,10 +898,12 @@ final class Studio: ObservableObject {
         resetDelivery()
         cameraLabel = ""
         resetPairTiming()
+        guideTiming = nil
         frameSize = nil
         let token = epoch
         watchdog.start(at: hostTime())
-        generation = analyzer.reset(setup)
+        if audio.hasInput { micWatchdog.start(at: hostTime()) }
+        generation = analyzer.reset(setup, keepingView: true)
         videoReady = false
         availableDevices = DrumCamera.devices
         camera.start(device: preferences.cameraID) { [weak self] label in
@@ -775,8 +917,26 @@ final class Studio: ObservableObject {
             }
         }
     }
-    func stopLive() {
+    /// Some changes need the audio and camera to start again. A paired device stays paired.
+    private func restart(applying change: () -> Void = {}) {
+        let resume = live
+        stopLive(keepingLink: true)
+        change()
+        if resume {
+            toggleLive()
+        } else if sensor {
+            // A Mac that plays a paired iPhone's hits has audio but no camera.
+            do {
+                try beginAudio(input: false)
+            } catch {
+                pair()
+                message = error.localizedDescription
+            }
+        }
+    }
+    func stopLive(keepingLink: Bool = false) {
         resetPairTiming()
+        guideTiming = nil
         if recordingPads {
             if padTake.isLive { padTake.requestFinish(at: hostTime()) }
             else { finishPads() }
@@ -785,14 +945,19 @@ final class Studio: ObservableObject {
         afterLearning = nil
         epoch = UUID()
         watchdog.stop()
+        micWatchdog.stop()
+        if tutorial == .outlines && editing { stopEditing() }
         tutorial = nil
+        coached = false
+        guideQueue = nil
         #if os(macOS)
         deviceMonitor = nil
         #else
         activeSessionRoute = []
         #endif
         if guiding || checking { finishTake() }
-        if sensor {
+        fastCheck = nil
+        if sensor && !keepingLink {
             network.stop()
             sensor = false
             linkStatus = ""
@@ -811,9 +976,12 @@ final class Studio: ObservableObject {
         live = false
         testingLatency = false
         testingEcho = false
+        noEcho = false
         probeCalibration = nil
         acousticPeak = nil
+        speakerChecked = false
         videoReady = false
+        cameraGone = false
         calibrating = false
         timer?.cancel()
         timer = nil
@@ -830,7 +998,8 @@ final class Studio: ObservableObject {
         resetDelivery()
         lastFocus = nil
         prompt = ""
-        generation = analyzer.reset(setup)
+        // Going live again continues from the same view, even after a knock.
+        generation = analyzer.reset(setup, keepingView: true)
         configure()
     }
     func shutdown() {
@@ -843,10 +1012,7 @@ final class Studio: ObservableObject {
         disk.sync { try? Self.write(snapshot) }
     }
     func setTrigger(_ trigger: Trigger) {
-        let restore = live
-        if restore { stopLive() }
-        setup.trigger = trigger
-        if restore { toggleLive() }
+        if live { restart { setup.trigger = trigger } } else { setup.trigger = trigger }
     }
     private func received(_ frame: GrayFrame, arrival: Double, revision: Int, motion: MotionResult, zones: [Zone])
     {
@@ -854,6 +1020,7 @@ final class Studio: ObservableObject {
         watchdog.received(at: arrival)
         if let frameSize, frameSize != (frame.width, frame.height) {
             resetPairTiming()
+            guideTiming = nil
             resetDelivery()
         }
         delivery.record(capture: frame.hasCaptureTime ? frame.time : nil, ready: hostTime())
@@ -864,13 +1031,20 @@ final class Studio: ObservableObject {
                 // before appending the first differently oriented buffer.
                 checkEpoch = nil
                 if guiding || checking { finishTake() }
+                if fastChecking { endFastCheck() }
                 if isCalibrating { cancelCalibration() }
                 lastFocus = nil
             }
             videoReady = true
             aspect = Double(frame.width) / Double(frame.height)
+            // Changing the setup resets the analyzer, so let this frame finish.
+            if tutorial == .outlines { DispatchQueue.main.async { [weak self] in self?.placeOutlines() } }
         }
         if !editing && anchored != zones { anchored = zones }
+        if motion.cameraGone != cameraGone { cameraGone = motion.cameraGone }
+        if learningZone != nil {
+            guideTiming?.append(capture: frame.time, delivery: arrival, side: motion.pairSide)
+        }
         if !editing && !isCalibrating && !testingLatency && !testingEcho {
             audio.observe(motion, at: arrival)
             let choice = pairFocus(motion, capture: frame.time, delivery: arrival)
@@ -894,6 +1068,13 @@ final class Studio: ObservableObject {
             do { try recorder.append(frame, arrival: arrival) } catch { endFailedRecording(error) }
         }
     }
+    /// When the mic was last heard. Nil without a mic.
+    private var heardThrough: Double? {
+        #if RENDER_SNAPSHOTS
+        if preview { return previewHeardThrough }
+        #endif
+        return audio.hasInput ? audio.heardThrough : nil
+    }
     private func poll() {
         if let originalFocus, hostTime() - originalFocus.delivery >= 0.15 { restoreCameraFocus() }
         if looping {
@@ -906,6 +1087,15 @@ final class Studio: ObservableObject {
             if watchdog.stalled(at: now) {
                 interrupt("No camera frames arrived. Check your camera, then tap Go live.")
                 return
+            }
+            if let heard = heardThrough {
+                // Going live again resets the clock, which is not sound.
+                if heard != lastHeard && heard.isFinite { micWatchdog.received(at: now) }
+                lastHeard = heard
+                if micWatchdog.stalled(at: now) {
+                    interrupt("The mic stopped sending sound. Tap Go live to reconnect.")
+                    return
+                }
             }
             updateDelivery(at: now)
         }
@@ -970,7 +1160,7 @@ final class Studio: ObservableObject {
                     result.curve = setup.zones[i].calibration.curve
                     setup.zones[i].calibration = result
                     cancelCalibration()
-                    if tutorial == .pad { tutorial = nil }
+                    if tutorial == .learn { tutorial = nil }
                     message = "Saved the velocity range for " + setup.zones[i].name + "."
                 } else {
                     padPrompt(i)
@@ -997,6 +1187,7 @@ final class Studio: ObservableObject {
             if showingBeatGuide, panel == nil, let origin = audio.beatOrigin(bpm: preferences.bpm) {
                 beatGuide.observe(time: event.input, origin: origin, bpm: preferences.bpm, grid: preferences.beatGrid)
             }
+            if fastChecking, event.mic { fastCheck?.observe(zone.id, at: event.input) }
             if checking, acceptsCheckInput(event.input) {
                 if !event.mic { micResponsesOnly = false }
                 let reply = Hit(event.input - checkStart, zone.id, event.velocity)
@@ -1014,6 +1205,9 @@ final class Studio: ObservableObject {
             if sensor && linkStatus == "Paired" { network.transmit(zone: zone, velocity: event.velocity) }
             #endif
         }
+        if fastChecking { advanceFastCheck(to: hostTime()) }
+        if learningZone != nil { updateGuideAdvice(at: hostTime()) }
+        advanceGuide(at: hostTime())
         if midiDrained { finishPads() }
         else if liveTake && padStatus != padTake.status { padStatus = padTake.status }
         if calibrating, let onset, hostTime() - onset > 0.33 {
@@ -1024,13 +1218,9 @@ final class Studio: ObservableObject {
                 calibrating = false
                 configure()
                 prompt = ""
-                if tutorial == .alignment {
-                    tutorial = .speaker
-                } else {
-                    message = String(format: "Camera lead set to %.1f ms", estimate * 1000)
-                }
+                message = String(format: "Camera lead set to %.1f ms", estimate * 1000)
             } else {
-                prompt = "Clap over a zone · \(claps.count)/3"
+                prompt = "Clap over a pad · \(claps.count)/3"
             }
         }
         if let recorder {
@@ -1080,8 +1270,9 @@ final class Studio: ObservableObject {
             if !freePlaying {
                 freePlaying = true
                 promptZone = nil
+                if let pads = recorder?.phrasePads { fastCheck = FastCheck(pads[0], pads[1]) }
             }
-            text = "Free play · \(Int(ceil(pattern.duration - elapsed)))s left"
+            text = "\(recordingPhrases ? "Fast taps" : "Free play") · \(Int(ceil(pattern.duration - elapsed)))s left"
         } else if let i = pattern.index(at: elapsed) {
             let cue = pattern.prompts[i]
             let index = setup.zones.firstIndex { $0.id == cue.zone }
@@ -1093,7 +1284,8 @@ final class Studio: ObservableObject {
             text = "\(action) · \(name) · \(repetition)/\(pattern.repetitions)"
         } else {
             if promptZone != nil { promptZone = nil }
-            text = pattern.restStart != nil ? "Get ready to rest" : checking ? "Checking hits…" : "Free play next"
+            text = pattern.restStart != nil ? "Get ready to rest" : checking ? "Checking hits…"
+                : recordingPhrases ? "Fast taps next" : "Free play next"
         }
         if text != prompt { prompt = text }
     }
@@ -1102,9 +1294,11 @@ final class Studio: ObservableObject {
         clearCheck()
         savedLabels = nil
         savedPair = nil
+        savedPhrases = nil
         dismissPadResult()
     }
     private func clearCheck() {
+        if fastCheck != nil { fastCheck = nil }
         if timingTrial != nil { restoreCameraFocus() }
         checkReview = nil
         checkedAdjustment = nil
@@ -1143,6 +1337,40 @@ final class Studio: ObservableObject {
         else { return }
         beginCheck(pattern)
     }
+    func beginFastCheck(_ a: String, _ b: String) {
+        guard canRecord, setup.zones.contains(where: { $0.id == a }), setup.zones.contains(where: { $0.id == b }),
+            let check = FastCheck(a, b)
+        else { return }
+        dismissResult()
+        panel = nil
+        tutorial = nil
+        fastCheck = check
+        configure()
+    }
+    func repeatFastCheck() {
+        if let pads = fastCheck?.pads { beginFastCheck(pads[0], pads[1]) }
+    }
+    private func advanceFastCheck(to now: Double) {
+        fastCheck?.advance(to: now)
+        guard !fastChecking else { return }
+        if recordingPhrases { finishTake() } else { configure() }
+    }
+    func endFastCheck() {
+        guard fastCheck != nil else { return }
+        if recordingPhrases {
+            finishTake()
+            return
+        }
+        fastCheck = nil
+        configure()
+    }
+    /// The pair to play faster once a slow check has gone well.
+    var fastPair: (String, String)? {
+        guard checkedPair, !checkingScrapes, canRecord, let report = checkReview, report.finished, report.score.correct >= 7,
+            report.score.extras == 0, report.rows.count == 2, timingTrial == nil, timingOffer == nil, sensitivityCard == nil, surfaceCard == nil
+        else { return nil }
+        return (report.rows[0].id, report.rows[1].id)
+    }
     func beginScrapeCheck(_ a: String, _ b: String) {
         guard let first = setup.zones.first(where: { $0.id == a }),
             let second = setup.zones.first(where: { $0.id == b }),
@@ -1156,6 +1384,10 @@ final class Studio: ObservableObject {
     func trySensitivity() {
         guard let trial = sensitivityOffer, let lastCheck else { return }
         beginCheck(lastCheck, trial: trial)
+    }
+    /// Play the same taps again with the trial setting still on trial.
+    func repeatSensitivity() {
+        if sensitivityTimingReview != nil, let micTrial, let lastCheck { beginCheck(lastCheck, trial: micTrial) }
     }
     func saveSensitivity(confirming shift: MicComparison.ShiftedAttack? = nil) {
         guard let micTrial, shift == nil ? canSaveTrial : sensitivityTimingReview == shift else { return }
@@ -1210,6 +1442,7 @@ final class Studio: ObservableObject {
         if checkedPair { checkEpoch = nil }
         if earlierFrames != nil { earlierFrames = nil }
         if timingOffer != nil { timingOffer = nil }
+        if guideTimingOffer != nil { guideTimingOffer = nil }
         if timingTrial != nil { timingTrial = nil }
         if timingComparison != nil { timingComparison = nil }
         pairHistory = PairMotionHistory()
@@ -1234,6 +1467,13 @@ final class Studio: ObservableObject {
         return choice
     }
     #if RENDER_SNAPSHOTS
+    var previewHeardThrough: Double?
+    func previewPoll(micStarted: Double? = nil) {
+        if let micStarted { micWatchdog.start(at: micStarted) }
+        poll()
+    }
+    var previewCheckStart: Double { checkStart }
+    var previewNow: Double { hostTime() }
     var previewRecording: SessionRecorder? { recorder }
     func previewMIDIRender(submitFrame: Bool = true, pollEvents: Bool = true) {
         precondition(preview)
@@ -1305,6 +1545,63 @@ final class Studio: ObservableObject {
         return played
     }
 
+    func previewGuideAdvance(after seconds: Double) {
+        precondition(preview)
+        advanceGuide(at: hostTime() + seconds)
+    }
+    func previewUpcoming(_ pad: Int?) {
+        precondition(preview)
+        upcomingPad = pad
+    }
+    var previewListening: Bool { audio.listening }
+    func previewEcho(_ echo: (delay: Double, gain: Float)?) {
+        precondition(preview)
+        testingEcho = true
+        finishEcho(echo)
+    }
+    func previewReturning(to pattern: GuidedPattern?) {
+        precondition(preview)
+        afterLearning = pattern
+    }
+    func previewGuideAdvice(_ advice: GuideHelp.Advice?) {
+        precondition(preview)
+        guideAdvice = advice
+    }
+    func previewGuideSilence(_ seconds: Double) {
+        precondition(preview && learningZone != nil)
+        if guideHelp == nil { guideHelp = GuideHelp(at: hostTime()) }
+        updateGuideAdvice(at: hostTime() + seconds)
+    }
+    func previewPhraseEnd(at time: Double) {
+        precondition(preview && fastChecking)
+        advanceFastCheck(to: time)
+    }
+    func previewRecording(at elapsed: Double) {
+        precondition(preview && recorder != nil)
+        lastPrompt = -1
+        updatePractice(recorder!.pattern, elapsed: elapsed)
+    }
+    func previewRecordedPhrases(_ play: PlaytestMetadata) {
+        precondition(preview && play.phrases != nil)
+        savedPhrases = play
+        savedLabels = play.score.prompts
+        lastTake = URL(fileURLWithPath: "/preview.drumsession")
+    }
+
+    /// Play pad indices from the check's pair, or -1 for another pad.
+    func previewFastNotes(_ notes: [Int], gap: Double, from start: Double, ending: Bool = true) {
+        precondition(preview && fastChecking)
+        for (i, pad) in notes.enumerated() {
+            fastCheck?.observe(pad < 0 ? "other" : fastCheck!.pads[pad], at: start + Double(i) * gap)
+        }
+        if ending { fastCheck?.advance(to: start + Double(notes.count) * gap + FastCheck.quiet) }
+    }
+
+    func previewTimingOffer(_ offer: PairTimingTrial?) {
+        precondition(preview)
+        guideTimingOffer = offer
+    }
+
     func previewGuideTap(at time: Double, signature: SurfaceSignature) {
         precondition(preview && learningZone != nil)
         learn(time, signature)
@@ -1317,7 +1614,8 @@ final class Studio: ObservableObject {
     }
     func previewGuideFrame(_ frame: GrayFrame, tap: SurfaceSignature? = nil) {
         precondition(preview && learningZone != nil)
-        _ = analyzer.analyze(frame, arrival: frame.time)
+        let (_, motion, _) = analyzer.analyze(frame, arrival: frame.time)
+        guideTiming?.append(capture: frame.time, delivery: frame.time, side: motion.pairSide)
         if let tap { learn(frame.time, tap) }
     }
     #endif
@@ -1392,9 +1690,13 @@ final class Studio: ObservableObject {
                                               elapsed: elapsed, start: checkStart, history: pairHistory)
             }
         } else if let timingTrial {
-            lastCheck = pattern
-            checkReview = timingTrial.baseline
-            timingOffer = timingTrial
+            // Stopping before the first tap returns to the failed check behind
+            // this offer. An offer from the learning guide has none.
+            if let baseline = timingTrial.baseline {
+                lastCheck = pattern
+                checkReview = baseline
+                timingOffer = timingTrial
+            }
             self.timingTrial = nil
         } else if let surfaceTrial {
             lastCheck = pattern
@@ -1411,13 +1713,18 @@ final class Studio: ObservableObject {
     func reanchor() {
         guard !recordingPads else { return }
         resetPairTiming()
-        setup.zones = anchored
+        setup.zones = setup.zones.settled(at: anchored)
         generation = analyzer.reset(setup)
     }
     func startSurfaceGuide() {
-        guard canLearn, let first = guideZones.first else { return }
-        selected = guideZones.first { setup.zones[$0].visual?.isScene != true } ?? first
+        let queue = padsToLearn
+        guard canLearn, let first = queue.first else { return }
+        selected = first
+        let coached = tutorial == .learn || tutorial == .ready
         learnSurface()
+        guard learningZone == first else { return }
+        guideQueue = queue
+        self.coached = coached
     }
     var guidePair: (target: String, partner: String)? {
         guard let i = reviewZone, !returningToCheck, !keptPreviousGuide, guideZones.contains(i),
@@ -1439,6 +1746,15 @@ final class Studio: ObservableObject {
         cancelCalibration()
         beginPair(pair.target, pair.partner)
     }
+    func tryGuideTiming() {
+        guard let pair = guidePair, let offer = guideTimingOffer,
+            let first = setup.zones.first(where: { $0.id == pair.target }),
+            let second = setup.zones.first(where: { $0.id == pair.partner }),
+            let pattern = GuidedPattern(pair: first, and: second)
+        else { return }
+        cancelCalibration()
+        beginCheck(pattern, timing: offer)
+    }
     func continueGuide(retry: Bool = false) {
         guard let current = learningZone ?? reviewZone else { return }
         if let afterLearning {
@@ -1453,11 +1769,17 @@ final class Studio: ObservableObject {
             }
             return
         }
-        let next = retry ? current : guideZones.first { $0 > current }
+        let next = retry ? current : guideRun.first { $0 > current }
+        let coached = coached, queue = guideQueue
         cancelCalibration()
-        guard let next else { return }
+        guard let next else {
+            if coached { tutorial = .ready }
+            return
+        }
         selected = next
         learnSurface()
+        guideQueue = queue
+        self.coached = coached
     }
     func learnSurface() {
         guard canLearn, setup.zones.indices.contains(selected), !zone.cameraOnly,
@@ -1466,6 +1788,9 @@ final class Studio: ObservableObject {
         endLearning()
         tutorial = nil
         learningZone = selected
+        if guideTiming?.describes(setup) != true { guideTiming = GuideTiming(setup: setup) }
+        guideTiming?.begin(selected)
+        guideHelp = GuideHelp(at: hostTime())
         analyzer.collect(selected)
         prompt = ""
         configure()
@@ -1475,15 +1800,38 @@ final class Studio: ObservableObject {
         learningZone = nil
         reviewZone = nil
         guideWarning = nil
+        guideTimingOffer = nil
         guideTaps = 0
         guideMotionTaps = 0
         keptPreviousGuide = false
+        guideHelp = nil
+        if guideAdvice != nil { guideAdvice = nil }
+        if upcomingPad != nil { upcomingPad = nil }
         analyzer.collect(nil)
         surfaceGuide = SurfaceGuide()
     }
+    private func updateGuideAdvice(at now: Double) {
+        let advice = guideHelp?.advice(at: now, threshold: setup.threshold)
+        if advice != guideAdvice { guideAdvice = advice }
+    }
+    /// Keep the taps already learned and listen for quieter ones on every pad.
+    func hearSofterTaps() {
+        guard learningZone != nil, guideAdvice == .softer, let threshold = GuideHelp.softer(than: setup.threshold)
+        else { return }
+        guideTiming?.adopt(threshold: threshold)
+        guideHelp?.raise(at: hostTime())
+        setup.threshold = threshold
+        updateGuideAdvice(at: hostTime())
+    }
     private func learn(_ time: Double, _ signature: SurfaceSignature) {
         guard let i = learningZone, setup.zones.indices.contains(i) else { return }
+        let accepted = surfaceGuide.count
         surfaceGuide.observe(time: time, signature: signature, camera: analyzer, deadline: time + setup.lookAhead)
+        if surfaceGuide.count > accepted {
+            guideTiming?.tap(at: time)
+            guideHelp?.tap(at: hostTime())
+            updateGuideAdvice(at: hostTime())
+        }
         let usable = surfaceGuide.motionCount
         if !surfaceGuide.complete {
             guideTaps = surfaceGuide.count
@@ -1493,6 +1841,7 @@ final class Studio: ObservableObject {
         var learned = setup.zones[i]
         let updated = surfaceGuide.relearn(&learned)
         let review = updated ? surfaceGuide.review(in: setup, index: i) : nil
+        if updated { guideTiming?.finish(surfaceGuide) }
         endLearning()
         prompt = ""
         reviewZone = i
@@ -1504,12 +1853,26 @@ final class Studio: ObservableObject {
         // new profile is saved its predecessor's score no longer applies.
         clearCheck()
         setup.zones[i] = learned
-        guard let review else { return }
-        if let rival = review.conflict, let votes = review.wrong[rival] {
-            guideWarning = GuideWarning(target: review.target, rival: rival, finding: .conflict(votes), reviewed: review.total)
-        } else if let partner = review.weakPair(in: setup) {
-            guideWarning = GuideWarning(target: review.target, rival: partner, finding: .weak(review.correct), reviewed: review.total)
+        guideTimingOffer = guideTiming.flatMap { PairTimingTrial(setup: setup, guide: $0) }
+        if let review {
+            if let rival = review.conflict, let votes = review.wrong[rival] {
+                guideWarning = GuideWarning(target: review.target, rival: rival, finding: .conflict(votes), reviewed: review.total)
+            } else if let partner = review.weakPair(in: setup) {
+                guideWarning = GuideWarning(target: review.target, rival: partner, finding: .weak(review.correct), reviewed: review.total)
+            }
         }
+        // Stop for anything the player should read or decide.
+        if guideQueue != nil, afterLearning == nil, guideWarning == nil, guideTimingOffer == nil, guideTip(for: i) == nil {
+            upcomingPad = guideRun.first { $0 > i }
+            movesOnAt = hostTime() + Self.guidePause
+        }
+    }
+    func guideTip(for i: Int) -> String? { setup.guidance(for: i, sound: setup.useSurfaceAudio == true).first }
+    private func advanceGuide(at now: Double) {
+        guard upcomingPad != nil else { return }
+        // Wait while Settings or another sheet covers the guide.
+        if panel != nil { movesOnAt = max(movesOnAt, now + Self.guidePause) }
+        else if now >= movesOnAt { continueGuide() }
     }
     func forgetSurface() {
         var edited = setup
@@ -1533,6 +1896,8 @@ final class Studio: ObservableObject {
     }
     func cancelCalibration() {
         afterLearning = nil
+        coached = false
+        guideQueue = nil
         endLearning()
         padIndex = nil
         calibrating = false
@@ -1546,7 +1911,7 @@ final class Studio: ObservableObject {
         onset = nil
         lastClap = -1
         calibrating.toggle()
-        prompt = calibrating ? "Clap over a zone · 0/3" : ""
+        prompt = calibrating ? "Clap over a pad · 0/3" : ""
         configure()
         panel = nil
     }
@@ -1599,21 +1964,45 @@ final class Studio: ObservableObject {
         guard canRecord else { return }
         let token = epoch
         testingEcho = true
+        noEcho = false
         configure()
         acousticPeak = nil
+        speakerChecked = false
+        playEchoClick(ClickReturn(inputRate: audio.rate, outputRate: audio.outputRate), token: token)
+    }
+    /// Click until enough returns agree. A quiet room needs three.
+    private func playEchoClick(_ check: ClickReturn, token: UUID) {
         audio.probe()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+        hearEchoClick(check, token: token, until: hostTime() + 0.8)
+    }
+    private func hearEchoClick(_ check: ClickReturn, token: UUID, until deadline: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
             guard let self, self.epoch == token, self.testingEcho else { return }
-            self.testingEcho = false
-            self.configure()
-            if let echo = self.audio.echo {
-                self.acousticPeak = echo.delay
-                self.setup.bleedDelay = echo.delay
-                self.setup.bleedGain = min(2, max(0.02, echo.gain * 1.55))
-                if self.tutorial == .speaker { self.tutorial = .pad }
-            } else {
-                self.message = "No click returned. Check the mic and speaker volume."
+            guard let heard = self.audio.heardAfterProbe() else {
+                if hostTime() < deadline { self.hearEchoClick(check, token: token, until: deadline) }
+                else { self.finishEcho(nil) }
+                return
             }
+            var check = check
+            check.add(heard.samples, offset: heard.offset)
+            if check.finished { self.finishEcho(check.result) } else { self.playEchoClick(check, token: token) }
+        }
+    }
+    private func finishEcho(_ echo: (delay: Double, gain: Float)?) {
+        testingEcho = false
+        noEcho = false
+        configure()
+        if let echo {
+            acousticPeak = echo.delay
+            setup.bleedDelay = echo.delay
+            setup.bleedGain = min(2, max(0.02, echo.gain * 1.55))
+            speakerChecked = true
+            if tutorial == .speaker { tutorial = .learn }
+        } else {
+            noEcho = tutorial == .speaker
+            // The setup card says so too, but Settings covers it.
+            guard tutorial != .speaker || panel != nil else { return }
+            message = "No click heard. That's fine with headphones. With a speaker, turn it up and try again."
         }
     }
     func beginTake() {
@@ -1624,6 +2013,13 @@ final class Studio: ObservableObject {
         guard first != second, setup.zones.contains(where: { $0.id == first }),
             setup.zones.contains(where: { $0.id == second }) else { return }
         beginRecording(pair: .pair(first: first, second: second))
+    }
+
+    /// Six guide taps per pad, then the fast phrases with their pads labelled.
+    func recordPhrases(_ first: String, _ second: String) {
+        guard first != second, setup.zones.contains(where: { $0.id == first }),
+            setup.zones.contains(where: { $0.id == second }) else { return }
+        beginRecording(pair: .phrases(first: first, second: second))
     }
 
     private func beginRecording(pair: SessionRecorder.Exercise?) {
@@ -1652,7 +2048,11 @@ final class Studio: ObservableObject {
         prompt = ""
         do {
             let stamp = Date().ISO8601Format().replacingOccurrences(of: ":", with: "-")
-            let prefix = pair == nil ? "Playtest" : "Pair"
+            let prefix = switch pair {
+            case .pair: "Pair"
+            case .phrases: "Fast"
+            default: "Playtest"
+            }
             let name = "\(prefix)-\(stamp)-\(UUID().uuidString.prefix(6)).drumsession"
             let url = padDirectory.appending(path: name, directoryHint: .isDirectory)
             recorder = try SessionRecorder(
@@ -1674,6 +2074,7 @@ final class Studio: ObservableObject {
         }
         audio.record(false)
         recorder = nil
+        fastCheck = nil
         guiding = false
         promptZone = nil
         freePlaying = false
@@ -1695,11 +2096,19 @@ final class Studio: ObservableObject {
             checkEpoch = nil
             message = "The mic didn’t cover the full check. Check again to retry."
         }
+        // Half a second covers a slow wireless mic.
+        let unheard = heardThrough.map { $0 < checkStart + min(elapsed, pattern.duration) - 0.5 } ?? false
+        if unheard {
+            checkEpoch = nil
+            message = "The mic didn’t cover the full check. Check again to retry."
+        }
         if audio.dropped != dropsAtStart {
             checkEpoch = nil
             message = "Some audio events were lost. Repeat the check before changing your settings."
         }
-        if verifyWindow, let rest = pattern.restStart, elapsed >= rest,
+        if unheard {
+            clearCheck()
+        } else if verifyWindow, let rest = pattern.restStart, elapsed >= rest,
             micComparison == nil || checkEpoch != epoch
         {
             // Wall time alone cannot verify a quiet rest or slide. An
@@ -1765,7 +2174,9 @@ final class Studio: ObservableObject {
         recorder = nil
         do {
             let missed = max(0, audio.dropped - dropsAtStart)
-            let session = try take.finish(missedQueueWrites: missed, routesDrained: routesDrained)
+            let session = try take.finish(missedQueueWrites: missed, routesDrained: routesDrained, fast: fastCheck)
+            fastCheck = nil
+            savedPhrases = session.playtest?.phrases == nil ? nil : session.playtest
             savedPair = session.playtest?.pair == nil ? nil : session.playtest
             lastTake = take.url
             savedLabels = session.labels.count
@@ -1836,25 +2247,55 @@ final class Studio: ObservableObject {
         var copy = setup
         for i in copy.sounds.indices { copy.sounds[i].channels[zone.id] = nil }
         copy.zones.remove(at: selected)
+        copy.dropUnusedSamples()
         selected = 0
         setup = copy
         panel = nil
     }
-    func choose(_ new: Setup) {
+    /// A template, copy or import gets its own name and becomes the setup in use.
+    func add(_ layout: Setup) {
+        var new = layout
+        new.id = UUID()
+        new.name = SetupLibrary.freeName(layout.name, in: library.map(\.name))
+        choose(new)
+    }
+    func rename(_ id: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        if setup.id == id {
+            setup.name = name
+        } else if let i = library.firstIndex(where: { $0.id == id }) {
+            library[i].name = name
+            saveSoon()
+        }
+    }
+    func delete(_ id: UUID) {
+        guard let next = SetupLibrary.next(without: id, in: library) else { return }
+        if setup.id == id {
+            choose(next)
+            // It couldn't load, so the player is still using this one.
+            guard setup.id != id else { return }
+        }
+        library.removeAll { $0.id == id }
+        saveSoon()
+    }
+    func choose(_ layout: Setup) {
+        var new = layout
+        new.adoptSpeaker(from: setup)
         resetPairTiming()
         dismissResult()
         do {
             try new.validate()
             try audio.load(new)
-            let restart = live && setup.trigger != new.trigger
-            if restart { stopLive() }
-            lastFocus = nil
-            selected = 0
-            vertices = []
-            drawing = false
-            history = []
-            setup = new
-            if restart { toggleLive() }
+            let apply = {
+                self.lastFocus = nil
+                self.selected = 0
+                self.vertices = []
+                self.drawing = false
+                self.history = []
+                self.setup = new
+            }
+            if live && setup.trigger != new.trigger { restart(applying: apply) } else { apply() }
         } catch { message = error.localizedDescription }
     }
     func importSample(_ bytes: Data) throws {
@@ -1864,6 +2305,7 @@ final class Studio: ObservableObject {
         copy.samples[key] = bytes
         mix.sample = key
         copy.sounds[copy.activeSound].channels[zone.id] = mix
+        copy.dropUnusedSamples()
         try audio.load(copy)
         setup = copy
     }
@@ -1873,12 +2315,12 @@ final class Studio: ObservableObject {
         try JSONEncoder().encode(setups).write(to: store, options: .atomic)
     }
     private func saveSoon() {
-        guard !preview else { return }
         if let i = library.firstIndex(where: { $0.id == setup.id }) {
             library[i] = setup
         } else {
             library.append(setup)
         }
+        guard !preview else { return }
         UserDefaults.standard.set(setup.id.uuidString, forKey: "selectedSetup")
         saveJob?.cancel()
         let snapshot = library
