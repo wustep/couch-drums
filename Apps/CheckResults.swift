@@ -26,33 +26,97 @@ struct CheckResults: View {
                 ScrollView { content }
             }
             Divider()
-            HStack(spacing: 12) {
+            Group {
                 if !studio.canRecord {
                     Text("Go live with the mic to check again.").font(.callout).foregroundStyle(.secondary)
+                } else if step.changesSomething {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            againButton.fixedSize()
+                            stepButton
+                        }
+                        VStack(spacing: 8) {
+                            stepButton
+                            againButton
+                        }
+                    }
                 } else {
-                    let saving = studio.canSaveTrial
-                    let moved = studio.sensitivityTimingReview != nil
-                    let earlier = studio.canUseEarlierMotion
-                    let surface = studio.canUseSurfaceAudio
-                    let action = moved ? "Try again" : earlier ? "Use earlier motion" : saving ? "Save sensitivity"
-                        : surface ? "Use surface audio" : "Check again"
-                    Button {
-                        if moved { studio.repeatSensitivity() }
-                        else if surface { studio.useSurfaceAudio() }
-                        else if earlier { studio.useEarlierMotion() }
-                        else if saving { studio.saveSensitivity() }
-                        else { studio.repeatCheck() }
-                    } label: {
-                        Label(action, systemImage: saving || earlier || surface ? "checkmark" : "arrow.clockwise")
-                            .font(.headline).foregroundStyle(.black)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(Color.ember, in: Capsule())
-                    }.buttonStyle(PressStyle())
+                    stepButton
                 }
             }.padding(.horizontal, 18).padding(.vertical, 14)
         }
         .background(Color.console.ignoresSafeArea())
         .frame(width: compact ? nil : 490, height: compact ? nil : 570)
+    }
+
+    /// The one thing most likely to help. Repeating the same check won't change the result.
+    private enum Step: Equatable {
+        case repeatTrial, useMotion, useSurface, save
+        case tryMotion, trySensitivity, trySurface, fast, relearn(String)
+        case again
+        var changesSomething: Bool {
+            switch self {
+            case .tryMotion, .trySensitivity, .trySurface, .fast, .relearn: true
+            case .repeatTrial, .useMotion, .useSurface, .save, .again: false
+            }
+        }
+    }
+    private var step: Step {
+        if studio.sensitivityTimingReview != nil { return .repeatTrial }
+        if studio.canUseSurfaceAudio { return .useSurface }
+        if studio.canUseEarlierMotion { return .useMotion }
+        if studio.canSaveTrial { return .save }
+        // The same order as the cards above.
+        if studio.timingTrial == nil {
+            if studio.timingOffer != nil { return .tryMotion }
+            if studio.sensitivityOffer != nil { return .trySensitivity }
+            if studio.sensitivityCard == nil, studio.surfaceTrial == nil, studio.surfaceCard != nil { return .trySurface }
+        }
+        if studio.fastPair != nil { return .fast }
+        return report.padToRelearn(where: canRelearn).map(Step.relearn) ?? .again
+    }
+    private func canRelearn(_ id: String) -> Bool {
+        studio.canLearn && studio.setup.zones.first { $0.id == id }?.cameraOnly == false
+    }
+    private var stepButton: some View {
+        let (title, icon): (String, String) = switch step {
+        case .repeatTrial: ("Try again", "arrow.clockwise")
+        case .useMotion: ("Use earlier motion", "checkmark")
+        case .useSurface: ("Use surface audio", "checkmark")
+        case .save: ("Save sensitivity", "checkmark")
+        case .tryMotion: ("Try earlier motion", "camera.viewfinder")
+        case .trySensitivity: ("Try \(studio.sensitivityOffer?.direction == .more ? "higher" : "lower") sensitivity", "mic")
+        case .trySurface: ("Try surface audio", "waveform")
+        case .fast: ("Fast check", "hare")
+        case .relearn(let id): ("Relearn \(studio.checkName(id))", "hand.tap")
+        case .again: ("Check again", "arrow.clockwise")
+        }
+        return Button(action: take) {
+            Label(title, systemImage: icon).font(.headline).foregroundStyle(.black).lineLimit(1)
+                .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 46)
+                .background(Color.ember, in: Capsule())
+        }.buttonStyle(PressStyle())
+    }
+    private func take() {
+        switch step {
+        case .repeatTrial: studio.repeatSensitivity()
+        case .useMotion: studio.useEarlierMotion()
+        case .useSurface: studio.useSurfaceAudio()
+        case .save: studio.saveSensitivity()
+        case .tryMotion: studio.tryEarlierMotion()
+        case .trySensitivity: studio.trySensitivity()
+        case .trySurface: studio.trySurfaceAudio()
+        case .fast: if let pair = studio.fastPair { studio.beginFastCheck(pair.0, pair.1) }
+        case .relearn(let id): studio.relearn(id)
+        case .again: studio.repeatCheck()
+        }
+    }
+    private var againButton: some View {
+        Button { studio.repeatCheck() } label: {
+            Text("Check again").font(.headline).foregroundStyle(Color.ember).lineLimit(1)
+                .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 46)
+                .background(Color.ember.opacity(0.12), in: Capsule())
+        }.buttonStyle(PressStyle())
     }
 
     private var content: some View {
@@ -62,7 +126,7 @@ struct CheckResults: View {
                 Text("Ended early · only finished prompts count").font(.callout).foregroundStyle(.secondary)
             }
             HStack(spacing: 12) {
-                metric("Right", "\(score.correct)/\(score.prompts)", .mint)
+                metric("Right", "\(score.correct)/\(score.prompts)", score.correct == score.prompts ? .mint : .white)
                 metric("Missed", "\(score.missed)", score.missed > 0 ? .ember : .white)
                 metric("Wrong", "\(score.wrong)", score.wrong > 0 ? .ember : .white)
                 metric("Extra", "\(score.extras)", score.extras > 0 ? .ember : .white)
@@ -98,12 +162,9 @@ struct CheckResults: View {
             } else if let route = studio.adjustmentReview {
                 activeRoute(route)
             }
-            if let pair = studio.fastPair {
-                HStack {
-                    Text("Slow taps work. Now try playing fast.").font(.callout)
-                    Spacer(minLength: 8)
-                    Button("Fast check") { studio.beginFastCheck(pair.0, pair.1) }.buttonStyle(.bordered).fixedSize()
-                }.padding(.horizontal, 14).padding(.vertical, 10)
+            if studio.fastPair != nil {
+                Text("Slow taps work. Now try playing fast.").font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 10)
                     .background(Color.ember.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
             }
             ForEach(report.rows) { row in
@@ -161,7 +222,6 @@ struct CheckResults: View {
                 Text("Both pads kept triggering each other. Motion \(frames) earlier matched \(trial.earlierCorrect) of 8 taps.")
                 Text("Repeat the same taps to try that timing. The sound won’t wait for another frame.")
                     .foregroundStyle(.secondary)
-                trialButton("Try earlier motion") { studio.tryEarlierMotion() }
             } else if !report.finished {
                 Text("The trial ended early. Your usual camera timing is back.")
             } else if let comparison = studio.timingComparison {
@@ -206,7 +266,6 @@ struct CheckResults: View {
                 Text("Repeat the check to hear whether the sound of each pad helps the camera tell them apart.")
                 Text("This adds 5 ms plus processing time. It turns off after the check.")
                     .foregroundStyle(.secondary)
-                trialButton("Try surface audio") { studio.trySurfaceAudio() }
             } else if !report.finished {
                 Text("The check ended early. Surface audio is off.")
             } else if let comparison = studio.surfaceComparison {
@@ -343,7 +402,6 @@ struct CheckResults: View {
                 Text(report.isScrapeCheck
                     ? "Repeat the soft taps and the slide with a \(mic) sensitive mic."
                     : "Repeat the taps with a \(mic) sensitive mic.")
-                trialButton("Try \(direction) sensitivity") { studio.trySensitivity() }
             }
         }
         .font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -394,9 +452,10 @@ struct CheckResults: View {
                     Text(zone?.cameraOnly == true ? "Keep your hand in view of the camera."
                         : "Tap harder or move the mic closer.").font(.callout)
                 }
-                if let zone, !zone.cameraOnly && studio.canLearn {
+                // The big button already offers it for the worst pad.
+                if canRelearn(row.id), step != .relearn(row.id) {
                     Button {
-                        studio.relearn(zone.id)
+                        studio.relearn(row.id)
                     } label: {
                         Label("Relearn \(name)", systemImage: "hand.tap")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(Color.ember)

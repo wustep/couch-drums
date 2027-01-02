@@ -99,6 +99,12 @@ public struct CheckReview: Equatable, Sendable {
     public let slideHits: Int
     public let slideDuration: Double
     public let finished: Bool
+    /// The pad that gains most from learning it again: played as another pad, and right less
+    /// than three times in four. A soft tap the mic missed needs other help.
+    public func padToRelearn(where allowed: (String) -> Bool) -> String? {
+        rows.filter { $0.mistakenFor != nil && $0.correct * 4 < $0.prompts * 3 && allowed($0.id) }
+            .min { $0.correct * $1.prompts < $1.correct * $0.prompts }?.id
+    }
 
     public init(pattern: GuidedPattern, responses: [Hit], elapsed: Double) {
         var order = [String]()

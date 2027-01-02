@@ -1,6 +1,6 @@
 # Start here: the overnight Opus rounds
 
-Thirty rounds on `feat/opus-iterate`. The branch contains Astra's Round 47 and merges cleanly into `main`.
+Thirty-one rounds on `feat/opus-iterate`. The branch contains Astra's Round 47 and merges cleanly into `main`.
 
 **Camera accuracy still blocks release.** The real score is 108 of 277 taps on the right pad, the same as when I started. I tried several ways to raise it, and none passed the rule I set beforehand. The app is easier to set up and use, and it can now record the new takes that accuracy work needs.
 
@@ -35,6 +35,7 @@ Before uploading to TestFlight, raise the build number if 1.0 (1) was already se
 | [28](OPUS-28.md) | Changing a pad while live no longer undoes **Follow camera shifts**, plus seven smaller fixes |
 | [29](OPUS-29.md) | Outlines find their pads again after the camera is knocked. Before, this never worked on a plain table |
 | [30](OPUS-30.md) | A **Camera moved** card when it went too far to follow, and seven fixes to following |
+| [31](OPUS-31.md) | The big button on a check result is the next step, not always **Check again** |
 | [16](OPUS-16.md), [19](OPUS-19.md) | Bug fixes: audio engine, recordings, mic that stops, check results |
 | [1](OPUS-1.md), [5](OPUS-5.md) | The guide can offer a camera-timing test, and sensitivity trials ask one clear question |
 
