@@ -227,6 +227,25 @@ final class CameraShiftTests: XCTestCase {
         XCTAssertEqual(settled[2].points[0].x, 0.45, accuracy: 1e-9)
     }
 
+    func testMovingAllPadsTakesWhatTheyLearnedAlong() throws {
+        var example = [Float](repeating: 0, count: SceneMotion.width)
+        example[10 * SceneMotion.columns + 20] = 1
+        var home = pads
+        home[0].visual = try XCTUnwrap(VisualProfile(examples: [example]))
+        let shift = Point(2.0 / 40, 1.0 / 24)
+        let moved = home.shifted(by: shift)
+        for (new, old) in zip(moved.flatMap(\.points), home.flatMap(\.points)) {
+            XCTAssertEqual(new.x, old.x + shift.x, accuracy: 1e-9)
+            XCTAssertEqual(new.y, old.y + shift.y, accuracy: 1e-9)
+        }
+        XCTAssertEqual(try XCTUnwrap(moved[0].visual).template[11 * SceneMotion.columns + 22], 1, accuracy: 0.001)
+        // While a finger moves, only the outlines follow.
+        let dragging = home.shifted(by: shift, learned: false)
+        XCTAssertEqual(dragging.map(\.points), moved.map(\.points))
+        XCTAssertEqual(dragging[0].visual, home[0].visual)
+        XCTAssertEqual(home.shifted(by: Point(0.05 - 0.9 + 0.85, 0)), home)
+    }
+
     func testFollowingCanBeTurnedOff() {
         var setup = Setup(name: "Table", zones: pads)
         setup.anchor = false
@@ -258,7 +277,10 @@ final class CameraShiftTests: XCTestCase {
             seen[i].points = seen[i].points.map { Point(min(1, $0.x + 2.0 / 40), $0.y - 1.0 / 24) }
         }
         let settled = pads.settled(at: seen)
-        XCTAssertEqual(settled.map(\.points), seen.map(\.points))
+        for (point, place) in zip(settled.flatMap(\.points), seen.flatMap(\.points)) {
+            XCTAssertEqual(point.x, place.x, accuracy: 1e-9)
+            XCTAssertEqual(point.y, place.y, accuracy: 1e-9)
+        }
         XCTAssertEqual(try XCTUnwrap(settled[0].visual).template[9 * columns + 22], 0.6, accuracy: 0.001)
         XCTAssertNil(settled[1].visual)
         XCTAssertEqual(pads.settled(at: pads), pads)

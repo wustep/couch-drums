@@ -391,7 +391,8 @@ struct LiveStage: View {
         var guide: (pad: CGRect, text: String, widest: String, fill: Color, ink: Color)?
         for (index, zone) in zones.enumerated() {
             if let target, target != index { continue }
-            let selected = studio.editing && studio.selected == index
+            let all = studio.editing && studio.movingAll
+            let selected = all || studio.editing && studio.selected == index
             let hit = studio.history.last { $0.zone == zone.id }
             let age = now - (hit?.time ?? -1)
             let light = reduce ? (age < 0.14 ? 1.0 : 0.0) : max(0, 1 - age / 0.22)
@@ -414,7 +415,7 @@ struct LiveStage: View {
             ctx.stroke(
                 polygon, with: .color(selected || light > 0.65 ? .white : tint),
                 style: StrokeStyle(lineWidth: weight, lineJoin: .round))
-            if selected { zone.points.forEach { handle($0, .white) } }
+            if selected && !all { zone.points.forEach { handle($0, .white) } }
             if studio.guideTarget == index {
                 let name = String(zone.name.prefix(18))
                 let text = studio.learningZone != nil ? "\(name) · \(6 - studio.guideTaps) left"
@@ -515,6 +516,12 @@ struct LiveStage: View {
     private func gesture(_ size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0).onChanged { drag in
             guard !studio.drawing, size.width > 0, size.height > 0 else { return }
+            if studio.editing && studio.movingAll {
+                studio.moveAll(by: Point(
+                    (studio.preferences.mirrored ? -1 : 1) * drag.translation.width / size.width,
+                    drag.translation.height / size.height))
+                return
+            }
             let p = Point(drag.startLocation.x / size.width, drag.startLocation.y / size.height).reflected(
                 studio.preferences.mirrored)
             let zones = studio.editing ? studio.setup.zones : studio.anchored
@@ -552,6 +559,7 @@ struct LiveStage: View {
                         studio.preferences.mirrored
                     ).clipped)
             }
+            studio.endMoveAll()
             dragging = nil
         }
     }

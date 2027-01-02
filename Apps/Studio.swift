@@ -590,6 +590,36 @@ final class Studio: ObservableObject {
         if tutorial == .outlines && editing { stopEditing() }
         tutorial = next
     }
+    /// One drag moves every outline, along with what the pads learned.
+    @Published var movingAll = false { didSet { if !movingAll { endMoveAll(); moved = nil } } }
+    /// Always measured from the outlines before the first drag, so nothing wears off.
+    private var moved: (start: [Zone], offset: Point, drag: Point)?
+    func moveAll(by drag: Point) {
+        guard editing, movingAll else { return }
+        if moved?.start.map(\.id) != setup.zones.map(\.id) { moved = (setup.zones, Point(0, 0), drag) }
+        moved?.drag = drag
+        placeMoved(learned: false)
+    }
+    func endMoveAll() {
+        guard let last = moved, last.drag != Point(0, 0) else { return }
+        moved = (last.start, last.offset + last.drag, Point(0, 0))
+        placeMoved(learned: true)
+    }
+    private func placeMoved(learned: Bool) {
+        guard let moved, moved.start.map(\.id) == setup.zones.map(\.id) else { return }
+        var zones = setup.zones
+        for (i, pad) in moved.start.shifted(by: moved.offset + moved.drag, learned: learned).enumerated() {
+            zones[i].points = pad.points
+            if learned { zones[i].visual = pad.visual }
+        }
+        setup.zones = zones
+    }
+    /// After a knock every outline is off by the same amount.
+    func fixOutlines() {
+        guard !editing else { return }
+        toggleEditing()
+        movingAll = setup.zones.count > 1
+    }
     func toggleEditing() {
         if editing {
             if tutorial == .outlines { advanceSetup() } else { stopEditing() }
@@ -601,6 +631,7 @@ final class Studio: ObservableObject {
         }
     }
     private func stopEditing() {
+        movingAll = false
         // The outlines fit the picture they were just drawn on, wherever the camera went meanwhile.
         resetPairTiming()
         anchored = setup.zones

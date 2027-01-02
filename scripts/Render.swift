@@ -938,6 +938,46 @@ struct Render {
         print("Fast check · offer, lock, retry, score, repeat, cancel and stale setup verified")
     }
 
+    /// Move all carries what the pads learned, loses nothing on the way, and the card opens it.
+    @MainActor static func verifyMoveAll(learned visual: VisualProfile) {
+        let studio = Studio(previewSetup: .couch)
+        studio.live = true
+        studio.videoReady = true
+        for i in studio.setup.zones.indices { studio.setup.zones[i].visual = visual }
+        studio.previewCameraMoved(true)
+        precondition(studio.showingCameraMoved)
+        studio.fixOutlines()
+        precondition(studio.editing && studio.movingAll && !studio.showingCameraMoved)
+        let before = studio.setup.zones
+        studio.moveAll(by: Point(0.02, -0.01))
+        studio.moveAll(by: Point(0.05, -0.02))
+        precondition(zip(studio.setup.zones, before).allSatisfy { $0.visual == $1.visual && $0.points != $1.points })
+        studio.endMoveAll()
+        precondition(studio.setup.zones == before.shifted(by: Point(0.05, -0.02)))
+        precondition(studio.setup.zones[0].visual != nil && studio.setup.zones[0].visual != visual)
+        // Nothing wears off, even when the pads leave the picture on the way.
+        studio.moveAll(by: Point(-0.9, 0.1))
+        studio.endMoveAll()
+        studio.endMoveAll()
+        studio.setup.zones[0].name = "Kick"
+        studio.moveAll(by: Point(0.85, -0.08))
+        studio.endMoveAll()
+        precondition(studio.setup.zones[0].name == "Kick")
+        studio.setup.zones[0].name = before[0].name
+        precondition(studio.setup.zones == before)
+        // Done in the middle of a drag keeps the pads and what they learned together.
+        studio.moveAll(by: Point(0.04, 0))
+        studio.toggleEditing()
+        precondition(!studio.editing && !studio.movingAll && !studio.showingCameraMoved)
+        precondition(studio.setup.zones == before.shifted(by: Point(0.04, 0)))
+        studio.toggleEditing()
+        precondition(studio.editing && !studio.movingAll)
+        studio.moveAll(by: Point(0.1, 0))
+        precondition(studio.setup.zones == before.shifted(by: Point(0.04, 0)))
+        studio.toggleEditing()
+        print("Move all · card, drag, far and back, rename, Done mid-drag and single pads verified")
+    }
+
     @MainActor static func verifySetupCoach(learned visual: VisualProfile) {
         let studio = Studio(previewSetup: .couch)
         precondition(!studio.staysAwake)
@@ -1180,6 +1220,7 @@ struct Render {
         try verifyPairCheck()
         let learnedPair = try verifyLearnedPair()
         verifyGuideTiming()
+        verifyMoveAll(learned: learnedPair[0].visual!)
         verifySetupCoach(learned: learnedPair[0].visual!)
         verifyGuideHelp()
         verifyFastCheck()
@@ -1249,8 +1290,8 @@ struct Render {
                 + ["audio", "playing", "practice"].map { "long-" + $0 + "-no-mic" }
             for view
                 in (starter ? ["starter"] : phone
-                ? ["moved", "small-moved", "wide-moved", "small-live", "wide-live", "live", "guide-next", "small-guide-next", "wide-guide-next", "guide-quiet", "guide-softer", "small-guide-quiet", "small-guide-closer", "wide-guide-quiet", "phrase-tap", "phrase-play", "phrase-saved", "small-phrase-play", "small-phrase-saved", "small-phrase-partial", "wide-phrase-play", "wide-phrase-saved", "fast-start", "fast-retry", "fast-result", "small-fast-start", "small-fast-result", "wide-fast-result", "fast-offer", "welcome", "small-welcome", "first-welcome", "small-first-welcome", "wide-first-welcome", "coach-place", "small-coach-place", "wide-coach-place", "coach-speaker", "small-coach-speaker", "wide-coach-speaker", "coach-silent", "small-coach-silent", "wide-coach-silent", "resume-guide", "coach-learn", "small-coach-learn", "coach-ready", "small-coach-ready", "wide-coach-ready", "coach-partial", "small-coach-partial", "small-mic-shift", "small-mic-shifts", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-relearn-guide-review", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "camera-lag", "camera-unknown", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-ready", "wide-pair-tap", "pair-rest", "small-scrape-soft", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "small-conflict-guide-review", "small-fix-guide-review", "conflict-guide-review", "fix-guide-review", "wide-conflict-guide-review", "wide-fix-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired", "setups", "small-setups", "wide-setups", "sounds", "small-sounds", "wide-sounds", "sounds-editing"] + longPages + longPages.map { "small-" + $0 }
-                : ["moved", "live", "guide-next", "guide-quiet", "guide-softer", "guide-closer", "phrase-tap", "phrase-play", "phrase-saved", "phrase-partial", "fast-start", "fast-retry", "fast-result", "fast-missed", "fast-offer", "welcome", "first-welcome", "coach-partial", "coach-place", "coach-speaker", "coach-silent", "resume-guide", "coach-learn", "coach-ready", "mic-shift", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "camera-lag", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "pair-rest", "scrape-soft", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "conflict-guide-review", "fix-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired", "setups", "sounds"] + longPages)
+                ? ["outlines", "small-outlines", "wide-outlines", "move-all", "small-move-all", "wide-move-all", "moved", "small-moved", "wide-moved", "small-live", "wide-live", "live", "guide-next", "small-guide-next", "wide-guide-next", "guide-quiet", "guide-softer", "small-guide-quiet", "small-guide-closer", "wide-guide-quiet", "phrase-tap", "phrase-play", "phrase-saved", "small-phrase-play", "small-phrase-saved", "small-phrase-partial", "wide-phrase-play", "wide-phrase-saved", "fast-start", "fast-retry", "fast-result", "small-fast-start", "small-fast-result", "wide-fast-result", "fast-offer", "welcome", "small-welcome", "first-welcome", "small-first-welcome", "wide-first-welcome", "coach-place", "small-coach-place", "wide-coach-place", "coach-speaker", "small-coach-speaker", "wide-coach-speaker", "coach-silent", "small-coach-silent", "wide-coach-silent", "resume-guide", "coach-learn", "small-coach-learn", "coach-ready", "small-coach-ready", "wide-coach-ready", "coach-partial", "small-coach-partial", "small-mic-shift", "small-mic-shifts", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-relearn-guide-review", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "camera-lag", "camera-unknown", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-ready", "wide-pair-tap", "pair-rest", "small-scrape-soft", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "small-conflict-guide-review", "small-fix-guide-review", "conflict-guide-review", "fix-guide-review", "wide-conflict-guide-review", "wide-fix-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired", "setups", "small-setups", "wide-setups", "sounds", "small-sounds", "wide-sounds", "sounds-editing"] + longPages + longPages.map { "small-" + $0 }
+                : ["outlines", "move-all", "moved", "live", "guide-next", "guide-quiet", "guide-softer", "guide-closer", "phrase-tap", "phrase-play", "phrase-saved", "phrase-partial", "fast-start", "fast-retry", "fast-result", "fast-missed", "fast-offer", "welcome", "first-welcome", "coach-partial", "coach-place", "coach-speaker", "coach-silent", "resume-guide", "coach-learn", "coach-ready", "mic-shift", "live-midi", "live-midi-saved", "retake-guide-review", "guide-gap", "surface-recheck", "timing-recheck", "scrape-offer", "scrape-compare", "scrape-rebound", "pair-options", "pair-take", "pair-saved", "camera", "camera-lag", "check", "result", "pair-review", "mic-offer", "mic-comparison", "mic-tie", "timing-offer", "timing-comparison", "surface-offer", "surface-comparison", "surface-spoiled", "pair-ready", "pair-tap", "pair-rest", "scrape-soft", "record", "free", "saved", "practice", "guide", "guide-review", "weak-guide-review", "pair-guide-review", "conflict-guide-review", "fix-guide-review", "ensemble", "pads", "felt", "center", "beats", "midi", "loop", "saved-loop", "retry-loop", "saved-midi", "settings", "connect", "paired", "setups", "sounds"] + longPages)
             {
                 if let only = ProcessInfo.processInfo.environment["RENDER_ONLY"],
                     !only.split(separator: ",").contains(where: { $0 == view }) { continue }
@@ -1465,7 +1506,8 @@ struct Render {
                 if view.hasSuffix("coach-silent") { studio.previewEcho(nil) }
                 defer { if view.hasSuffix("coach-silent") { studio.advanceSetup() } }
                 studio.firstRun = view.hasSuffix("first-welcome")
-                studio.editing = view.hasSuffix("coach-place")
+                studio.editing = view.hasSuffix("coach-place") || view.hasSuffix("outlines") || view.hasSuffix("move-all")
+                studio.movingAll = view.hasSuffix("move-all")
                 if view.hasSuffix("coach-ready") || view.hasSuffix("coach-partial") {
                     for i in setup.zones.indices.dropFirst(view.hasSuffix("partial") ? 3 : 0) {
                         studio.setup.zones[i].visual = learnedPair[0].visual

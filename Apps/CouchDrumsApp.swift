@@ -305,7 +305,7 @@ struct Console: View {
             .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
     }
     private var fixOutlines: some View {
-        Button { studio.toggleEditing() } label: {
+        Button { studio.fixOutlines() } label: {
             Text("Outlines").font((compact ? Font.subheadline : .system(size: 14)).weight(.semibold))
                 .padding(.horizontal, 8).frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(PressStyle()).foregroundStyle(Color.ember).fixedSize()
@@ -862,12 +862,30 @@ struct Console: View {
                     studio.drawing = false
                 }
                 Button("Close shape") { studio.finishPolygon() }.disabled(studio.vertices.count < 3)
-            } else {
-                Button("Add pad", systemImage: "plus") { studio.drawing = true }
+            } else if studio.movingAll {
+                Label("Drag to move all", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
+                    .font(compact ? .subheadline : .system(size: 14)).lineLimit(1).minimumScaleFactor(0.8)
                 Spacer()
+                Button("Move one") { studio.movingAll = false }.fixedSize()
+            } else {
+                // On a small iPhone with large text, the icons alone.
+                ViewThatFits(in: .horizontal) {
+                    editTools.fixedSize()
+                    editTools.labelStyle(.iconOnly)
+                }
+                Spacer(minLength: 8)
                 Button(studio.zone.name, systemImage: "pencil") { studio.panel = .sound }.lineLimit(1)
             }
-        }.buttonStyle(.bordered).frame(minHeight: 34)
+        }.font(compact ? nil : .system(size: 14)).buttonStyle(.bordered).controlSize(compact ? .regular : .large)
+            .frame(minHeight: 34)
+    }
+    private var editTools: some View {
+        HStack(spacing: 8) {
+            Button("Add pad", systemImage: "plus") { studio.drawing = true }
+            if studio.setup.zones.count > 1 {
+                Button("Move all", systemImage: "arrow.up.and.down.and.arrow.left.and.right") { studio.movingAll = true }
+            }
+        }
     }
     private func transport(condensed: Bool) -> some View {
         HStack(spacing: compact ? 8 : 10) {

@@ -107,13 +107,19 @@ extension [Zone] {
     }
     /// Make where the camera sees these pads their new home, along with what they learned.
     public func settled(at seen: [Zone]) -> [Zone] {
-        let pads = moved(to: seen)
         // A corner cut off at the picture's edge shows less than the full shift.
-        let shift = zip(self, pads).flatMap { old, new in zip(new.points, old.points).map { $0 - $1 } }
-            .max { $0.length < $1.length } ?? Point(0, 0)
-        return zip(self, pads).map { old, pad in
-            var pad = pad
+        shifted(by: zip(self, moved(to: seen)).flatMap { old, new in zip(new.points, old.points).map { $0 - $1 } }
+            .max { $0.length < $1.length } ?? Point(0, 0))
+    }
+    /// Every pad moved alike. What a pad learned is a place in the whole picture, so it has
+    /// to come along. That takes a few milliseconds, so leave it out while a finger moves.
+    public func shifted(by shift: Point, learned: Bool = true) -> [Zone] {
+        // Two drags that cancel out leave a rounding error.
+        guard shift.length > 1e-9 else { return self }
+        return map { old in
+            var pad = old
             let whole = old.points.map { $0 + shift }
+            pad.points = whole.map(\.clipped)
             // Losing a corner is fine. A pad that is mostly out of view slides back inside,
             // or it would stay flat for good.
             if Self.area(pad.points) < 0.5 * Self.area(whole) {
@@ -123,7 +129,7 @@ extension [Zone] {
                 let back = Point(inside(whole.map(\.x)), inside(whole.map(\.y)))
                 pad.points = whole.map { ($0 + back).clipped }
             }
-            pad.visual = pad.visual?.moved(by: shift)
+            if learned { pad.visual = pad.visual?.moved(by: shift) }
             return pad
         }
     }
