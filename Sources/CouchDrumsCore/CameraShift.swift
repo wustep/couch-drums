@@ -9,7 +9,7 @@ import Foundation
 struct CameraShift {
     private(set) var x = 0, y = 0
     /// The camera moved and nothing says where to. Stays until the tracker starts over,
-    /// or the picture is found again.
+    /// or the room the outlines were drawn for is found again.
     private(set) var gone = false
     private var home: Steady?
     /// Where home was learned. Not zero once the room has been learned again.
@@ -17,6 +17,7 @@ struct CameraShift {
     /// Since when most steady details have been missing, and how often a search failed.
     private var lost: (since: Double, searches: Int)?
     private var checked = -Double.infinity
+    private var size: (width: Int, height: Int)?
     private var search: Search?
     private var candidate: (x: Int, y: Int)?
 
@@ -25,6 +26,8 @@ struct CameraShift {
         static let scale = 4
         let width, height: Int
         var across, down: [Float]
+        /// How much there is to see.
+        private(set) var detail: Float = 0
         init?(_ frame: GrayFrame) {
             let s = Self.scale
             let w = frame.width / s, h = frame.height / s
@@ -46,6 +49,7 @@ struct CameraShift {
                     let i = y * w + x
                     across[i] = min(limit, max(-limit, (small[i + 1] - small[i - 1]) * share))
                     down[i] = min(limit, max(-limit, (small[i + w] - small[i - w]) * share))
+                    detail += across[i] * across[i] + down[i] * down[i]
                 }
             }
         }
@@ -58,6 +62,7 @@ struct CameraShift {
         private var across, down, power: [Float]
         private(set) var count = 0
         private(set) var areas = [Area]()
+        var detail: Float { areas.reduce(0) { $0 + $1.energy } }
         struct Area {
             let x, y: Range<Int>
             let energy: Float
@@ -177,6 +182,14 @@ struct CameraShift {
 
     /// Look at a picture as the camera sent it. True when the shift changed.
     mutating func follow(_ frame: GrayFrame) -> Bool {
+        if let size, size != (frame.width, frame.height) {
+            // A turned iPhone is a new view.
+            let moved = x != 0 || y != 0
+            self = CameraShift()
+            self.size = (frame.width, frame.height)
+            return moved
+        }
+        size = (frame.width, frame.height)
         if var running = search, let home {
             guard running.advance(home) else {
                 search = running
@@ -193,10 +206,9 @@ struct CameraShift {
             guard max(abs(found.x - x), abs(found.y - y)) >= Edges.scale else { return false }
             return set(found.x, found.y)
         }
-        guard frame.time - checked >= 0.24 || frame.time < checked else { return false }
+        guard frame.time - checked >= (gone ? 1 : 0.24) || frame.time < checked else { return false }
         checked = frame.time
         guard let edges = Edges(frame) else { return false }
-        if let home, home.width != edges.width || home.height != edges.height { self = CameraShift() }
         if home == nil {
             checked = frame.time
             home = Steady(edges)
@@ -205,7 +217,8 @@ struct CameraShift {
         guard let steady = home else { return false }
         let learning = steady.count < Steady.most && x == origin.x && y == origin.y
         if steady.areas.count < Steady.least {
-            if learning { home?.add(edges) }
+            // Too little stayed put, perhaps because the camera was still being aimed. Try again.
+            if learning { home?.add(edges) } else { home = nil }
             return false
         }
         let scale = Double(Edges.scale)
@@ -214,8 +227,7 @@ struct CameraShift {
         if here.agree * 2 >= here.seen {
             candidate = nil
             lost = nil
-            // A room learned again can't say whether the outlines still fit.
-            if origin == (0, 0) { gone = false }
+            gone = false
             if learning { home?.add(edges) }
             return false
         }
@@ -223,9 +235,11 @@ struct CameraShift {
         lost = (since, lost?.searches ?? 0)
         // A turned page or someone leaving takes some details along. A knock leaves nothing in place.
         let knocked = here.agree * 10 <= here.seen
-        if knocked, frame.time - since >= 2, lost!.searches >= 3 { gone = true }
-        // Wait longer after a knock, in case the camera is put back.
-        if frame.time - since >= (knocked ? 30 : 8) {
+        // A covered lens or a dark room hides everything without a knock.
+        let visible = edges.detail > steady.detail / 4
+        if knocked, visible, frame.time - since >= 2, lost!.searches >= 3 { gone = true }
+        // After a knock the outlines are wrong in the new view, so there is no use learning it.
+        if !knocked, !gone, frame.time - since >= 8 {
             home = nil
             lost = nil
             candidate = nil
@@ -235,11 +249,19 @@ struct CameraShift {
         return false
     }
 
+    /// The same view after a pause or an edit. Time in between doesn't count as lost.
+    func resumed() -> CameraShift {
+        var next = self
+        next.lost = nil
+        next.search = nil
+        next.candidate = nil
+        return next
+    }
+
     /// Put the shift somewhere. True when that changed it.
     mutating func set(_ x: Int, _ y: Int) -> Bool {
         candidate = nil
         lost = nil
-        gone = false
         guard x != self.x || y != self.y else { return false }
         self.x = x
         self.y = y

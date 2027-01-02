@@ -192,6 +192,8 @@ struct Console: View {
             recording
         } else if let step = studio.coachStep {
             SetupCoach(studio: studio, step: step, compact: compact)
+        } else if studio.showingCameraMoved {
+            cameraMoved()
         } else {
             performanceMeter(narrow: narrow)
         }
@@ -285,6 +287,28 @@ struct Console: View {
             }
         }.frame(minHeight: 44).padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 5)
             .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    /// The app follows small knocks by itself. This one was too big.
+    private func cameraMoved(stacked: Bool = false) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "camera.viewfinder").foregroundStyle(Color.ember)
+                takeLabel("Camera moved", "Put it back or fix the outlines")
+                if !stacked { fixOutlines }
+                Button { studio.dismissCameraMoved() } label: {
+                    Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(PressStyle()).accessibilityLabel("Dismiss")
+            }
+            if stacked { fixOutlines }
+        }.padding(.leading, 14).padding(.trailing, 2).padding(.vertical, 5)
+            .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
+    }
+    private var fixOutlines: some View {
+        Button { studio.toggleEditing() } label: {
+            Text("Outlines").font((compact ? Font.subheadline : .system(size: 14)).weight(.semibold))
+                .padding(.horizontal, 8).frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(PressStyle()).foregroundStyle(Color.ember).fixedSize()
     }
 
     private func hitCount(_ count: Int) -> String { count == 1 ? "1 hit" : "\(count) hits" }
@@ -403,7 +427,9 @@ struct Console: View {
                     Label(studio.linkStatus, systemImage: "iphone.radiowaves.left.and.right").font(.caption)
                         .foregroundStyle(.mint)
                 }
-                if studio.showingBeatGuide {
+                if studio.showingCameraMoved {
+                    cameraMoved(stacked: true)
+                } else if studio.showingBeatGuide {
                     BeatStrip(studio: studio, compact: true, narrow: true)
                 } else {
                     performanceMeter(narrow: true)

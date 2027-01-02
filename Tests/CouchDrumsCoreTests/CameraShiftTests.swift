@@ -95,6 +95,28 @@ final class CameraShiftTests: XCTestCase {
         XCTAssertFalse(play(4, dx: 110).0)
     }
 
+    /// However long it takes, and nobody puts a camera back exactly where it was.
+    func testTheNoticeStaysUntilTheCameraIsPutBack() {
+        let tracker = MotionTracker(Setup(name: "Table", zones: pads))
+        var time = 0.0
+        func play(_ seconds: Double, dx: Int) {
+            for _ in 0..<Int(seconds * 30) {
+                time += 1.0 / 30
+                _ = tracker.process(picture(time, dx: dx))
+            }
+        }
+        play(4, dx: 0)
+        play(40, dx: 110)
+        XCTAssertTrue(tracker.cameraGone)
+        // A second, smaller knock doesn't make the outlines right.
+        play(5, dx: 134)
+        XCTAssertTrue(tracker.cameraGone)
+        XCTAssertEqual(tracker.seen, tracker.zones)
+        play(6, dx: 12)
+        XCTAssertFalse(tracker.cameraGone)
+        XCTAssertEqual(shift(tracker).0, 12, accuracy: 1.5)
+    }
+
     /// Someone who sat in view while the app learned the room gets up and leaves.
     func testARoomThatChangesIsLearnedAgain() {
         let tracker = MotionTracker(Setup(name: "Table", zones: pads))
@@ -122,6 +144,87 @@ final class CameraShiftTests: XCTestCase {
         play(2, dx: 24, guest: false)
         XCTAssertEqual(shift(tracker).0, 24, accuracy: 1.5)
         XCTAssertEqual(shift(tracker).1, 0, accuracy: 1.5)
+    }
+
+    func testACoveredLensIsNotAKnock() {
+        let tracker = MotionTracker(Setup(name: "Table", zones: pads))
+        for i in 0..<750 {
+            let time = Double(i) / 30
+            var frame = picture(time)
+            if (4.0..<20).contains(time) {
+                frame = GrayFrame(width: w, height: h, pixels: frame.pixels.map { 4 + $0 % 3 }, time: time)
+            }
+            _ = tracker.process(frame)
+            XCTAssertFalse(tracker.cameraGone)
+            XCTAssertEqual(tracker.seen, tracker.zones)
+        }
+    }
+
+    /// Nothing stays put while someone aims the camera.
+    func testItLearnsTheRoomAfterALongTimeAiming() {
+        let tracker = MotionTracker(Setup(name: "Table", zones: pads))
+        var settled = 0.0
+        for i in 0..<1_050 {
+            let time = Double(i) / 30
+            let aim = time < 12 ? Int(25 * (time - 12)) : 0
+            _ = tracker.process(picture(time, dx: time < 32 ? aim : 24))
+            if i == 959 { settled = shift(tracker).0 }
+        }
+        XCTAssertEqual(shift(tracker).0 - settled, 24, accuracy: 1.5)
+    }
+
+    func testGoingLiveAgainKeepsTheView() {
+        let setup = Setup(name: "Table", zones: pads)
+        let analyzer = LiveAnalyzer(setup)
+        var time = 0.0
+        func play(_ seconds: Double, dx: Int) -> Double {
+            var last = [Zone]()
+            for _ in 0..<Int(seconds * 30) {
+                time += 1.0 / 30
+                last = analyzer.analyze(picture(time, dx: dx), arrival: time).2
+            }
+            return (last[0].center.x - pads[0].center.x) * Double(w)
+        }
+        _ = play(4, dx: 0)
+        XCTAssertEqual(play(2.5, dx: 24), 24, accuracy: 1.5)
+        _ = analyzer.reset(setup, keepingView: true)
+        time += 60
+        XCTAssertEqual(play(0.1, dx: 24), 24, accuracy: 1.5)
+        // Put back during the break.
+        _ = analyzer.reset(setup, keepingView: true)
+        time += 60
+        XCTAssertEqual(play(2.5, dx: 0), 0, accuracy: 1.5)
+    }
+
+    func testTurningTheCameraStartsOver() {
+        let tracker = MotionTracker(Setup(name: "Table", zones: pads))
+        for i in 0..<195 { _ = tracker.process(picture(Double(i) / 30, dx: i < 120 ? 0 : 24)) }
+        XCTAssertEqual(shift(tracker).0, 24, accuracy: 1.5)
+        let turned = GrayFrame(width: h, height: w, pixels: picture(7).pixels, time: 7)
+        _ = tracker.process(turned)
+        XCTAssertEqual(tracker.seen, tracker.zones)
+    }
+
+    /// A pad near the edge can leave the picture. Opening Outlines then must not flatten it.
+    func testAPadAtTheEdgeKeepsItsShape() {
+        let pad = Zone(id: "C", name: "Hi-hat", instrument: .hiHat, points: [
+            Point(0.4, 0.03), Point(0.6, 0.03), Point(0.6, 0.11), Point(0.4, 0.11),
+        ])
+        let home = pads + [pad]
+        let up = Point(0.05, -0.18)
+        let settled = home.settled(at: home.map { zone in
+            var zone = zone
+            zone.points = zone.points.map { ($0 + up).clipped }
+            return zone
+        })
+        for (point, old) in zip(settled[0].points, home[0].points) {
+            XCTAssertEqual(point.x, old.x + up.x, accuracy: 1e-9)
+            XCTAssertEqual(point.y, old.y + up.y, accuracy: 1e-9)
+        }
+        let ys = settled[2].points.map(\.y)
+        XCTAssertEqual(ys.min()!, 0, accuracy: 1e-9)
+        XCTAssertEqual(ys.max()!, 0.08, accuracy: 1e-9)
+        XCTAssertEqual(settled[2].points[0].x, 0.45, accuracy: 1e-9)
     }
 
     func testFollowingCanBeTurnedOff() {

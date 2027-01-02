@@ -194,6 +194,17 @@ final class Studio: ObservableObject {
     @Published var hardware: HardwareLatency?
     #endif
     @Published private(set) var cameraReading = CameraDelivery.Reading.measuring
+    /// The camera moved too far to follow.
+    private var cameraGone = false { didSet { cameraMoved = cameraGone } }
+    @Published private var cameraMoved = false
+    var showingCameraMoved: Bool {
+        cameraMoved && !lockMix && !editing && tutorial == nil && learningZone == nil && reviewZone == nil
+    }
+    func dismissCameraMoved() { cameraMoved = false }
+    func previewCameraMoved(_ moved: Bool) {
+        precondition(preview)
+        cameraGone = moved
+    }
     /// False once a live camera turns out not to say when its frames were taken.
     var cameraTimed: Bool {
         if case .live(_, .none, _) = cameraReading { return false }
@@ -590,6 +601,11 @@ final class Studio: ObservableObject {
         }
     }
     private func stopEditing() {
+        // The outlines fit the picture they were just drawn on, wherever the camera went meanwhile.
+        resetPairTiming()
+        anchored = setup.zones
+        generation = analyzer.reset(setup)
+        cameraGone = false
         editing = false
         drawing = false
         vertices = []
@@ -856,7 +872,7 @@ final class Studio: ObservableObject {
         let token = epoch
         watchdog.start(at: hostTime())
         if audio.hasInput { micWatchdog.start(at: hostTime()) }
-        generation = analyzer.reset(setup)
+        generation = analyzer.reset(setup, keepingView: true)
         videoReady = false
         availableDevices = DrumCamera.devices
         camera.start(device: preferences.cameraID) { [weak self] label in
@@ -934,6 +950,7 @@ final class Studio: ObservableObject {
         acousticPeak = nil
         speakerChecked = false
         videoReady = false
+        cameraGone = false
         calibrating = false
         timer?.cancel()
         timer = nil
@@ -950,7 +967,8 @@ final class Studio: ObservableObject {
         resetDelivery()
         lastFocus = nil
         prompt = ""
-        generation = analyzer.reset(setup)
+        // Going live again continues from the same view, even after a knock.
+        generation = analyzer.reset(setup, keepingView: true)
         configure()
     }
     func shutdown() {
@@ -992,6 +1010,7 @@ final class Studio: ObservableObject {
             if tutorial == .outlines { DispatchQueue.main.async { [weak self] in self?.placeOutlines() } }
         }
         if !editing && anchored != zones { anchored = zones }
+        if motion.cameraGone != cameraGone { cameraGone = motion.cameraGone }
         if learningZone != nil {
             guideTiming?.append(capture: frame.time, delivery: arrival, side: motion.pairSide)
         }

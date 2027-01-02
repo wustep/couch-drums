@@ -111,11 +111,30 @@ extension [Zone] {
         // A corner cut off at the picture's edge shows less than the full shift.
         let shift = zip(self, pads).flatMap { old, new in zip(new.points, old.points).map { $0 - $1 } }
             .max { $0.length < $1.length } ?? Point(0, 0)
-        return pads.map { pad in
+        return zip(self, pads).map { old, pad in
             var pad = pad
+            let whole = old.points.map { $0 + shift }
+            // Losing a corner is fine. A pad that is mostly out of view slides back inside,
+            // or it would stay flat for good.
+            if Self.area(pad.points) < 0.5 * Self.area(whole) {
+                func inside(_ values: [Double]) -> Double {
+                    Swift.max(0, -(values.min() ?? 0)) - Swift.max(0, (values.max() ?? 1) - 1)
+                }
+                let back = Point(inside(whole.map(\.x)), inside(whole.map(\.y)))
+                pad.points = whole.map { ($0 + back).clipped }
+            }
             pad.visual = pad.visual?.moved(by: shift)
             return pad
         }
+    }
+    private static func area(_ points: [Point]) -> Double {
+        guard let last = points.last else { return 0 }
+        var twice = 0.0, a = last
+        for b in points {
+            twice += a.x * b.y - b.x * a.y
+            a = b
+        }
+        return abs(twice) / 2
     }
     /// These pads, drawn where the camera last found them.
     public func moved(to other: [Zone]) -> [Zone] {

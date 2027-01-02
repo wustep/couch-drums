@@ -387,7 +387,7 @@ public final class MotionTracker {
         self.init(setup)
         guard anchoring, old.anchoring, zones.hasSameOutlines(as: old.zones) else { return }
         anchors = old.anchors
-        camera = old.camera
+        camera = old.camera.resumed()
     }
 
     /// Details around the pads measure a small shift to the pixel. A camera moves every pad

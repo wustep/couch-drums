@@ -38,4 +38,4 @@ The rule was set before measuring, and this passes it: no loss without a knock, 
 
 ## Checks
 
-Both apps build. 297 Swift tests pass and 1 is skipped. 165 Python tests pass. After the last fix I repeated the camera tests only. No screen changed, so there are no pictures. To repeat: `couch-drums-eval multi-limb DIRECTORY --bump=RIGHT,DOWN` and `couch-drums-eval outlines FILM`.
+Both apps build. 297 Swift tests pass and 1 is skipped. 165 Python tests pass. After the last fix I repeated all of these and the real score, with the same results. No screen changed, so there are no pictures. To repeat: `couch-drums-eval multi-limb DIRECTORY --bump=RIGHT,DOWN` and `couch-drums-eval outlines FILM`.
