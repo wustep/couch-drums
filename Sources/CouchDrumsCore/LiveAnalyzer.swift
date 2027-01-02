@@ -39,10 +39,11 @@ public final class LiveAnalyzer {
         lag = setup.lag
         lookAhead = setup.lookAhead
     }
-    public func reset(_ setup: Setup) -> Int {
+    /// `keepingView` carries the camera's shift over an edit that leaves every outline alone.
+    public func reset(_ setup: Setup, keepingView: Bool = false) -> Int {
         lock.lock()
         defer { lock.unlock() }
-        tracker = MotionTracker(setup)
+        tracker = keepingView ? MotionTracker(setup, following: tracker) : MotionTracker(setup)
         lag = setup.lag
         lookAhead = setup.lookAhead
         examples = []

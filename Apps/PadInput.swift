@@ -135,8 +135,15 @@ struct FingerSurface: UIViewRepresentable {
 struct PadCommands: Commands {
     @ObservedObject var studio: Studio
 
+    private var canOpen: Bool { studio.panel == nil }
     var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { studio.panel = .settings }.keyboardShortcut(",").disabled(!canOpen || studio.lockSettings)
+        }
         CommandMenu("Pads") {
+            Button("Setups…") { studio.panel = .setup }.keyboardShortcut("o").disabled(!canOpen || studio.lockMix)
+            Button("Sounds…") { studio.panel = .sound }.keyboardShortcut("k").disabled(!canOpen || studio.lockMix)
+            Divider()
             velocityKeys("Soft hits", velocity: PadDynamics.soft, modifier: .option)
             velocityKeys("Accents", velocity: PadDynamics.accent, modifier: .shift)
         }

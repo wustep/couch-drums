@@ -166,8 +166,20 @@ struct StudioSettings: View {
     private func group<V: View>(_ name: String, @ViewBuilder rows: @escaping () -> V) -> some View {
         SheetGroup(name: name, compact: compact, rows: rows)
     }
+    private var needsMic: Bool {
+        !studio.sensor && (!studio.live || studio.setup.trigger == .camera || studio.cameraFallback)
+    }
     /// Rows that need the mic start with a way to turn it on.
-    private var stopped: Bool { !studio.live && !studio.sensor }
+    @ViewBuilder private func micFirst(_ title: String) -> some View {
+        if studio.setup.trigger == .camera {
+            action("Turn on Mic + camera", "mic.fill") { studio.setTrigger(.fused) }.foregroundStyle(Color.ember)
+        } else if studio.live {
+            note("The mic is off for this app. Allow it in your device’s privacy settings.").padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            goLive(title)
+        }
+    }
     /// Controls most players never need, closed until asked for.
     @ViewBuilder private func advancedGroup<V: View>(@ViewBuilder rows: () -> V) -> some View {
         let open = advanced.contains(page)
@@ -265,9 +277,9 @@ struct StudioSettings: View {
                         Text(
                             studio.preview
                                 ? "Device required"
-                                : studio.live && !studio.cameraFallback && studio.setup.trigger == .fused
-                                    ? (studio.sessionInput == nil ? "Not available" : "Play a hit")
-                                    : "Go live to measure"
+                                : studio.setup.trigger == .camera || studio.cameraFallback ? "Needs the mic"
+                                    : !studio.live ? "Go live to measure"
+                                    : studio.sessionInput == nil ? "Not available" : "Play a hit"
                         ).font(.system(size: 20, weight: .bold, design: .rounded))
                     }
                 }
@@ -332,8 +344,8 @@ struct StudioSettings: View {
             toggle("Ignore the app’s own sound", $studio.setup.bleedRejection)
             if studio.setup.bleedRejection {
                 rule
-                if stopped {
-                    goLive("Go live to check the speaker")
+                if needsMic {
+                    micFirst("Go live to check the speaker")
                 } else {
                     HStack {
                         action(studio.testingEcho ? "Listening…" : "Check the speaker", "speaker.wave.2") {
@@ -530,8 +542,8 @@ struct StudioSettings: View {
                 }
             }
             rule
-            if stopped {
-                goLive("Go live to teach it")
+            if needsMic {
+                micFirst("Go live to teach it")
                 rule
             }
             action("Learn with six taps", "hand.tap") { studio.learnSurface() }
@@ -724,8 +736,8 @@ struct StudioSettings: View {
             }
         }.disabled(studio.busy)
         group("Check every pad") {
-            if stopped {
-                goLive("Go live to check your pads")
+            if needsMic {
+                micFirst("Go live to check your pads")
                 rule
             }
             action("Quick check", "checkmark.circle") { studio.beginCheck() }.disabled(!studio.canRecord)

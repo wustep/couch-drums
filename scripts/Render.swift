@@ -109,6 +109,22 @@ struct Render {
         studio.delete(studio.setup.id)
         precondition(names() == ["Starter", "Starter 2"] && studio.setup.name == "Starter 2")
         precondition(Set(studio.library.map(\.id)).count == 2)
+        // The tick on the speaker check goes when the values it measured do.
+        studio.previewEcho((delay: 0.021, gain: 0.3))
+        precondition(studio.speakerChecked && studio.setup.bleedDelay == 0.021)
+        studio.add(.desk)
+        precondition(studio.speakerChecked && studio.setup.bleedDelay == 0.021)
+        var older = Setup.desk
+        older.bleedDelay = 0.09
+        studio.add(older)
+        precondition(!studio.speakerChecked && studio.setup.bleedDelay == 0.09)
+        // A failed check says so, even with Settings over the setup card.
+        studio.tutorial = .speaker
+        studio.previewEcho(nil)
+        precondition(studio.noEcho && studio.message == nil)
+        studio.panel = .settings
+        studio.previewEcho(nil)
+        precondition(studio.noEcho && studio.message != nil)
         print("Setups · add, copy, rename, delete and the last one verified")
     }
 
@@ -1230,6 +1246,7 @@ struct Render {
             let longPages = StudioSettings.Page.allCases.map { "long-" + $0.rawValue.lowercased() }
                 + ["audio", "camera", "playing"].map { "long-" + $0 + "-advanced" }
                 + ["audio", "playing", "practice"].map { "long-" + $0 + "-stopped" }
+                + ["audio", "playing", "practice"].map { "long-" + $0 + "-no-mic" }
             for view
                 in (starter ? ["starter"] : phone
                 ? ["live", "guide-next", "small-guide-next", "wide-guide-next", "guide-quiet", "guide-softer", "small-guide-quiet", "small-guide-closer", "wide-guide-quiet", "phrase-tap", "phrase-play", "phrase-saved", "small-phrase-play", "small-phrase-saved", "small-phrase-partial", "wide-phrase-play", "wide-phrase-saved", "fast-start", "fast-retry", "fast-result", "small-fast-start", "small-fast-result", "wide-fast-result", "fast-offer", "welcome", "small-welcome", "first-welcome", "small-first-welcome", "wide-first-welcome", "coach-place", "small-coach-place", "wide-coach-place", "coach-speaker", "small-coach-speaker", "wide-coach-speaker", "coach-silent", "small-coach-silent", "wide-coach-silent", "resume-guide", "coach-learn", "small-coach-learn", "coach-ready", "small-coach-ready", "wide-coach-ready", "coach-partial", "small-coach-partial", "small-mic-shift", "small-mic-shifts", "wide-mic-shift", "small-live-midi", "wide-live-midi", "small-live-midi-saved", "small-relearn-guide-review", "small-retake-guide-review", "wide-retake-guide-review", "small-guide-gap", "wide-guide-gap", "small-surface-recheck", "small-timing-recheck", "wide-surface-recheck", "small-surface-missing", "small-scrape-offer", "small-scrape-compare", "small-scrape-rebound", "wide-scrape-compare", "small-scrape-cue", "small-pair-options", "small-pair-take", "small-pair-saved", "small-pair-partial", "wide-pair-take", "wide-pair-saved", "small-camera", "camera-lag", "camera-unknown", "small-camera-wait", "wide-camera", "camera", "small-camera-unknown", "check", "result", "pair-review", "mic-offer", "mic-comparison", "small-mic-offer", "small-mic-comparison", "small-mic-tie", "wide-mic-tie", "timing-offer", "small-timing-offer", "timing-comparison", "small-timing-comparison", "small-surface-offer", "small-surface-comparison", "small-surface-spoiled", "wide-surface-spoiled", "small-pair-ready", "small-pair-tap", "wide-pair-ready", "wide-pair-tap", "pair-rest", "small-scrape-soft", "record", "free", "saved", "practice", "guide", "small-guide-review", "wide-guide-review", "small-weak-guide-review", "wide-weak-guide-review", "small-pair-guide-review", "wide-pair-guide-review", "small-conflict-guide-review", "small-fix-guide-review", "conflict-guide-review", "fix-guide-review", "wide-conflict-guide-review", "wide-fix-guide-review", "ensemble", "pads", "felt", "center", "wide-pads", "small-result", "beats", "wide-beats", "small-beats", "midi", "wide-midi", "small-midi", "loop", "wide-loop", "small-loop", "small-playing-loop", "small-saved-loop", "small-retry-loop", "wide-saved-loop", "saved-midi", "landscape", "settings", "connect", "paired", "setups", "small-setups", "wide-setups", "sounds", "small-sounds", "wide-sounds", "sounds-editing"] + longPages + longPages.map { "small-" + $0 }
@@ -1465,6 +1482,9 @@ struct Render {
                 defer { if resume { studio.cancelCalibration() } }
                 if view.hasSuffix("first-welcome") || view.hasSuffix("-stopped") { studio.live = false }
                 if longPage != nil { studio.sensor = false; studio.linkStatus = "" }
+                let trigger = studio.setup.trigger
+                if view.hasSuffix("-no-mic") { studio.setup.trigger = .camera }
+                defer { if studio.setup.trigger != trigger { studio.setup.trigger = trigger } }
                 let welcome = view.hasSuffix("welcome")
                 let setups = view.hasSuffix("setups")
                 let sounds = view.contains("sounds")

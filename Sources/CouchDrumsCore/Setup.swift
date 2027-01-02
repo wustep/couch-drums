@@ -100,6 +100,22 @@ public struct Zone: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+extension [Zone] {
+    /// The same pads in the same places, whatever else about them changed.
+    public func hasSameOutlines(as other: [Zone]) -> Bool {
+        count == other.count && zip(self, other).allSatisfy { $0.id == $1.id && $0.points == $1.points }
+    }
+    /// These pads, drawn where the camera last found them.
+    public func moved(to other: [Zone]) -> [Zone] {
+        guard map(\.id) == other.map(\.id) else { return self }
+        return zip(self, other).map { pad, place in
+            var pad = pad
+            pad.points = place.points
+            return pad
+        }
+    }
+}
+
 public struct Mix: Codable, Equatable, Sendable {
     public var instrument: Instrument
     public var level: Float = 0.85

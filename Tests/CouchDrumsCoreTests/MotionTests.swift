@@ -42,6 +42,54 @@ final class MotionTests: XCTestCase {
         for _ in 0..<15 { _ = tracker.process(next) }
         XCTAssertEqual(tracker.zones[0].points[0], polygon.points[0] + offset)
     }
+    /// Learning or renaming a pad used to forget that the camera had moved.
+    func testEditingAPadKeepsItWhereTheCameraSeesIt() throws {
+        var seed: UInt32 = 491
+        let pixels = (0..<(64 * 64)).map { _ -> UInt8 in
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            return UInt8(seed >> 24)
+        }
+        var moved = [UInt8](repeating: 0, count: pixels.count)
+        for y in 3..<64 { for x in 0..<60 { moved[(y - 3) * 64 + x + 4] = pixels[y * 64 + x] } }
+        var time = 0.0
+        func zones(_ analyzer: LiveAnalyzer, _ picture: [UInt8]) -> [Zone] {
+            var result = [Zone]()
+            for _ in 0..<32 {
+                time += 1.0 / 60
+                result = analyzer.analyze(GrayFrame(width: 64, height: 64, pixels: picture, time: time), arrival: time).2
+            }
+            return result
+        }
+        let shift = Point(4.0 / 64, -3.0 / 64)
+        var setup = Setup(name: "Test", zones: [polygon])
+        let analyzer = LiveAnalyzer(setup)
+        XCTAssertEqual(zones(analyzer, pixels), setup.zones)
+        let followed = zones(analyzer, moved)
+        XCTAssertEqual(followed[0].points[0], polygon.points[0] + shift)
+
+        setup.zones[0].name = "Learned"
+        _ = analyzer.reset(setup, keepingView: true)
+        let edited = zones(analyzer, moved)
+        XCTAssertEqual(edited[0].name, "Learned")
+        XCTAssertEqual(edited[0].points, followed[0].points)
+        XCTAssertEqual(setup.zones.moved(to: followed), edited)
+        // The camera going back still brings the outline home.
+        XCTAssertEqual(zones(analyzer, pixels)[0].points, polygon.points)
+
+        // New outlines start from the picture they were drawn on.
+        _ = zones(analyzer, moved)
+        setup.zones[0].points[0] = Point(0.2, 0.2)
+        _ = analyzer.reset(setup, keepingView: true)
+        XCTAssertEqual(zones(analyzer, moved)[0].points, setup.zones[0].points)
+        // So does a camera that starts again.
+        _ = analyzer.reset(setup)
+        XCTAssertEqual(zones(analyzer, moved)[0].points, setup.zones[0].points)
+        // Turning the follow setting off puts the outline back.
+        _ = zones(analyzer, pixels)
+        setup.anchor = false
+        _ = analyzer.reset(setup, keepingView: true)
+        XCTAssertEqual(zones(analyzer, moved)[0].points, setup.zones[0].points)
+    }
     func testPredictionBoundAndClapMedian() throws {
         var trajectory = Trajectory()
         trajectory.update(Point(0.3, 0.4), at: 0)

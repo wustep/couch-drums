@@ -9,14 +9,10 @@ struct CheckResults: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(report.isScrapeCheck ? "Scrape check" : studio.checkedPair ? "Pair check" : "Quick check")
-                    .font(.system(size: 23, weight: .bold, design: .rounded))
-                Spacer()
-                Button("Done") { studio.panel = nil }
-                    .buttonStyle(.plain).foregroundStyle(Color.ember)
-                    .frame(minWidth: 48, minHeight: 44).keyboardShortcut(.defaultAction)
-            }.padding(.horizontal, 20).padding(.vertical, 8)
+            SheetHeader(
+                title: report.isScrapeCheck ? "Scrape check" : studio.checkedPair ? "Pair check" : "Quick check",
+                compact: compact
+            ) { studio.panel = nil }
             Divider()
             if studio.preview {
                 // ImageRenderer cannot draw the live scroll view. Constrain its
@@ -286,7 +282,11 @@ struct CheckResults: View {
             setup.threshold = threshold
             return "\(Int((100 * setup.sensitivity).rounded()))%"
         }
-        func sliding(_ count: Int) -> String { report.isScrapeCheck ? " · \(count) sliding" : "" }
+        /// Notes while sliding are extras too. Count each one once.
+        func stray(_ notes: MicComparison.Responses) -> String {
+            report.isScrapeCheck
+                ? " · \(max(0, notes.extras - notes.slideHits)) extra · \(notes.slideHits) sliding" : " · \(notes.extras) extra"
+        }
         let ranTrial = studio.micTrial != nil
         let direction = trial.direction == .more ? "higher" : "lower"
         let original = trial.baseline.score
@@ -322,9 +322,9 @@ struct CheckResults: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Both settings on this repeat").fontWeight(.semibold)
                             Text("\(percent(trial.original)) heard \(mic.usual.hits)/\(mic.usual.prompts)"
-                                + " · \(mic.usual.extras) extra" + sliding(mic.usual.slideHits))
+                                + stray(mic.usual))
                             Text("\(percent(trial.threshold)) heard \(mic.trial.hits)/\(mic.trial.prompts)"
-                                + " · \(mic.trial.extras) extra" + sliding(mic.trial.slideHits))
+                                + stray(mic.trial))
                         }.monospacedDigit()
                     }
                     if let shift = studio.sensitivityTimingReview {

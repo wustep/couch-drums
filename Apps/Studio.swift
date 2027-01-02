@@ -39,9 +39,13 @@ final class Studio: ObservableObject {
                 || oldValue.id != setup.id || oldValue.lookAhead != setup.lookAhead
             {
                 fastCheck = nil
-                anchored = setup.zones
-                generation = analyzer.reset(setup)
+                let sameView = oldValue.id == setup.id && oldValue.anchor && setup.anchor
+                    && setup.zones.hasSameOutlines(as: oldValue.zones)
+                anchored = sameView ? setup.zones.moved(to: anchored) : setup.zones
+                generation = analyzer.reset(setup, keepingView: sameView)
             }
+            // A check vouches only for the values it measured.
+            if oldValue.bleedDelay != setup.bleedDelay || oldValue.bleedGain != setup.bleedGain { speakerChecked = false }
             if oldValue.lookAhead != setup.lookAhead || oldValue.useSurfaceAudio != setup.useSurfaceAudio {
                 resetRouteMeasurements()
             }
@@ -66,14 +70,11 @@ final class Studio: ObservableObject {
             }
             UserDefaults.standard.set(try? JSONEncoder().encode(preferences), forKey: "studio.preferences")
             if preferences.routeDiffers(from: oldValue) && (audio.running || live) {
-                let resume = live
                 let clicking = metronome
-                stopLive()
-                if resume { toggleLive() }
+                restart()
                 if clicking { setMetronome(true) }
             } else if preferences.cameraID != oldValue.cameraID && live && videoReady {
-                stopLive()
-                toggleLive()
+                restart()
             } else {
                 updateClick()
             }
@@ -869,7 +870,24 @@ final class Studio: ObservableObject {
             }
         }
     }
-    func stopLive() {
+    /// Some changes need the audio and camera to start again. A paired device stays paired.
+    private func restart(applying change: () -> Void = {}) {
+        let resume = live
+        stopLive(keepingLink: true)
+        change()
+        if resume {
+            toggleLive()
+        } else if sensor {
+            // A Mac that plays a paired iPhone's hits has audio but no camera.
+            do {
+                try beginAudio(input: false)
+            } catch {
+                pair()
+                message = error.localizedDescription
+            }
+        }
+    }
+    func stopLive(keepingLink: Bool = false) {
         resetPairTiming()
         guideTiming = nil
         if recordingPads {
@@ -892,7 +910,7 @@ final class Studio: ObservableObject {
         #endif
         if guiding || checking { finishTake() }
         fastCheck = nil
-        if sensor {
+        if sensor && !keepingLink {
             network.stop()
             sensor = false
             linkStatus = ""
@@ -945,10 +963,7 @@ final class Studio: ObservableObject {
         disk.sync { try? Self.write(snapshot) }
     }
     func setTrigger(_ trigger: Trigger) {
-        let restore = live
-        if restore { stopLive() }
-        setup.trigger = trigger
-        if restore { toggleLive() }
+        if live { restart { setup.trigger = trigger } } else { setup.trigger = trigger }
     }
     private func received(_ frame: GrayFrame, arrival: Double, revision: Int, motion: MotionResult, zones: [Zone])
     {
@@ -1929,13 +1944,14 @@ final class Studio: ObservableObject {
         configure()
         if let echo {
             acousticPeak = echo.delay
-            speakerChecked = true
             setup.bleedDelay = echo.delay
             setup.bleedGain = min(2, max(0.02, echo.gain * 1.55))
+            speakerChecked = true
             if tutorial == .speaker { tutorial = .learn }
-        } else if tutorial == .speaker {
-            noEcho = true
         } else {
+            noEcho = tutorial == .speaker
+            // The setup card says so too, but Settings covers it.
+            guard tutorial != .speaker || panel != nil else { return }
             message = "No click heard. That's fine with headphones. With a speaker, turn it up and try again."
         }
     }
@@ -2221,15 +2237,15 @@ final class Studio: ObservableObject {
         do {
             try new.validate()
             try audio.load(new)
-            let restart = live && setup.trigger != new.trigger
-            if restart { stopLive() }
-            lastFocus = nil
-            selected = 0
-            vertices = []
-            drawing = false
-            history = []
-            setup = new
-            if restart { toggleLive() }
+            let apply = {
+                self.lastFocus = nil
+                self.selected = 0
+                self.vertices = []
+                self.drawing = false
+                self.history = []
+                self.setup = new
+            }
+            if live && setup.trigger != new.trigger { restart(applying: apply) } else { apply() }
         } catch { message = error.localizedDescription }
     }
     func importSample(_ bytes: Data) throws {

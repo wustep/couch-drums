@@ -14,6 +14,12 @@ struct SheetHeader: View {
                     .foregroundStyle(Color.ember).padding(.horizontal, 16).frame(height: 38)
                     .background(Color.ember.opacity(0.11), in: Capsule())
             }.buttonStyle(PressStyle()).keyboardShortcut(.defaultAction)
+                #if os(macOS)
+                // A button has one shortcut, so Esc gets its own.
+                .background {
+                    Button("Close", action: done).keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true)
+                }
+                #endif
         }.padding(.horizontal, compact ? 18 : 24).padding(.vertical, compact ? 12 : 11)
     }
 }
@@ -167,6 +173,15 @@ private struct LevelControl: View {
     private func place(_ value: Double) -> Double {
         min(1, max(0, (value - range.lowerBound) / (range.upperBound - range.lowerBound)))
     }
+    #if os(iOS)
+    /// The system slider tells a scroll from a drag. Ours took any touch as a new value.
+    var body: some View {
+        Slider(
+            value: Binding(get: { value }, set: { set($0) }), in: range,
+            neutralValue: range.lowerBound < 0 ? 0 : nil, label: { EmptyView() }
+        ).labelsHidden()
+    }
+    #else
     var body: some View {
         GeometryReader { geo in
             let w = max(1, geo.size.width - 16)
@@ -191,4 +206,5 @@ private struct LevelControl: View {
             set(value + (direction == .increment ? amount : -amount))
         }
     }
+    #endif
 }

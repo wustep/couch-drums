@@ -63,6 +63,8 @@ public struct FeatureAnchor {
         }
     }
 
+    func fits(_ frame: GrayFrame) -> Bool { reference.width == frame.width && reference.height == frame.height }
+
     public func translation(in frame: GrayFrame, radius: Int = 8) -> Point? {
         let w = reference.width
         let h = reference.height
@@ -364,6 +366,15 @@ public final class MotionTracker {
         tracks = Array(repeating: Track(), count: zones.count)
         anchoring = setup.anchor
     }
+    /// The same outlines after an edit, such as a new name or a learned pad. Keep the picture
+    /// the camera's shifts are measured from. A new one would treat the shifted view as home.
+    convenience init(_ setup: Setup, following old: MotionTracker) {
+        self.init(setup)
+        guard anchoring, old.anchoring, old.anchors.count == zones.count, original.hasSameOutlines(as: old.original)
+        else { return }
+        anchors = old.anchors
+        zones = zones.moved(to: old.zones)
+    }
 
     private static func exposure(_ frame: GrayFrame, previous prev: GrayFrame) -> Int {
         let w = frame.width
@@ -423,7 +434,9 @@ public final class MotionTracker {
             descriptors = []
             background = frame.pixels
             masks = zones.map { Mask($0, w, h) }
-            if anchoring { anchors = original.map { FeatureAnchor(frame, zone: $0) } }
+            if anchoring, anchors.isEmpty || !anchors.allSatisfy({ $0.fits(frame) }) {
+                anchors = original.map { FeatureAnchor(frame, zone: $0) }
+            }
             return MotionResult(focus: [], scene: Focus([]), strikes: [], energy: 0, contact: nil)
         }
         if anchoring && count % 15 == 0 {

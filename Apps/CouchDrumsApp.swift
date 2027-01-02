@@ -695,8 +695,7 @@ struct Console: View {
     }
 
     @ViewBuilder private var sounds: some View {
-        let offerFelt = !studio.setup.sounds.contains { $0.kit == .felt }
-        let names = studio.setup.sounds.map(\.name) + (offerFelt ? [Kit.felt.rawValue] : [])
+        let names = studio.setup.sounds.map(\.name)
         if names.count <= 3 || (names.count == 4 && names.allSatisfy({ $0.count <= 10 })) {
             // Every name gets the same size, so none looks less important than the rest.
             if compact {
@@ -713,9 +712,6 @@ struct Console: View {
                         Text(studio.setup.sounds[i].name).tag(i)
                     }
                 }
-                if offerFelt {
-                    Button("Add Felt kit") { studio.setup.selectOrAddKit(.felt) }
-                }
             } label: {
                 Label(studio.setup.sound.name, systemImage: "music.note.list").lineLimit(1)
             }.menuStyle(.button)
@@ -728,11 +724,7 @@ struct Console: View {
                 let active = studio.setup.activeSound == i
                 let name = names[i]
                 Button {
-                    if studio.setup.sounds.indices.contains(i) {
-                        studio.setup.activeSound = i
-                    } else {
-                        studio.setup.selectOrAddKit(.felt)
-                    }
+                    studio.setup.activeSound = i
                 } label: {
                     Text(name)
                         .font(.system(size: size, weight: active ? .semibold : .medium))
