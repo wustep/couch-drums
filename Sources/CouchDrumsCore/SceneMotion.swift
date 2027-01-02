@@ -546,7 +546,7 @@ extension Setup {
         let others = zones.indices.filter { $0 != index && !zones[$0].cameraOnly }.map { zones[$0] }
         var tips = [String]()
         if let other = others.first(where: { $0.contains(zone.center) || zone.contains($0.center) }) {
-            tips.append("Overlaps \(other.name). Move the outlines apart in Zones.")
+            tips.append("Overlaps \(other.name). Move the outlines apart.")
         }
         if let motion = zone.visual, motion.isScene {
             if (motion.consistency ?? 1) < 0.55 {

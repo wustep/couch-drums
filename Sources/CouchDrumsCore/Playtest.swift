@@ -12,6 +12,14 @@ public struct PromptScore: Codable, Equatable, Sendable {
     public private(set) var hits = 0
     public private(set) var correct = 0
     public private(set) var extras = 0
+    public var missed: Int { prompts - hits }
+    /// Another pad played, or more than one.
+    public var wrong: Int { hits - correct }
+    /// Only the problems that happened, such as "2 missed · 1 extra".
+    public var problems: String? {
+        let parts = [(missed, "missed"), (wrong, "wrong"), (extras, "extra")].filter { $0.0 > 0 }
+        return parts.isEmpty ? nil : parts.map { "\($0.0) \($0.1)" }.joined(separator: " · ")
+    }
 
     public init(pattern: GuidedPattern, responses: [Hit], elapsed: Double) {
         self.init(pattern: pattern, responses: responses, elapsed: elapsed) { _, _ in }

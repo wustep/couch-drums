@@ -104,8 +104,8 @@ struct SettingsSheet: View {
         ) { result in
             if case .failure(let error) = result { studio.message = error.localizedDescription }
         }
-        .confirmationDialog("Remove this zone from every sound setting?", isPresented: $confirmDelete) {
-            Button("Remove zone", role: .destructive) { studio.deleteZone() }
+        .confirmationDialog("Delete this pad from every sound setting?", isPresented: $confirmDelete) {
+            Button("Delete pad", role: .destructive) { studio.deleteZone() }
         }
     }
     @ViewBuilder private var setups: some View {
@@ -119,7 +119,7 @@ struct SettingsSheet: View {
                         Image(systemName: studio.setup.id == setup.id ? "checkmark.circle.fill" : "circle")
                         Text(setup.name).foregroundStyle(.primary)
                         Spacer()
-                        Text("\(setup.zones.count) zones").foregroundStyle(.secondary)
+                        Text("\(setup.zones.count) pads").foregroundStyle(.secondary)
                     }
                 }.buttonStyle(.plain)
             }
@@ -140,10 +140,10 @@ struct SettingsSheet: View {
                 }.disabled(copyName.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             Menu("New from template") {
-                Button("Starter · 5 zones") { studio.choose(.starter) }
-                Button("Couch · 9 zones") { studio.choose(.couch) }
+                Button("Starter · 5 pads") { studio.choose(.starter) }
+                Button("Couch · 9 pads") { studio.choose(.couch) }
                 Button("Tabletop") { studio.choose(.desk) }
-                Button("Table pair · 2 zones") { studio.choose(.tablePair) }
+                Button("Table pair · 2 pads") { studio.choose(.tablePair) }
             }
         }
         Section {
@@ -178,10 +178,10 @@ struct SettingsSheet: View {
             }
         }
         Section("Pad") {
-            Picker("Zone", selection: $studio.selected) {
+            Picker("Pad", selection: $studio.selected) {
                 ForEach(studio.setup.zones.indices, id: \.self) { i in Text(studio.setup.zones[i].name).tag(i) }
             }
-            TextField("Zone name", text: current.name)
+            TextField("Pad name", text: current.name)
             Picker("Drum", selection: channel.instrument) {
                 ForEach(Instrument.allCases, id: \.self) { i in Text(i.title).tag(i) }
             }.disabled(channel.wrappedValue.sample != nil)
@@ -213,7 +213,7 @@ struct SettingsSheet: View {
             Button("Audition", systemImage: "speaker.wave.2.fill") { studio.tap(studio.selected) }
         }
         Section("Velocity") {
-            Toggle("Camera only for this zone", isOn: current.cameraOnly)
+            Toggle("Camera only for this pad", isOn: current.cameraOnly)
             adjust("Soft", current.calibration.soft, 0...min(0.15, studio.zone.calibration.hard - 0.001))
             adjust("Hard", current.calibration.hard, (studio.zone.calibration.soft + 0.001)...1)
             adjust("Curve", current.calibration.curve, 0.1...4)
@@ -221,7 +221,7 @@ struct SettingsSheet: View {
                 .disabled(!studio.canRecord)
         }.disabled(studio.guiding)
         if studio.editing {
-            Button("Delete zone", role: .destructive) { confirmDelete = true }.disabled(
+            Button("Delete pad", role: .destructive) { confirmDelete = true }.disabled(
                 studio.setup.zones.count <= 1)
         }
     }
@@ -354,7 +354,7 @@ struct StudioSettings: View {
         }
             #endif
             .confirmationDialog(
-                "Reset devices, detection and calibration? Your zones, kits and samples stay saved.",
+                "Reset devices, detection and calibration? Your pads, kits and samples stay saved.",
                 isPresented: $reset, titleVisibility: .visible
             ) {
                 Button("Reset to Defaults", role: .destructive) { studio.resetPreferences() }
@@ -725,7 +725,7 @@ struct StudioSettings: View {
             rule
             toggle("Mirror", $studio.preferences.mirrored)
             rule
-            toggle("Show zones", $studio.preferences.overlays)
+            toggle("Show outlines", $studio.preferences.overlays)
             rule
             toggle("Follow camera shifts", $studio.setup.anchor)
         }.disabled(studio.busy)
@@ -735,18 +735,18 @@ struct StudioSettings: View {
                 "Camera lag", $studio.setup.lag, 0...0.5, studio.setup.lag == 0 ? "Auto" : ms(studio.setup.lag))
             if !studio.cameraTimed {
                 action("Set lag with three claps", "hands.clap") { studio.calibrate() }.disabled(!studio.canRecord)
-                rowNote("This camera doesn’t say when a frame was taken. Clap over a zone three times, one second apart.")
+                rowNote("This camera doesn’t say when a frame was taken. Clap over a pad three times, one second apart.")
             } else if studio.setup.lag > 0 {
                 action("Use automatic lag", "arrow.uturn.backward") { studio.setup.lag = 0 }
             }
             rule
-            action("Re-anchor zones", "scope") { studio.reanchor() }.disabled(!studio.videoReady)
-            rowNote("Keeps the zones where they are now and follows shifts from here.")
+            action("Re-anchor outlines", "scope") { studio.reanchor() }.disabled(!studio.videoReady)
+            rowNote("Keeps the outlines where they are now and follows shifts from here.")
         }
     }
     private var chordDetail: String {
         let zone = studio.zone
-        if zone.cameraOnly { return "Camera-only zones play independently." }
+        if zone.cameraOnly { return "Camera-only pads play independently." }
         guard zone.visual?.isScene == true else { return "Learn motion for \(zone.name) to check its pairs." }
         let partners = studio.setup.chordPartners(for: studio.selected)
         guard !partners.isEmpty else {
@@ -762,7 +762,7 @@ struct StudioSettings: View {
             return "Plays up to three pads hit together."
         }
         guard learned >= 2 else {
-            return "Learn at least two zones to use Ensemble."
+            return "Learn at least two pads to use Ensemble."
         }
         return "Try Strict if one tap plays two sounds, or Open if it misses light taps."
     }
@@ -792,7 +792,7 @@ struct StudioSettings: View {
                     Text("\(learned) of \(zones.count)").foregroundStyle(dim).monospacedDigit()
                 }.padding(.vertical, 10).accessibilityElement(children: .combine)
                 if learned < 2 {
-                    action("Learn zones", "hand.tap") { studio.startSurfaceGuide() }.disabled(!studio.canLearn)
+                    action("Learn pads", "hand.tap") { studio.startSurfaceGuide() }.disabled(!studio.canLearn)
                 } else {
                     Text(chordDetail).font(.caption).foregroundStyle(dim)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)

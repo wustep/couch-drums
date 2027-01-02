@@ -40,6 +40,11 @@ final class PlaytestTests: XCTestCase {
         XCTAssertEqual(final.hits, 3)
         XCTAssertEqual(final.correct, 1)
         XCTAssertEqual(final.extras, 2)
+        // Right, missed and wrong cover every prompt. Extras are separate.
+        XCTAssertEqual(final.correct + final.missed + final.wrong, final.prompts)
+        XCTAssertEqual(during.problems, "1 wrong · 1 extra")
+        XCTAssertEqual(final.problems, "7 missed · 2 wrong · 2 extra")
+        XCTAssertNil(PromptScore(pattern: plan, responses: cues, elapsed: plan.duration).problems)
     }
 
     func testPlaytestRoundTripSeparatesPromptsFromFreePlay() throws {

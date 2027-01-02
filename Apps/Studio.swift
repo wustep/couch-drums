@@ -788,7 +788,7 @@ final class Studio: ObservableObject {
     private func playRemote(_ packet: SensorPacket) {
         guard sensor, audio.running, !isCalibrating, !testingEcho, !testingLatency else { return }
         if !audio.playRemote(packet, setup: setup, time: hostTime()) {
-            linkStatus = "Check the Mac zone assignments"
+            linkStatus = "Use the same setup on both devices"
         } else if linkStatus != "Paired" {
             linkStatus = "Paired"
         }
@@ -1155,7 +1155,7 @@ final class Studio: ObservableObject {
                 prompt = ""
                 message = String(format: "Camera lead set to %.1f ms", estimate * 1000)
             } else {
-                prompt = "Clap over a zone · \(claps.count)/3"
+                prompt = "Clap over a pad · \(claps.count)/3"
             }
         }
         if let recorder {
@@ -1846,7 +1846,7 @@ final class Studio: ObservableObject {
         onset = nil
         lastClap = -1
         calibrating.toggle()
-        prompt = calibrating ? "Clap over a zone · 0/3" : ""
+        prompt = calibrating ? "Clap over a pad · 0/3" : ""
         configure()
         panel = nil
     }

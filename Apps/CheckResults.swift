@@ -66,13 +66,13 @@ struct CheckResults: View {
                 Text("Ended early · only finished prompts count").font(.callout).foregroundStyle(.secondary)
             }
             HStack(spacing: 12) {
-                metric("Correct taps", "\(score.correct)/\(score.prompts)", .mint)
-                metric("Missed", "\(score.prompts - score.hits)", .white)
-                metric("Extra hits", "\(score.extras)", score.extras > 0 ? .ember : .white)
+                metric("Right", "\(score.correct)/\(score.prompts)", .mint)
+                metric("Missed", "\(score.missed)", score.missed > 0 ? .ember : .white)
+                metric("Wrong", "\(score.wrong)", score.wrong > 0 ? .ember : .white)
+                metric("Extra", "\(score.extras)", score.extras > 0 ? .ember : .white)
             }.accessibilityElement(children: .combine)
             if report.restDuration > 0 {
-                let duration = String(format: "%.1f", report.restDuration)
-                Label("\(report.restHits) during the \(duration)s rest", systemImage: "pause.circle")
+                Label("\(notes(report.restHits)) during the rest", systemImage: "pause.circle")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(report.restHits == 0 ? Color.mint : .ember)
                 if report.restHits > 0 {
@@ -81,12 +81,11 @@ struct CheckResults: View {
                 }
             }
             if report.slideDuration > 0 {
-                let duration = String(format: "%.1f", report.slideDuration)
-                Label("\(report.slideHits) while sliding for \(duration)s", systemImage: "hand.draw")
+                Label("\(notes(report.slideHits)) while sliding", systemImage: "hand.draw")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(report.slideHits == 0 ? Color.mint : .ember)
-                if studio.micTrial == nil, let mic = studio.micComparison, mic.isScrapeCheck {
-                    Text("Mic responses during the slide · \(mic.usual.slideHits)")
+                if studio.micTrial == nil, let mic = studio.micComparison, mic.isScrapeCheck, mic.usual.slideHits != report.slideHits {
+                    Text("The mic heard \(mic.usual.slideHits).")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 if report.finished && report.slideHits > 0 && score.hits < score.prompts {
@@ -114,19 +113,19 @@ struct CheckResults: View {
             ForEach(report.rows) { row in
                 padRow(row)
             }
-            Text(
-                "Each prompt expects one tap. A different pad or a chord on the first strike counts as wrong. Extra notes count separately."
-            )
-            .font(.caption).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+            if score.wrong > 0 {
+                Text("Wrong means another pad played, or more than one.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    private func notes(_ count: Int) -> String { count == 0 ? "No notes" : count == 1 ? "1 note" : "\(count) notes" }
 
     private func transitions(_ comparison: PairRouteComparison) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text("Same pad · \(comparison.repeats.ordinary) → \(comparison.repeats.candidate) of \(comparison.repeats.prompts)")
             Text("Switched pads · \(comparison.switches.ordinary) → \(comparison.switches.candidate) of \(comparison.switches.prompts)")
-            Text("The first tap counts only in the total.").font(.caption).foregroundStyle(.secondary)
         }.monospacedDigit()
     }
 
@@ -287,6 +286,7 @@ struct CheckResults: View {
             setup.threshold = threshold
             return "\(Int((100 * setup.sensitivity).rounded()))%"
         }
+        func sliding(_ count: Int) -> String { report.isScrapeCheck ? " · \(count) sliding" : "" }
         let ranTrial = studio.micTrial != nil
         let direction = trial.direction == .more ? "higher" : "lower"
         let original = trial.baseline.score
@@ -315,17 +315,16 @@ struct CheckResults: View {
                 } else {
                     // Leave room for the question when a tap moved.
                     if studio.sensitivityTimingReview == nil {
-                        Text("First check · \(original.correct) right · \(original.prompts - original.hits) missed · \(original.extras) extra")
+                        Text("First check · \(original.correct)/\(original.prompts) right" + (original.problems.map { " · " + $0 } ?? ""))
                             .monospacedDigit()
                     }
                     if let mic = studio.micComparison {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Mic responses on this repeat").fontWeight(.semibold)
-                            if report.isScrapeCheck {
-                                Text("During slide · \(mic.usual.slideHits) usual · \(mic.trial.slideHits) trial")
-                            }
-                            Text("Usual · \(mic.usual.hits)/\(mic.usual.prompts) prompts · \(mic.usual.extras) extra")
-                            Text("Trial · \(mic.trial.hits)/\(mic.trial.prompts) prompts · \(mic.trial.extras) extra")
+                            Text("Both settings on this repeat").fontWeight(.semibold)
+                            Text("\(percent(trial.original)) heard \(mic.usual.hits)/\(mic.usual.prompts)"
+                                + " · \(mic.usual.extras) extra" + sliding(mic.usual.slideHits))
+                            Text("\(percent(trial.threshold)) heard \(mic.trial.hits)/\(mic.trial.prompts)"
+                                + " · \(mic.trial.extras) extra" + sliding(mic.trial.slideHits))
                         }.monospacedDigit()
                     }
                     if let shift = studio.sensitivityTimingReview {
@@ -336,17 +335,14 @@ struct CheckResults: View {
                         Text(sensitivityMessage(issue))
                         Text("Kept your previous sensitivity.").foregroundStyle(.secondary)
                     } else {
-                        Text("Save for all pads in this setup, or choose Done to keep your previous setting.")
+                        Text("Save it for all pads, or choose Done to keep \(percent(trial.original)).")
                     }
                 }
             } else {
-                Text(trial.direction == .more
-                    ? "Repeat the taps with a more sensitive mic. Listen for extra hits."
-                    : "Repeat the taps with a less sensitive mic. Listen for misses.")
+                let mic = trial.direction == .more ? "more" : "less"
                 Text(report.isScrapeCheck
-                     ? "Repeat the soft taps and the same slide. Both settings listen. Only the trial plays notes."
-                     : "Both settings will check the same taps. Only the trial plays notes.")
-                    .foregroundStyle(.secondary)
+                    ? "Repeat the soft taps and the slide with a \(mic) sensitive mic."
+                    : "Repeat the taps with a \(mic) sensitive mic.")
                 trialButton("Try \(direction) sensitivity") { studio.trySensitivity() }
             }
         }
@@ -387,14 +383,16 @@ struct CheckResults: View {
                     .monospacedDigit().fixedSize()
             }
             if !clean {
-                Text("\(row.wrong) wrong · \(row.missed) missed").font(.callout).foregroundStyle(.secondary)
+                Text([(row.missed, "missed"), (row.wrong, "wrong")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: " · "))
+                    .font(.callout).foregroundStyle(.secondary)
                 if let other {
                     Text(
-                        "Mistaken for \(studio.checkName(other.id)). Check the outlines and keep the other hand still when learning."
+                        "Mistaken for \(studio.checkName(other.id)). Move the outlines apart, or relearn it with the other hand still."
                     )
                     .font(.callout)
                 } else if row.missed > 0 {
-                    Text("Check the mic level and make sure the contact point is visible.").font(.callout)
+                    Text(zone?.cameraOnly == true ? "Keep your hand in view of the camera."
+                        : "Tap harder or move the mic closer.").font(.callout)
                 }
                 if let zone, !zone.cameraOnly && studio.canLearn {
                     Button {

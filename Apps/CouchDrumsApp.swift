@@ -186,7 +186,7 @@ struct Console: View {
         } else if let check = studio.fastCheck {
             FastCheckCard(studio: studio, check: check, compact: compact)
         } else if let score = studio.progress ?? studio.checkResult {
-            accuracy(score, narrow: narrow)
+            accuracy(score)
         } else if studio.guiding || studio.savedLabels != nil {
             recording
         } else if let step = studio.coachStep {
@@ -201,46 +201,38 @@ struct Console: View {
         }.buttonStyle(PressStyle()).accessibilityLabel("Dismiss results")
     }
 
-    private func accuracy(_ score: PromptScore, narrow: Bool) -> some View {
+    private func accuracy(_ score: PromptScore) -> some View {
         ViewThatFits(in: .horizontal) {
-            if !narrow { accuracyRow(score, narrow: false) }
-            accuracyRow(score, narrow: true)
+            accuracyRow(score, details: true)
+            accuracyRow(score, details: false)
         }
     }
-    private func accuracyRow(_ score: PromptScore, narrow: Bool) -> some View {
-        func metric(_ label: String, _ count: Int, _ total: Int) -> some View {
-            let percent = total > 0 ? "\(Int((100 * Double(count) / Double(total)).rounded()))%" : "—"
-            return VStack(alignment: .leading, spacing: 2) {
-                Text(label).font(.caption).foregroundStyle(.secondary)
+    private func accuracyRow(_ score: PromptScore, details: Bool) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(narrow ? "\(count)/\(total)" : percent)
-                        .font(.system(size: narrow ? 16 : compact ? 19 : 23, weight: .bold, design: .rounded))
-                    if !narrow { Text("\(count)/\(total)").font(.caption).foregroundStyle(.secondary) }
-                }.monospacedDigit()
-            }.accessibilityElement(children: .ignore).accessibilityLabel(label)
-                .accessibilityValue("\(count) of \(total)")
-        }
-        return HStack(spacing: narrow ? 6 : compact ? 10 : 24) {
-            metric("Hits", score.hits, score.prompts)
-            ViewThatFits(in: .horizontal) {
-                metric("Right zone", score.correct, score.hits)
-                metric("Right", score.correct, score.hits)
-            }
+                    Text("\(score.correct)/\(score.prompts)")
+                        .font(.system(size: compact ? 20 : 23, weight: .bold, design: .rounded))
+                    Text("right").font(compact ? .subheadline : .system(size: 15)).foregroundStyle(.secondary)
+                }
+                Text(score.problems ?? "No mistakes").font(compact ? .caption : .system(size: 13)).lineLimit(2)
+                    .foregroundStyle(score.problems == nil ? Color.mint : .ember)
+                    .opacity(score.prompts + score.extras == 0 ? 0 : 1)
+            }.monospacedDigit().accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(score.correct) of \(score.prompts) right")
+                .accessibilityValue(score.problems ?? "")
             Spacer(minLength: 0)
-            Text("\(score.extras) extra").font(.subheadline.monospacedDigit())
-                .foregroundStyle(score.extras > 0 ? Color.ember : .secondary)
             if !studio.checking {
                 Button { studio.panel = .checkResults } label: {
-                    HStack {
-                        Image(systemName: "list.bullet")
-                        if !compact { Text("Details") }
+                    Group {
+                        if details { Text("Details").font((compact ? Font.subheadline : .system(size: 14)).weight(.semibold)).padding(.horizontal, 8) }
+                        else { Image(systemName: "list.bullet") }
                     }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(PressStyle()).foregroundStyle(Color.ember)
                     .accessibilityLabel("Results by pad").help("See misses and wrong hits for each pad")
                 dismiss
             }
-        }.lineLimit(1).minimumScaleFactor(0.75)
-            .padding(.leading, 14).padding(.trailing, studio.checking ? 14 : 2).padding(.vertical, 7)
+        }.padding(.leading, 14).padding(.trailing, studio.checking ? 14 : 2).padding(.vertical, 7)
             .background(Color.shell, in: RoundedRectangle(cornerRadius: 14))
     }
 
@@ -316,10 +308,10 @@ struct Console: View {
                     Text("Recording camera and mic").font(.subheadline.bold())
                     Text(studio.recordingPair ? "Eight taps, then two seconds of rest"
                         : studio.recordingPhrases ? "Six taps on each pad, then two fast phrases"
-                        : studio.freePlaying ? "Play freely. Finish to save early." : "Six taps per zone, then 30s of free play")
+                        : studio.freePlaying ? "Play freely. Finish to save early." : "Six taps on each pad, then 30 seconds of free play")
                         .font(.caption).foregroundStyle(.secondary)
                 } else if let play = studio.savedPair, let pair = play.pair {
-                    Text(pair.complete ? "Pair saved · \(play.score.correct)/8 correct" : "Partial pair saved")
+                    Text(pair.complete ? "Pair saved · \(play.score.correct)/8 right" : "Partial pair saved")
                         .font(.subheadline.bold())
                     Text(studio.exportingMovie ? "Preparing Review.mov…"
                         : pair.complete ? "\(play.score.extras) extra · \(pair.restHits) during rest"
@@ -590,15 +582,15 @@ struct Console: View {
                     .help("Turn off earlier motion").accessibilityLabel("Turn off earlier motion")
             } else if studio.canLearn && studio.tutorial == nil {
                 Button { studio.startSurfaceGuide() } label: {
-                    Label(short ? "Learn" : "Learn zones", systemImage: "hand.tap").font(.system(size: 13, weight: .semibold))
+                    Label(short ? "Learn" : "Learn pads", systemImage: "hand.tap").font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color.ember).frame(minHeight: compact ? 44 : 32)
-                }.buttonStyle(PressStyle()).fixedSize().accessibilityLabel("Learn zones")
+                }.buttonStyle(PressStyle()).fixedSize().accessibilityLabel("Learn pads")
             }
             if studio.canRecord && studio.tutorial == nil {
                 Button { studio.beginCheck() } label: {
                     Label(short ? "Check" : "Quick check", systemImage: "checkmark.circle")
                         .font(.system(size: 13, weight: .semibold)).frame(minHeight: compact ? 44 : 32)
-                }.buttonStyle(PressStyle()).fixedSize().help("Two taps per zone. No recording.")
+                }.buttonStyle(PressStyle()).fixedSize().help("Two taps on each pad. No recording.")
                     .accessibilityLabel("Quick check")
                     .accessibilityHint("Tap when prompted. No recording is saved.")
             }
@@ -625,7 +617,7 @@ struct Console: View {
             } label: {
                 Image(systemName: studio.preferences.overlays ? "eye" : "eye.slash")
                     .frame(width: compact ? 44 : 36, height: compact ? 40 : 30)
-            }.buttonStyle(PressStyle()).help("Show or hide zones").accessibilityLabel("Show or hide zones")
+            }.buttonStyle(PressStyle()).help("Show or hide outlines").accessibilityLabel("Show or hide outlines")
         }.font(.system(size: 16, weight: .medium)).padding(.horizontal, 8)
     }
 
@@ -669,7 +661,7 @@ struct Console: View {
                 .padding(.horizontal, compact ? 0 : 13).frame(minWidth: 44, minHeight: compact ? 44 : 38)
                 .background(Color.shell, in: Capsule())
             }.buttonStyle(PressStyle()).disabled(studio.lockMix).accessibilityLabel(
-                "Edit kit, samples and zone calibration"
+                "Edit kit, samples and pad calibration"
             ).help(
                 "Sound & feel")
             Button {
@@ -855,7 +847,7 @@ struct Console: View {
                 }
                 Button("Close shape") { studio.finishPolygon() }.disabled(studio.vertices.count < 3)
             } else {
-                Button("Add zone", systemImage: "plus") { studio.drawing = true }
+                Button("Add pad", systemImage: "plus") { studio.drawing = true }
                 Spacer()
                 Button(studio.zone.name, systemImage: "pencil") { studio.panel = .sound }.lineLimit(1)
             }
@@ -890,7 +882,7 @@ struct Console: View {
             studio.setMetronome(!studio.metronome)
         }.disabled(studio.busy)
         transportButton(
-            studio.editing ? "Done" : "Zones", studio.editing ? "checkmark" : "skew", studio.editing
+            studio.editing ? "Done" : "Outlines", studio.editing ? "checkmark" : "skew", studio.editing
         ) {
             studio.toggleEditing()
         }.disabled(studio.lockMix)
