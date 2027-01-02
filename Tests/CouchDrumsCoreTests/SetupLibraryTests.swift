@@ -46,4 +46,26 @@ final class SetupLibraryTests: XCTestCase {
         setup.lag = 0.32
         XCTAssertTrue(SetupLibrary.read(try JSONEncoder().encode([setup])).complete)
     }
+
+    func testNewSetupsGetAFreeName() {
+        func named(_ names: String...) -> [Setup] {
+            names.map { var setup = Setup.starter; setup.name = $0; return setup }
+        }
+        XCTAssertEqual(SetupLibrary.freeName("Starter", in: named("Couch")), "Starter")
+        XCTAssertEqual(SetupLibrary.freeName("Starter", in: named("Starter")), "Starter 2")
+        XCTAssertEqual(SetupLibrary.freeName("Starter", in: named("Starter", "Starter 2")), "Starter 3")
+        XCTAssertEqual(SetupLibrary.freeName("Starter 2", in: named("Starter 2")), "Starter 3")
+        XCTAssertEqual(SetupLibrary.freeName("Studio 54", in: named("Studio 54")), "Studio 55")
+        XCTAssertEqual(SetupLibrary.freeName("7", in: named("7")), "7 2")
+        let huge = "Kit \(Int.max)"
+        XCTAssertEqual(SetupLibrary.freeName(huge, in: named(huge)), huge + " 2")
+    }
+
+    func testDeletingMovesToANeighborAndKeepsTheLastSetup() {
+        let all = [Setup.couch, .starter, .desk]
+        XCTAssertEqual(SetupLibrary.next(without: all[0].id, in: all)?.id, all[1].id)
+        XCTAssertEqual(SetupLibrary.next(without: all[2].id, in: all)?.id, all[1].id)
+        XCTAssertNil(SetupLibrary.next(without: all[0].id, in: [all[0]]))
+        XCTAssertNil(SetupLibrary.next(without: UUID(), in: all))
+    }
 }

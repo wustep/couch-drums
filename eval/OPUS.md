@@ -1,6 +1,6 @@
 # Start here: the overnight Opus rounds
 
-Twenty-five rounds on `feat/opus-iterate`. The branch contains Astra's Round 47 and merges cleanly into `main`.
+Twenty-six rounds on `feat/opus-iterate`. The branch contains Astra's Round 47 and merges cleanly into `main`.
 
 **Camera accuracy still blocks release.** The real score is 108 of 277 taps on the right pad, the same as when I started. I tried several ways to raise it, and none passed the rule I set beforehand. The app is easier to set up and use, and it can now record the new takes that accuracy work needs.
 
@@ -30,6 +30,7 @@ Before uploading to TestFlight, raise the build number if 1.0 (1) was already se
 | [14](OPUS-14.md) | The speaker check recognizes its own click |
 | [12](OPUS-12.md), [15](OPUS-15.md) | iPhone screens at real sizes and with large text |
 | [22](OPUS-22.md), [24](OPUS-24.md) | Simpler Settings, one score format for every check, and **pad** and **outline** instead of zone |
+| [26](OPUS-26.md) | Delete, rename, duplicate and export any setup, with a picture of its pads |
 | [16](OPUS-16.md), [19](OPUS-19.md) | Bug fixes: audio engine, recordings, mic that stops, check results |
 | [1](OPUS-1.md), [5](OPUS-5.md) | The guide can offer a camera-timing test, and sensitivity trials ask one clear question |
 

@@ -110,7 +110,8 @@ struct Console: View {
                     if let report = studio.checkReview {
                         CheckResults(studio: studio, report: report, compact: compact)
                     }
-                default: SettingsSheet(studio: studio, panel: panel)
+                case .setup: SetupsSheet(studio: studio, compact: compact)
+                case .sound: SoundSheet(studio: studio)
                 }
             }
             .preferredColorScheme(.dark).tint(.ember)

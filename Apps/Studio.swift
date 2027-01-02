@@ -2185,6 +2185,33 @@ final class Studio: ObservableObject {
         setup = copy
         panel = nil
     }
+    /// A template, copy or import gets its own name and becomes the setup in use.
+    func add(_ layout: Setup) {
+        var new = layout
+        new.id = UUID()
+        new.name = SetupLibrary.freeName(layout.name, in: library)
+        choose(new)
+    }
+    func rename(_ id: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        if setup.id == id {
+            setup.name = name
+        } else if let i = library.firstIndex(where: { $0.id == id }) {
+            library[i].name = name
+            saveSoon()
+        }
+    }
+    func delete(_ id: UUID) {
+        guard let next = SetupLibrary.next(without: id, in: library) else { return }
+        if setup.id == id {
+            choose(next)
+            // It couldn't load, so the player is still using this one.
+            guard setup.id != id else { return }
+        }
+        library.removeAll { $0.id == id }
+        saveSoon()
+    }
     func choose(_ layout: Setup) {
         var new = layout
         new.adoptSpeaker(from: setup)
@@ -2220,12 +2247,12 @@ final class Studio: ObservableObject {
         try JSONEncoder().encode(setups).write(to: store, options: .atomic)
     }
     private func saveSoon() {
-        guard !preview else { return }
         if let i = library.firstIndex(where: { $0.id == setup.id }) {
             library[i] = setup
         } else {
             library.append(setup)
         }
+        guard !preview else { return }
         UserDefaults.standard.set(setup.id.uuidString, forKey: "selectedSetup")
         saveJob?.cancel()
         let snapshot = library

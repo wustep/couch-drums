@@ -9,35 +9,11 @@ import VisionKit
 import CoreImage.CIFilterBuiltins
 #endif
 
-private struct SetupDocument: FileDocument {
-    static let readableContentTypes = [UTType.json]
-    var data: Data
-    init(_ setup: Setup) throws { data = try setup.json() }
-    init(configuration: ReadConfiguration) throws {
-        guard let bytes = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
-        data = bytes
-    }
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
-    }
-}
-
-struct SettingsSheet: View {
+struct SoundSheet: View {
     @ObservedObject var studio: Studio
-    var panel: Studio.Panel
     @Environment(\.dismiss) var dismiss
     @State private var importing = false
-    @State private var exporting = false
-    @State private var document: SetupDocument?
-    @State private var copyName = ""
     @State private var confirmDelete = false
-    private var title: String {
-        switch panel {
-        case .setup: return "Setups"
-        case .sound: return "Sound & feel"
-        case .settings, .cameraSettings, .welcome, .checkResults: return "Studio settings"
-        }
-    }
     private var channel: Binding<Mix> {
         Binding(
             get: { studio.setup.sound.mix(for: studio.zone) },
@@ -65,95 +41,23 @@ struct SettingsSheet: View {
     }
     var body: some View {
         NavigationStack {
-            Form {
-                switch panel {
-                case .setup: setups
-                case .sound: mix
-                case .settings, .cameraSettings, .welcome, .checkResults: EmptyView()
-                }
-            }.formStyle(.grouped)
-                .navigationTitle(title)
+            Form { mix }.formStyle(.grouped)
+                .navigationTitle("Sound & feel")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         #if os(macOS)
         .frame(width: 510, height: 580)
         #endif
-        .fileImporter(isPresented: $importing, allowedContentTypes: panel == .sound ? [.audio] : [.json]) {
-            result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio]) { result in
             do {
                 let url = try result.get()
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let data = try Data(contentsOf: url)
-                if panel == .sound {
-                    try studio.importSample(data)
-                } else {
-                    var imported = try Setup.read(data)
-                    imported.id = UUID()
-                    // A different microphone and surface need fresh local examples.
-                    imported.useSurfaceAudio = nil
-                    for i in imported.zones.indices {
-                        imported.zones[i].forgetGuide()
-                    }
-                    studio.choose(imported)
-                }
+                try studio.importSample(Data(contentsOf: url))
             } catch { studio.message = error.localizedDescription }
-        }
-        .fileExporter(
-            isPresented: $exporting, document: document, contentType: .json, defaultFilename: studio.setup.name
-        ) { result in
-            if case .failure(let error) = result { studio.message = error.localizedDescription }
         }
         .confirmationDialog("Delete this pad from every sound setting?", isPresented: $confirmDelete) {
             Button("Delete pad", role: .destructive) { studio.deleteZone() }
-        }
-    }
-    @ViewBuilder private var setups: some View {
-        Section("On this device") {
-            ForEach(studio.library) { setup in
-                Button {
-                    studio.choose(setup)
-                    dismiss()
-                } label: {
-                    HStack {
-                        Image(systemName: studio.setup.id == setup.id ? "checkmark.circle.fill" : "circle")
-                        Text(setup.name).foregroundStyle(.primary)
-                        Spacer()
-                        Text("\(setup.zones.count) pads").foregroundStyle(.secondary)
-                    }
-                }.buttonStyle(.plain)
-            }
-        }
-        Section("Saved automatically") {
-            TextField(
-                "Setup name",
-                text: Binding(
-                    get: { studio.setup.name }, set: { studio.setup.name = $0.isEmpty ? "Untitled" : $0 }))
-            HStack {
-                TextField("New setup name", text: $copyName)
-                Button("Save copy") {
-                    var copy = studio.setup
-                    copy.name = copyName
-                    copy.id = UUID()
-                    studio.choose(copy)
-                    copyName = ""
-                }.disabled(copyName.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            Menu("New from template") {
-                Button("Starter · 5 pads") { studio.choose(.starter) }
-                Button("Couch · 9 pads") { studio.choose(.couch) }
-                Button("Tabletop") { studio.choose(.desk) }
-                Button("Table pair · 2 pads") { studio.choose(.tablePair) }
-            }
-        }
-        Section {
-            Button("Import setup", systemImage: "square.and.arrow.down") { importing = true }
-            Button("Export JSON", systemImage: "square.and.arrow.up") {
-                do {
-                    document = try SetupDocument(studio.setup)
-                    exporting = true
-                } catch { studio.message = error.localizedDescription }
-            }
         }
     }
     @ViewBuilder private var mix: some View {
@@ -284,20 +188,10 @@ struct StudioSettings: View {
     private var labelFont: Font { compact ? .subheadline : .system(size: 14) }
     private var smallFont: Font { compact ? .footnote : .system(size: 13) }
     private var dim: Color { .white.opacity(0.62) }
-    private var rule: some View { Rectangle().fill(.white.opacity(0.08)).frame(height: 1) }
+    private var rule: some View { SheetRule() }
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text("Settings").font(.system(size: compact ? 24 : 21, weight: .bold, design: .rounded))
-                Spacer()
-                Button {
-                    studio.panel = nil
-                } label: {
-                    Text("Done").font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color.ember).padding(.horizontal, 16).frame(height: 38)
-                        .background(Color.ember.opacity(0.11), in: Capsule())
-                }.buttonStyle(PressStyle()).keyboardShortcut(.defaultAction)
-            }.padding(.horizontal, compact ? 18 : 24).padding(.vertical, compact ? 12 : 11)
+            SheetHeader(title: "Settings", compact: compact) { studio.panel = nil }
             if compact {
                 HStack(spacing: 2) { navigation }.padding(.horizontal, 10).padding(.bottom, 14)
             }
@@ -311,17 +205,7 @@ struct StudioSettings: View {
                     }.padding(14).frame(width: 194).background(.white.opacity(0.025))
                     Rectangle().fill(.white.opacity(0.08)).frame(width: 1)
                 }
-                VStack(spacing: 0) {
-                    if studio.preview {
-                        GeometryReader { proxy in
-                            content.fixedSize(horizontal: false, vertical: true)
-                                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
-                                .clipped()
-                        }
-                    } else {
-                        ScrollView { content }.scrollIndicators(.hidden).id(page)
-                    }
-                }
+                SheetScroll(preview: studio.preview) { content }.id(page)
             }
         }.background(Color.console.ignoresSafeArea())
             .frame(width: compact ? nil : 770, height: compact ? nil : height)
@@ -412,17 +296,8 @@ struct StudioSettings: View {
         )
         .frame(maxWidth: .infinity, alignment: .leading)
     }
-    private func group<V: View>(_ name: String, @ViewBuilder rows: () -> V) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(name.uppercased()).tracking(1.1).font((compact ? Font.caption2 : .system(size: 11)).weight(.semibold)).foregroundStyle(dim)
-                .padding(.leading, 4)
-            VStack(spacing: 0) { rows() }.padding(.horizontal, 15).padding(.vertical, 4)
-                .background(
-                    Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.06)))
-        }
+    private func group<V: View>(_ name: String, @ViewBuilder rows: @escaping () -> V) -> some View {
+        SheetGroup(name: name, compact: compact, rows: rows)
     }
     /// Rows that need the mic start with a way to turn it on.
     private var stopped: Bool { !studio.live && !studio.sensor }
