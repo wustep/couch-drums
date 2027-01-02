@@ -62,6 +62,6 @@ public final class LiveAnalyzer {
             // Bound memory even if the camera repeats a delivery timestamp.
             if examples.count > 128 { examples.removeFirst(examples.count - 128) }
         }
-        return (generation, result, tracker.zones)
+        return (generation, result, tracker.seen)
     }
 }

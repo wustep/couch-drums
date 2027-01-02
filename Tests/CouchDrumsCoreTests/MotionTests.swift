@@ -40,7 +40,8 @@ final class MotionTests: XCTestCase {
         let tracker = MotionTracker(Setup(name: "Test", zones: [polygon]))
         _ = tracker.process(frame)
         for _ in 0..<15 { _ = tracker.process(next) }
-        XCTAssertEqual(tracker.zones[0].points[0], polygon.points[0] + offset)
+        XCTAssertEqual(tracker.seen[0].points[0], polygon.points[0] + offset)
+        XCTAssertEqual(tracker.zones, [polygon])
     }
     /// Learning or renaming a pad used to forget that the camera had moved.
     func testEditingAPadKeepsItWhereTheCameraSeesIt() throws {

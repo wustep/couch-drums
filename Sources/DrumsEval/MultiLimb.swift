@@ -74,6 +74,10 @@ func multiLimbReplay(at folder: URL, quantum: Int) throws {
     let scene = try JSONDecoder().decode(LimbScene.self, from: data)
     var input = try scene.decode(at: folder)
     #if CURRENT_REPLAY
+    if let bump = try CameraBump.requested() { input = try bump.applied(to: input, from: scene.cut) }
+    if fixedOutlines { input.session.setup.anchor = false }
+    #endif
+    #if CURRENT_REPLAY
     if softerGuide {
         guard sensitivityRequest.isEmpty, let level = GuideHelp.softer(than: input.session.setup.threshold) else {
             throw BenchError.invalid
@@ -87,13 +91,25 @@ func multiLimbReplay(at folder: URL, quantum: Int) throws {
     let onsets = try pipeline.run(input).onsets.filter { $0 + 0.005 < scene.cut }
     let end = Double(input.mic.count) / scene.rate
     let span = scene.cut..<end
-    for ms in [0, 30, 50, 80] {
+    #if CURRENT_REPLAY
+    let delays = bumpRequest == nil && !fixedOutlines ? [0, 30, 50, 80] : [0]
+    #else
+    let delays = [0, 30, 50, 80]
+    #endif
+    for ms in delays {
         pipeline.delay = Double(ms) / 1000
         var take = input
         var prompts = [(Int, Double)]()
         let (accepted, sounds) = try learnFromSingles(
             &take, dev: scene.guide.map(\.hit), onsets: onsets, lag: pipeline.delay) { prompts.append(($0, $1)) }
         try applyTrialSensitivity(&take.session.setup)
+        #if CURRENT_REPLAY
+        if settleRequest != nil, let bump = try CameraBump.requested() {
+            let pads = take.session.setup.zones
+            let seen = bump.moved(pads, width: scene.width, height: scene.height)
+            take.session.setup.zones = settleRequest == settleFlags[0] ? pads.settled(at: seen) : pads.moved(to: seen)
+        }
+        #endif
         let trial = try pipeline.run(take)
         #if CURRENT_REPLAY
         let pair = try ProcessInfo.processInfo.environment["COUCH_PAIR_REPLAY"] == "1"

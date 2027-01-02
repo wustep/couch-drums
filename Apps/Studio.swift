@@ -1663,7 +1663,7 @@ final class Studio: ObservableObject {
     func reanchor() {
         guard !recordingPads else { return }
         resetPairTiming()
-        setup.zones = anchored
+        setup.zones = setup.zones.settled(at: anchored)
         generation = analyzer.reset(setup)
     }
     func startSurfaceGuide() {

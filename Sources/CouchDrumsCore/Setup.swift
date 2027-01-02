@@ -105,6 +105,18 @@ extension [Zone] {
     public func hasSameOutlines(as other: [Zone]) -> Bool {
         count == other.count && zip(self, other).allSatisfy { $0.id == $1.id && $0.points == $1.points }
     }
+    /// Make where the camera sees these pads their new home, along with what they learned.
+    public func settled(at seen: [Zone]) -> [Zone] {
+        let pads = moved(to: seen)
+        // A corner cut off at the picture's edge shows less than the full shift.
+        let shift = zip(self, pads).flatMap { old, new in zip(new.points, old.points).map { $0 - $1 } }
+            .max { $0.length < $1.length } ?? Point(0, 0)
+        return pads.map { pad in
+            var pad = pad
+            pad.visual = pad.visual?.moved(by: shift)
+            return pad
+        }
+    }
     /// These pads, drawn where the camera last found them.
     public func moved(to other: [Zone]) -> [Zone] {
         guard map(\.id) == other.map(\.id) else { return self }
